@@ -1,0 +1,6 @@
+[01:38:02] ps1 path: E:\labubu\game\sjsj-login\SjsjHost\bin\Debug\net8.0-windows\..\..\..\..\sjsj_host_clean.ps1
+[01:38:02] ps1 exists: True
+[01:38:02] child launched (pid=18404)
+[01:38:14] port ready=False
+[01:38:14] pre-set shenjiangshijie_uid=294150751
+[01:38:15] doc: http://127.0.0.1:9349/

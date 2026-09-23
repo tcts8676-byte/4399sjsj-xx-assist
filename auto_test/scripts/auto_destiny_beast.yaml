@@ -1,0 +1,127 @@
+name: "自动天命兽"
+description: "自动完成天命兽相关任务"
+steps:
+  - name: "等待游戏就绪"
+    action: wait
+    seconds: 2
+
+  # ========== 第一步: 打开天命兽界面 ==========
+  - name: "点击天命兽入口"
+    action: click
+    x: 150
+    y: 600
+    delay: 2.0
+
+  # ========== 第二步: 喂养天命兽 ==========
+  - name: "点击喂养按钮"
+    action: click
+    x: 300
+    y: 350
+    delay: 1.5
+
+  - name: "选择最高级饲料"
+    action: click
+    x: 400
+    y: 300
+    delay: 1.0
+    continue_on_error: true
+
+  - name: "确认喂养"
+    action: click
+    x: 512
+    y: 450
+    delay: 2.0
+    continue_on_error: true
+
+  # 重复喂养多次
+  - name: "再次喂养"
+    action: loop
+    count: 5
+    steps:
+      - name: "点击喂养"
+        action: click
+        x: 300
+        y: 350
+        delay: 1.0
+      - name: "确认"
+        action: click
+        x: 512
+        y: 450
+        delay: 1.5
+
+  # ========== 第三步: 训练天命兽 ==========
+  - name: "点击训练按钮"
+    action: click
+    x: 400
+    y: 350
+    delay: 2.0
+
+  - name: "开始训练"
+    action: click
+    x: 512
+    y: 450
+    delay: 3.0
+    continue_on_error: true
+
+  # 等待训练完成
+  - name: "等待训练进行"
+    action: wait
+    seconds: 8
+
+  - name: "领取训练奖励"
+    action: click
+    x: 512
+    y: 400
+    delay: 1.5
+    continue_on_error: true
+
+  # ========== 第四步: 天命兽战斗 ==========
+  - name: "进入天命兽战斗"
+    action: click
+    x: 500
+    y: 350
+    delay: 2.0
+    continue_on_error: true
+
+  - name: "选择出战天命兽"
+    action: click
+    x: 300
+    y: 300
+    delay: 1.0
+    continue_on_error: true
+
+  - name: "开始战斗"
+    action: click
+    x: 512
+    y: 500
+    delay: 3.0
+    continue_on_error: true
+
+  # 自动战斗循环
+  - name: "战斗中"
+    action: loop
+    count: 10
+    steps:
+      - name: "点击攻击"
+        action: click
+        x: 512
+        y: 450
+        delay: 2.0
+
+  - name: "战斗结算"
+    action: click
+    x: 512
+    y: 400
+    delay: 2.0
+    continue_on_error: true
+
+  # ========== 第五步: 关闭界面 ==========
+  - name: "关闭天命兽面板"
+    action: click
+    x: 680
+    y: 120
+    delay: 1.0
+
+  - name: "截图保存结果"
+    action: screenshot
+    name: "destiny_beast_complete"

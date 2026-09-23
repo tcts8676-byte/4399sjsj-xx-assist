@@ -1,0 +1,29 @@
+[21:54:18] ps1 path: E:\labubu\game\sjsj-login\SjsjHost\bin\Debug\net8.0-windows\..\..\..\..\sjsj_host_clean.ps1
+[21:54:18] ps1 exists: True
+[21:54:18] child launched (pid=14524)
+[21:54:25] port ready=False
+[21:54:25] pre-set shenjiangshijie_uid=294150751
+[21:54:25] doc: http://127.0.0.1:9236/
+[21:55:02] cookie file found: C:\Users\Administrator\AppData\Local\Temp\sjsj_cookies_9236.json
+[21:55:02] cookie json: {
+    "Uauth":  "4399|1|202693|kid_sjsj.|1788443700674|2c5fd9bdd15b7fa081a53c4402b393da",
+    "ck_accname":  "40019230082810",
+    "Pauth":  "1488576529|40019230082810|t3ce7n518294c40409a056ab4ceed
+[21:55:02] parsed 10 cookies
+[21:55:02] set cookie: Uauth
+[21:55:02] set cookie: ck_accname
+[21:55:02] set cookie: Pauth
+[21:55:02] set cookie: Puser
+[21:55:02] set cookie: ptusertype
+[21:55:02] set cookie: Xauth
+[21:55:02] set cookie: Qnick
+[21:55:02] set cookie: phlogact
+[21:55:02] set cookie: USESSIONID
+[21:55:02] set cookie: Pnick
+[21:55:02] navigating to game check URL
+[21:55:02] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=a694849dd8666f4a183e32caf3d761a5&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788443701158&username=40019230082810
+[21:55:02] game.html detected, wrapping in iframe
+[21:55:02] set shenjiangshijie_uid=1488576529
+[21:55:03] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_9236.html
+[21:55:03] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_9236.html
+[21:55:03] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_9236.html

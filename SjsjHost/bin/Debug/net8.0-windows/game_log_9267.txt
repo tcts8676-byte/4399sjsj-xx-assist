@@ -1,0 +1,17 @@
+[01:24:37] server started on port 9267
+[01:24:37] pre-set shenjiangshijie_uid=294150751
+[01:24:37] doc: http://127.0.0.1:9267/
+[01:24:49] cookie file found: C:\Users\Administrator\AppData\Local\Temp\sjsj_cookies_9267.json
+[01:24:49] cookie json: {"USESSIONID":"93115ad5-70ad-4416-9dd6-c5ffd228b5c0","phlogact":"l119486-fRKyX95vgiQrjCHteXmL2vUhGLKzOufPhm83L4cEpLBIJXGUAeDAWr9Oi5gY1bUL","Uauth":"4399|1|202694|kid_sjsj.|1788456287143|162f4913496336
+[01:24:49] parsed 10 cookies
+[01:24:49] set cookie: USESSIONID
+[01:24:49] set cookie: phlogact
+[01:24:49] set cookie: Uauth
+[01:24:49] set cookie: Pauth
+[01:24:49] set cookie: ck_accname
+[01:24:49] set cookie: Puser
+[01:24:49] set cookie: Xauth
+[01:24:49] set cookie: ptusertype
+[01:24:49] set cookie: Pnick
+[01:24:49] set cookie: Qnick
+[01:24:49] navigating to game check URL

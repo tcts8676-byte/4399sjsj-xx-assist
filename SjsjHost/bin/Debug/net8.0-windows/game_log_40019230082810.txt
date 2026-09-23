@@ -1,0 +1,1010 @@
+[02:01:03] doc: about:blank
+[02:01:03] injecting cookies for 40019230082810 (uid=40019230082810)
+[02:01:03] pre-set shenjiangshijie_uid=40019230082810
+[02:01:03] cookie: USESSIONID
+[02:01:03] cookie: phlogact
+[02:01:03] cookie: Uauth
+[02:01:03] cookie: Pauth
+[02:01:03] cookie: ck_accname
+[02:01:03] cookie: Puser
+[02:01:03] cookie: Xauth
+[02:01:03] cookie: ptusertype
+[02:01:03] cookie: Pnick
+[02:01:03] cookie: Qnick
+[02:01:04] navigating to check URL
+[02:01:04] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=2cf22148ac5e9772a3ba9542fce92fbd&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788458463002&username=40019230082810
+[02:01:04] game.html detected at top level, wrapping in iframe
+[02:01:04] set shenjiangshijie_uid=1488576529 from game URL
+[02:01:04] game username=40019230082810
+[02:01:05] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[02:01:05] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[02:01:05] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:47:42] doc: about:blank
+[21:47:42] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:47:42] pre-set shenjiangshijie_uid=40019230082810
+[21:47:42] cookie: USESSIONID
+[21:47:42] cookie: phlogact
+[21:47:42] cookie: Uauth
+[21:47:42] cookie: Pauth
+[21:47:42] cookie: ck_accname
+[21:47:42] cookie: Puser
+[21:47:42] cookie: Xauth
+[21:47:42] cookie: ptusertype
+[21:47:42] cookie: Pnick
+[21:47:42] cookie: Qnick
+[21:47:43] navigating to check URL
+[21:47:43] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=2f11589482d912cdd5d5f9e89e767506&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788529660887&username=40019230082810
+[21:47:43] game.html detected at top level, wrapping in iframe
+[21:47:43] set shenjiangshijie_uid=1488576529 from game URL
+[21:47:43] game username=40019230082810
+[21:47:44] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:47:44] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:47:44] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:23:17] doc: about:blank
+[01:23:17] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:23:17] pre-set shenjiangshijie_uid=40019230082810
+[01:23:17] cookie: USESSIONID
+[01:23:17] cookie: phlogact
+[01:23:17] cookie: Uauth
+[01:23:17] cookie: Pauth
+[01:23:17] cookie: ck_accname
+[01:23:17] cookie: Puser
+[01:23:17] cookie: Xauth
+[01:23:17] cookie: ptusertype
+[01:23:17] cookie: Pnick
+[01:23:17] cookie: Qnick
+[01:23:18] navigating to check URL
+[01:23:18] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=7a2325ef221e54039f7c77f8b41ae15e&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788542598277&username=40019230082810
+[01:23:18] game.html detected at top level, wrapping in iframe
+[01:23:18] set shenjiangshijie_uid=1488576529 from game URL
+[01:23:18] game username=40019230082810
+[01:23:18] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:23:18] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:23:19] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:47:30] doc: about:blank
+[15:47:30] injecting cookies for 40019230082810 (uid=40019230082810)
+[15:47:30] pre-set shenjiangshijie_uid=40019230082810
+[15:47:30] cookie: USESSIONID
+[15:47:30] cookie: phlogact
+[15:47:30] cookie: Uauth
+[15:47:30] cookie: Pauth
+[15:47:30] cookie: ck_accname
+[15:47:30] cookie: Puser
+[15:47:30] cookie: Xauth
+[15:47:30] cookie: ptusertype
+[15:47:30] cookie: Pnick
+[15:47:30] cookie: Qnick
+[15:47:31] navigating to check URL
+[15:47:31] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=cc6ba17ceabb45a348ee2df056b905b2&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788594451230&username=40019230082810
+[15:47:31] game.html detected at top level, wrapping in iframe
+[15:47:31] set shenjiangshijie_uid=1488576529 from game URL
+[15:47:31] game username=40019230082810
+[15:47:31] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:47:31] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:47:31] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:55:08] doc: about:blank
+[15:55:08] injecting cookies for 40019230082810 (uid=40019230082810)
+[15:55:08] pre-set shenjiangshijie_uid=40019230082810
+[15:55:08] cookie: USESSIONID
+[15:55:08] cookie: phlogact
+[15:55:08] cookie: Uauth
+[15:55:08] cookie: Pauth
+[15:55:08] cookie: ck_accname
+[15:55:08] cookie: Puser
+[15:55:08] cookie: Xauth
+[15:55:08] cookie: ptusertype
+[15:55:08] cookie: Pnick
+[15:55:08] cookie: Qnick
+[15:55:09] navigating to check URL
+[15:55:09] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=6ae9985d40325e4820d6852173b1b276&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788594909239&username=40019230082810
+[15:55:09] game.html detected at top level, wrapping in iframe
+[15:55:09] set shenjiangshijie_uid=1488576529 from game URL
+[15:55:09] game username=40019230082810
+[15:55:09] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:55:09] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:55:09] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[16:52:23] doc: about:blank
+[16:52:23] injecting cookies for 40019230082810 (uid=40019230082810)
+[16:52:23] pre-set shenjiangshijie_uid=40019230082810
+[16:52:23] cookie: USESSIONID
+[16:52:23] cookie: phlogact
+[16:52:23] cookie: Uauth
+[16:52:23] cookie: Pauth
+[16:52:23] cookie: ck_accname
+[16:52:23] cookie: Puser
+[16:52:23] cookie: Xauth
+[16:52:23] cookie: ptusertype
+[16:52:23] cookie: Pnick
+[16:52:23] cookie: Qnick
+[16:52:24] navigating to check URL
+[16:52:24] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=8a8a60ee46190c98de79741d7eaf81b5&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788598344330&username=40019230082810
+[16:52:24] game.html detected at top level, wrapping in iframe
+[16:52:24] set shenjiangshijie_uid=1488576529 from game URL
+[16:52:24] game username=40019230082810
+[16:52:24] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[16:52:24] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[16:52:25] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:32:40] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:32:40] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:32:59] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:07:57] doc: about:blank
+[01:07:57] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:07:57] pre-set shenjiangshijie_uid=40019230082810
+[01:07:57] cookie: USESSIONID
+[01:07:57] cookie: phlogact
+[01:07:57] cookie: Uauth
+[01:07:57] cookie: Pauth
+[01:07:57] cookie: ck_accname
+[01:07:57] cookie: Puser
+[01:07:57] cookie: Xauth
+[01:07:57] cookie: ptusertype
+[01:07:57] cookie: Pnick
+[01:07:57] cookie: Qnick
+[01:07:58] navigating to check URL
+[01:07:58] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=1096f6059ab1c0664365ddfb33490abd&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788628078304&username=40019230082810
+[01:07:58] game.html detected at top level, wrapping in iframe
+[01:07:58] set shenjiangshijie_uid=1488576529 from game URL
+[01:07:58] game username=40019230082810
+[01:07:59] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:07:59] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:07:59] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[16:09:53] doc: about:blank
+[16:09:53] injecting cookies for 40019230082810 (uid=40019230082810)
+[16:09:53] pre-set shenjiangshijie_uid=40019230082810
+[16:09:53] cookie: USESSIONID
+[16:09:53] cookie: phlogact
+[16:09:53] cookie: Uauth
+[16:09:53] cookie: Pauth
+[16:09:53] cookie: ck_accname
+[16:09:53] cookie: Puser
+[16:09:53] cookie: Xauth
+[16:09:53] cookie: ptusertype
+[16:09:53] cookie: Pnick
+[16:09:53] cookie: Qnick
+[16:09:54] navigating to check URL
+[16:09:54] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=86a959080c74b14c89037002fadac1e9&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788682193548&username=40019230082810
+[16:09:54] game.html detected at top level, wrapping in iframe
+[16:09:54] set shenjiangshijie_uid=1488576529 from game URL
+[16:09:54] game username=40019230082810
+[16:09:54] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[16:09:54] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[16:09:55] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:14:18] doc: about:blank
+[01:14:18] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:14:18] pre-set shenjiangshijie_uid=40019230082810
+[01:14:18] cookie: USESSIONID
+[01:14:18] cookie: phlogact
+[01:14:18] cookie: Uauth
+[01:14:18] cookie: Pauth
+[01:14:18] cookie: ck_accname
+[01:14:18] cookie: Puser
+[01:14:18] cookie: Xauth
+[01:14:18] cookie: ptusertype
+[01:14:18] cookie: Pnick
+[01:14:18] cookie: Qnick
+[01:14:19] navigating to check URL
+[01:14:19] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=ba9070583c7f06448c3fd90b3ce29f4e&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788714858931&username=40019230082810
+[01:14:19] game.html detected at top level, wrapping in iframe
+[01:14:19] set shenjiangshijie_uid=1488576529 from game URL
+[01:14:19] game username=40019230082810
+[01:14:19] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:14:19] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:14:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:08:41] doc: about:blank
+[21:08:41] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:08:41] pre-set shenjiangshijie_uid=40019230082810
+[21:08:41] cookie: USESSIONID
+[21:08:41] cookie: phlogact
+[21:08:41] cookie: Uauth
+[21:08:41] cookie: Pauth
+[21:08:41] cookie: ck_accname
+[21:08:41] cookie: Puser
+[21:08:41] cookie: Xauth
+[21:08:41] cookie: ptusertype
+[21:08:41] cookie: Pnick
+[21:08:41] cookie: Qnick
+[21:08:42] navigating to check URL
+[21:08:42] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=d603d168c4070c7f5a10758f57cb9a7f&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788786521407&username=40019230082810
+[21:08:42] game.html detected at top level, wrapping in iframe
+[21:08:42] set shenjiangshijie_uid=1488576529 from game URL
+[21:08:42] game username=40019230082810
+[21:08:42] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:08:42] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:08:43] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:04:17] doc: about:blank
+[08:04:17] injecting cookies for 40019230082810 (uid=40019230082810)
+[08:04:17] pre-set shenjiangshijie_uid=40019230082810
+[08:04:17] cookie: USESSIONID
+[08:04:17] cookie: phlogact
+[08:04:17] cookie: Uauth
+[08:04:17] cookie: Pauth
+[08:04:17] cookie: ck_accname
+[08:04:17] cookie: Puser
+[08:04:17] cookie: Xauth
+[08:04:17] cookie: ptusertype
+[08:04:17] cookie: Pnick
+[08:04:17] cookie: Qnick
+[08:04:18] navigating to check URL
+[08:04:18] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=d41f2faad586ff6e0f4f9d7c55fe8ec8&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788825857948&username=40019230082810
+[08:04:18] game.html detected at top level, wrapping in iframe
+[08:04:18] set shenjiangshijie_uid=1488576529 from game URL
+[08:04:18] game username=40019230082810
+[08:04:18] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:04:18] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:04:19] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:29:30] doc: about:blank
+[21:29:30] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:29:30] pre-set shenjiangshijie_uid=40019230082810
+[21:29:30] cookie: USESSIONID
+[21:29:30] cookie: phlogact
+[21:29:30] cookie: Uauth
+[21:29:30] cookie: Pauth
+[21:29:30] cookie: ck_accname
+[21:29:30] cookie: Puser
+[21:29:30] cookie: Xauth
+[21:29:30] cookie: ptusertype
+[21:29:30] cookie: Pnick
+[21:29:30] cookie: Qnick
+[21:29:31] navigating to check URL
+[21:29:31] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=6f4135369d46f2e8ccec2bd00f2c8b28&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788874169592&username=40019230082810
+[21:29:31] game.html detected at top level, wrapping in iframe
+[21:29:31] set shenjiangshijie_uid=1488576529 from game URL
+[21:29:31] game username=40019230082810
+[21:29:31] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:29:31] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:29:32] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:15:51] doc: about:blank
+[15:15:51] injecting cookies for 40019230082810 (uid=40019230082810)
+[15:15:51] pre-set shenjiangshijie_uid=40019230082810
+[15:15:51] cookie: USESSIONID
+[15:15:51] cookie: phlogact
+[15:15:51] cookie: Uauth
+[15:15:51] cookie: Pauth
+[15:15:51] cookie: ck_accname
+[15:15:51] cookie: Puser
+[15:15:51] cookie: Xauth
+[15:15:51] cookie: ptusertype
+[15:15:51] cookie: Pnick
+[15:15:51] cookie: Qnick
+[15:15:52] navigating to check URL
+[15:15:53] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=0dfd59b4ee988e968e4c4cccd031025f&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788938153707&username=40019230082810
+[15:15:53] game.html detected at top level, wrapping in iframe
+[15:15:53] set shenjiangshijie_uid=1488576529 from game URL
+[15:15:53] game username=40019230082810
+[15:15:53] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:15:53] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:15:53] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:16:59] doc: about:blank
+[15:16:59] injecting cookies for 40019230082810 (uid=40019230082810)
+[15:16:59] pre-set shenjiangshijie_uid=40019230082810
+[15:16:59] cookie: USESSIONID
+[15:16:59] cookie: phlogact
+[15:16:59] cookie: Uauth
+[15:16:59] cookie: Pauth
+[15:16:59] cookie: ck_accname
+[15:16:59] cookie: Puser
+[15:16:59] cookie: Xauth
+[15:16:59] cookie: ptusertype
+[15:16:59] cookie: Pnick
+[15:16:59] cookie: Qnick
+[15:17:00] navigating to check URL
+[15:17:01] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=864aed7a103df0d115a137a22ad17b9b&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788938221749&username=40019230082810
+[15:17:01] game.html detected at top level, wrapping in iframe
+[15:17:01] set shenjiangshijie_uid=1488576529 from game URL
+[15:17:01] game username=40019230082810
+[15:17:01] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:17:01] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:17:01] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:37:14] doc: about:blank
+[15:37:14] injecting cookies for 40019230082810 (uid=40019230082810)
+[15:37:14] pre-set shenjiangshijie_uid=40019230082810
+[15:37:14] cookie: USESSIONID
+[15:37:14] cookie: phlogact
+[15:37:14] cookie: Uauth
+[15:37:14] cookie: Pauth
+[15:37:14] cookie: ck_accname
+[15:37:14] cookie: Puser
+[15:37:14] cookie: Xauth
+[15:37:14] cookie: ptusertype
+[15:37:14] cookie: Pnick
+[15:37:14] cookie: Qnick
+[15:37:15] navigating to check URL
+[15:37:15] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=53e76144d60b37a8c7b479cbc7c4dd26&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1788939435783&username=40019230082810
+[15:37:15] game.html detected at top level, wrapping in iframe
+[15:37:15] set shenjiangshijie_uid=1488576529 from game URL
+[15:37:15] game username=40019230082810
+[15:37:15] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:37:15] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[15:37:15] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:20:30] doc: about:blank
+[22:20:30] injecting cookies for 40019230082810 (uid=40019230082810)
+[22:20:30] pre-set shenjiangshijie_uid=40019230082810
+[22:20:30] cookie: USESSIONID
+[22:20:30] cookie: phlogact
+[22:20:30] cookie: Uauth
+[22:20:30] cookie: Pauth
+[22:20:30] cookie: ck_accname
+[22:20:30] cookie: Puser
+[22:20:30] cookie: Xauth
+[22:20:30] cookie: ptusertype
+[22:20:30] cookie: Pnick
+[22:20:30] cookie: Qnick
+[22:20:31] navigating to check URL
+[22:20:32] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=c17b7509afd49d3d740e43be42bf5763&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789050031402&username=40019230082810
+[22:20:32] game.html detected at top level, wrapping in iframe
+[22:20:32] set shenjiangshijie_uid=1488576529 from game URL
+[22:20:32] game username=40019230082810
+[22:20:32] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:20:32] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:20:32] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:37:21] doc: about:blank
+[08:37:21] injecting cookies for 40019230082810 (uid=40019230082810)
+[08:37:21] pre-set shenjiangshijie_uid=40019230082810
+[08:37:21] cookie: USESSIONID
+[08:37:21] cookie: phlogact
+[08:37:21] cookie: Uauth
+[08:37:21] cookie: Pauth
+[08:37:21] cookie: ck_accname
+[08:37:21] cookie: Puser
+[08:37:21] cookie: Xauth
+[08:37:21] cookie: ptusertype
+[08:37:21] cookie: Pnick
+[08:37:21] cookie: Qnick
+[08:37:22] navigating to check URL
+[08:37:22] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=7bb265fc4dc2dffa694441c5aedd7d02&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789087041585&username=40019230082810
+[08:37:22] game.html detected at top level, wrapping in iframe
+[08:37:22] set shenjiangshijie_uid=1488576529 from game URL
+[08:37:22] game username=40019230082810
+[08:37:22] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:37:22] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:37:23] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:50:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:50:48] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:51:13] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:02:26] doc: about:blank
+[21:02:26] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:02:26] pre-set shenjiangshijie_uid=40019230082810
+[21:02:26] cookie: USESSIONID
+[21:02:26] cookie: phlogact
+[21:02:26] cookie: Uauth
+[21:02:26] cookie: Pauth
+[21:02:26] cookie: ck_accname
+[21:02:26] cookie: Puser
+[21:02:26] cookie: Xauth
+[21:02:26] cookie: ptusertype
+[21:02:26] cookie: Pnick
+[21:02:26] cookie: Qnick
+[21:02:27] navigating to check URL
+[21:02:27] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=499adba529b6057568af1909dd1cbef0&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789131745530&username=40019230082810
+[21:02:27] game.html detected at top level, wrapping in iframe
+[21:02:27] set shenjiangshijie_uid=1488576529 from game URL
+[21:02:27] game username=40019230082810
+[21:02:28] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:02:28] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:02:29] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:05:58] doc: about:blank
+[21:05:58] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:05:58] pre-set shenjiangshijie_uid=40019230082810
+[21:05:58] cookie: USESSIONID
+[21:05:58] cookie: phlogact
+[21:05:58] cookie: Uauth
+[21:05:58] cookie: Pauth
+[21:05:58] cookie: ck_accname
+[21:05:58] cookie: Puser
+[21:05:58] cookie: Xauth
+[21:05:58] cookie: ptusertype
+[21:05:58] cookie: Pnick
+[21:05:58] cookie: Qnick
+[21:05:59] navigating to check URL
+[21:06:00] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=0ff76714b20930e0e89c3f8b7506e9a7&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789131958079&username=40019230082810
+[21:06:00] game.html detected at top level, wrapping in iframe
+[21:06:00] set shenjiangshijie_uid=1488576529 from game URL
+[21:06:00] game username=40019230082810
+[21:06:00] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:06:00] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:06:00] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:58:02] doc: about:blank
+[22:58:02] injecting cookies for 40019230082810 (uid=40019230082810)
+[22:58:02] pre-set shenjiangshijie_uid=40019230082810
+[22:58:02] cookie: USESSIONID
+[22:58:02] cookie: phlogact
+[22:58:02] cookie: Uauth
+[22:58:02] cookie: Pauth
+[22:58:02] cookie: ck_accname
+[22:58:02] cookie: Puser
+[22:58:02] cookie: Xauth
+[22:58:02] cookie: ptusertype
+[22:58:02] cookie: Pnick
+[22:58:02] cookie: Qnick
+[22:58:03] navigating to check URL
+[22:58:04] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=a10cca3c30c503644198114dc3cbdb3b&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789138681851&username=40019230082810
+[22:58:04] game.html detected at top level, wrapping in iframe
+[22:58:04] set shenjiangshijie_uid=1488576529 from game URL
+[22:58:04] game username=40019230082810
+[22:58:04] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:58:04] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:58:04] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[11:11:00] doc: about:blank
+[11:11:00] injecting cookies for 40019230082810 (uid=40019230082810)
+[11:11:00] pre-set shenjiangshijie_uid=40019230082810
+[11:11:00] cookie: USESSIONID
+[11:11:00] cookie: phlogact
+[11:11:00] cookie: Uauth
+[11:11:00] cookie: Pauth
+[11:11:00] cookie: ck_accname
+[11:11:00] cookie: Puser
+[11:11:00] cookie: Xauth
+[11:11:00] cookie: ptusertype
+[11:11:00] cookie: Pnick
+[11:11:00] cookie: Qnick
+[11:11:01] navigating to check URL
+[11:11:01] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=0d07db9465a649270ae3c4fe3c53b701&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789182659281&username=40019230082810
+[11:11:01] game.html detected at top level, wrapping in iframe
+[11:11:01] set shenjiangshijie_uid=1488576529 from game URL
+[11:11:01] game username=40019230082810
+[11:11:02] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[11:11:02] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[11:11:02] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:12:44] doc: about:blank
+[21:12:44] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:12:44] pre-set shenjiangshijie_uid=40019230082810
+[21:12:44] cookie: USESSIONID
+[21:12:44] cookie: phlogact
+[21:12:44] cookie: Uauth
+[21:12:44] cookie: Pauth
+[21:12:44] cookie: ck_accname
+[21:12:44] cookie: Puser
+[21:12:44] cookie: Xauth
+[21:12:44] cookie: ptusertype
+[21:12:44] cookie: Pnick
+[21:12:44] cookie: Qnick
+[21:12:45] navigating to check URL
+[21:12:45] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=c26ed960c1afb55b0343f585b84c149d&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789391563569&username=40019230082810
+[21:12:45] game.html detected at top level, wrapping in iframe
+[21:12:45] set shenjiangshijie_uid=1488576529 from game URL
+[21:12:45] game username=40019230082810
+[21:12:45] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:12:45] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:12:45] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:00:21] doc: about:blank
+[21:00:21] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:00:21] pre-set shenjiangshijie_uid=40019230082810
+[21:00:21] cookie: USESSIONID
+[21:00:21] cookie: phlogact
+[21:00:21] cookie: Uauth
+[21:00:21] cookie: Pauth
+[21:00:21] cookie: ck_accname
+[21:00:21] cookie: Puser
+[21:00:21] cookie: Xauth
+[21:00:21] cookie: ptusertype
+[21:00:21] cookie: Pnick
+[21:00:21] cookie: Qnick
+[21:00:22] navigating to check URL
+[21:00:22] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=d44c702c0b57ea44992bb1e0578a374b&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789477222165&username=40019230082810
+[21:00:22] game.html detected at top level, wrapping in iframe
+[21:00:22] set shenjiangshijie_uid=1488576529 from game URL
+[21:00:22] game username=40019230082810
+[21:00:23] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:00:23] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:00:23] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:32:39] doc: about:blank
+[21:32:39] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:32:39] pre-set shenjiangshijie_uid=40019230082810
+[21:32:39] cookie: USESSIONID
+[21:32:39] cookie: phlogact
+[21:32:39] cookie: Uauth
+[21:32:39] cookie: Pauth
+[21:32:39] cookie: ck_accname
+[21:32:39] cookie: Puser
+[21:32:39] cookie: Xauth
+[21:32:39] cookie: ptusertype
+[21:32:39] cookie: Pnick
+[21:32:39] cookie: Qnick
+[21:32:40] navigating to check URL
+[21:32:40] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=02aca54530180622cf1feac2c6063ba2&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789479159879&username=40019230082810
+[21:32:40] game.html detected at top level, wrapping in iframe
+[21:32:40] set shenjiangshijie_uid=1488576529 from game URL
+[21:32:40] game username=40019230082810
+[21:32:40] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:32:40] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:32:41] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:30:10] doc: about:blank
+[20:30:10] injecting cookies for 40019230082810 (uid=40019230082810)
+[20:30:10] pre-set shenjiangshijie_uid=40019230082810
+[20:30:10] cookie: USESSIONID
+[20:30:10] cookie: phlogact
+[20:30:10] cookie: Uauth
+[20:30:10] cookie: Pauth
+[20:30:10] cookie: ck_accname
+[20:30:10] cookie: Puser
+[20:30:10] cookie: Xauth
+[20:30:10] cookie: ptusertype
+[20:30:10] cookie: Pnick
+[20:30:10] cookie: Qnick
+[20:30:11] navigating to check URL
+[20:30:12] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=be7c5f2d0176cdce843eaa3ac4adca1e&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789561810134&username=40019230082810
+[20:30:12] game.html detected at top level, wrapping in iframe
+[20:30:12] set shenjiangshijie_uid=1488576529 from game URL
+[20:30:12] game username=40019230082810
+[20:30:12] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:30:12] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:30:12] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:09:28] doc: about:blank
+[08:09:28] injecting cookies for 40019230082810 (uid=40019230082810)
+[08:09:28] pre-set shenjiangshijie_uid=40019230082810
+[08:09:28] cookie: USESSIONID
+[08:09:28] cookie: phlogact
+[08:09:28] cookie: Uauth
+[08:09:28] cookie: Pauth
+[08:09:28] cookie: ck_accname
+[08:09:28] cookie: Puser
+[08:09:28] cookie: Xauth
+[08:09:28] cookie: ptusertype
+[08:09:28] cookie: Pnick
+[08:09:28] cookie: Qnick
+[08:09:29] navigating to check URL
+[08:09:29] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=a1eab9b49fc5926b8720097f7dc58c4a&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789603769566&username=40019230082810
+[08:09:29] game.html detected at top level, wrapping in iframe
+[08:09:29] set shenjiangshijie_uid=1488576529 from game URL
+[08:09:29] game username=40019230082810
+[08:09:30] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:09:30] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:09:30] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:13:19] doc: about:blank
+[21:13:19] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:13:20] pre-set shenjiangshijie_uid=40019230082810
+[21:13:20] cookie: USESSIONID
+[21:13:20] cookie: phlogact
+[21:13:20] cookie: Uauth
+[21:13:20] cookie: Pauth
+[21:13:20] cookie: ck_accname
+[21:13:20] cookie: Puser
+[21:13:20] cookie: Xauth
+[21:13:20] cookie: ptusertype
+[21:13:20] cookie: Pnick
+[21:13:20] cookie: Qnick
+[21:13:21] navigating to check URL
+[21:13:21] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=30ee35686bc472c042c870188741bc9f&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789650800882&username=40019230082810
+[21:13:21] game.html detected at top level, wrapping in iframe
+[21:13:21] set shenjiangshijie_uid=1488576529 from game URL
+[21:13:21] game username=40019230082810
+[21:13:21] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:13:21] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:13:22] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:13:57] doc: about:blank
+[21:13:57] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:13:57] pre-set shenjiangshijie_uid=40019230082810
+[21:13:57] cookie: USESSIONID
+[21:13:57] cookie: phlogact
+[21:13:57] cookie: Uauth
+[21:13:57] cookie: Pauth
+[21:13:57] cookie: ck_accname
+[21:13:57] cookie: Puser
+[21:13:57] cookie: Xauth
+[21:13:57] cookie: ptusertype
+[21:13:57] cookie: Pnick
+[21:13:57] cookie: Qnick
+[21:13:58] navigating to check URL
+[21:13:59] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=87760e8f5c1ed1f593109fdf5c194393&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789650838611&username=40019230082810
+[21:13:59] game.html detected at top level, wrapping in iframe
+[21:13:59] set shenjiangshijie_uid=1488576529 from game URL
+[21:13:59] game username=40019230082810
+[21:13:59] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:13:59] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:13:59] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:55:22] doc: about:blank
+[20:55:22] injecting cookies for 40019230082810 (uid=40019230082810)
+[20:55:22] pre-set shenjiangshijie_uid=40019230082810
+[20:55:22] cookie: USESSIONID
+[20:55:22] cookie: phlogact
+[20:55:22] cookie: Uauth
+[20:55:22] cookie: Pauth
+[20:55:22] cookie: ck_accname
+[20:55:22] cookie: Puser
+[20:55:22] cookie: Xauth
+[20:55:22] cookie: ptusertype
+[20:55:22] cookie: Pnick
+[20:55:22] cookie: Qnick
+[20:55:23] navigating to check URL
+[20:55:23] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=604a3e622c8f54c17824744d1492dc22&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789736122574&username=40019230082810
+[20:55:23] game.html detected at top level, wrapping in iframe
+[20:55:23] set shenjiangshijie_uid=1488576529 from game URL
+[20:55:23] game username=40019230082810
+[20:55:23] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:55:23] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:55:24] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:53:45] doc: about:blank
+[01:53:46] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:53:46] pre-set shenjiangshijie_uid=40019230082810
+[01:53:46] cookie: USESSIONID
+[01:53:46] cookie: phlogact
+[01:53:46] cookie: Uauth
+[01:53:46] cookie: Pauth
+[01:53:46] cookie: ck_accname
+[01:53:46] cookie: Puser
+[01:53:46] cookie: Xauth
+[01:53:46] cookie: ptusertype
+[01:53:46] cookie: Pnick
+[01:53:46] cookie: Qnick
+[01:53:47] navigating to check URL
+[01:53:47] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=fb5a7ec75ac9d7e1882be9bfd0fa60ca&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789754025787&username=40019230082810
+[01:53:47] game.html detected at top level, wrapping in iframe
+[01:53:47] set shenjiangshijie_uid=1488576529 from game URL
+[01:53:47] game username=40019230082810
+[01:53:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:53:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:53:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:15:11] doc: about:blank
+[20:15:11] injecting cookies for 40019230082810 (uid=40019230082810)
+[20:15:11] pre-set shenjiangshijie_uid=40019230082810
+[20:15:11] cookie: USESSIONID
+[20:15:11] cookie: phlogact
+[20:15:11] cookie: Uauth
+[20:15:11] cookie: Pauth
+[20:15:11] cookie: ck_accname
+[20:15:11] cookie: Puser
+[20:15:11] cookie: Xauth
+[20:15:11] cookie: ptusertype
+[20:15:11] cookie: Pnick
+[20:15:11] cookie: Qnick
+[20:15:12] navigating to check URL
+[20:15:12] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=1554564964568b1da8608b846a0fc146&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789906511498&username=40019230082810
+[20:15:12] game.html detected at top level, wrapping in iframe
+[20:15:12] set shenjiangshijie_uid=1488576529 from game URL
+[20:15:12] game username=40019230082810
+[20:15:12] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:15:12] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[20:15:13] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:58:05] doc: about:blank
+[21:58:05] injecting cookies for 40019230082810 (uid=40019230082810)
+[21:58:05] pre-set shenjiangshijie_uid=40019230082810
+[21:58:05] cookie: USESSIONID
+[21:58:05] cookie: phlogact
+[21:58:05] cookie: Uauth
+[21:58:05] cookie: Pauth
+[21:58:05] cookie: ck_accname
+[21:58:05] cookie: Puser
+[21:58:05] cookie: Xauth
+[21:58:05] cookie: ptusertype
+[21:58:05] cookie: Pnick
+[21:58:05] cookie: Qnick
+[21:58:06] navigating to check URL
+[21:58:06] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=60f36891ae4364966b527a3a9add3a03&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789912685385&username=40019230082810
+[21:58:06] game.html detected at top level, wrapping in iframe
+[21:58:06] set shenjiangshijie_uid=1488576529 from game URL
+[21:58:06] game username=40019230082810
+[21:58:06] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:58:06] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[21:58:07] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:11:27] doc: about:blank
+[22:11:27] injecting cookies for 40019230082810 (uid=40019230082810)
+[22:11:27] pre-set shenjiangshijie_uid=40019230082810
+[22:11:27] cookie: USESSIONID
+[22:11:27] cookie: phlogact
+[22:11:27] cookie: Uauth
+[22:11:27] cookie: Pauth
+[22:11:27] cookie: ck_accname
+[22:11:27] cookie: Puser
+[22:11:27] cookie: Xauth
+[22:11:27] cookie: ptusertype
+[22:11:27] cookie: Pnick
+[22:11:27] cookie: Qnick
+[22:11:28] navigating to check URL
+[22:11:29] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=4e82ee90334206665f5366568c1997ce&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789913488157&username=40019230082810
+[22:11:29] game.html detected at top level, wrapping in iframe
+[22:11:29] set shenjiangshijie_uid=1488576529 from game URL
+[22:11:29] game username=40019230082810
+[22:11:29] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:11:29] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:11:29] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:33:45] doc: about:blank
+[22:33:45] injecting cookies for 40019230082810 (uid=40019230082810)
+[22:33:45] pre-set shenjiangshijie_uid=40019230082810
+[22:33:45] cookie: USESSIONID
+[22:33:45] cookie: phlogact
+[22:33:45] cookie: Uauth
+[22:33:45] cookie: Pauth
+[22:33:45] cookie: ck_accname
+[22:33:45] cookie: Puser
+[22:33:45] cookie: Xauth
+[22:33:45] cookie: ptusertype
+[22:33:45] cookie: Pnick
+[22:33:45] cookie: Qnick
+[22:33:46] navigating to check URL
+[22:33:46] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=157a170097151074018fc0d244835e24&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789914825760&username=40019230082810
+[22:33:46] game.html detected
+[22:33:46] set shenjiangshijie_uid=1488576529 from game URL
+[22:33:46] game username=40019230082810
+[22:33:47] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=157a170097151074018fc0d244835e24&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789914825760&username=40019230082810
+[22:34:12] doc: about:blank
+[22:34:12] injecting cookies for 40019230082810 (uid=40019230082810)
+[22:34:12] pre-set shenjiangshijie_uid=40019230082810
+[22:34:12] cookie: USESSIONID
+[22:34:12] cookie: phlogact
+[22:34:12] cookie: Uauth
+[22:34:12] cookie: Pauth
+[22:34:12] cookie: ck_accname
+[22:34:12] cookie: Puser
+[22:34:12] cookie: Xauth
+[22:34:12] cookie: ptusertype
+[22:34:12] cookie: Pnick
+[22:34:12] cookie: Qnick
+[22:34:13] navigating to check URL
+[22:34:14] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=47e12f4f9334f0492a7c1fae83b53300&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789914853013&username=40019230082810
+[22:34:14] game.html detected
+[22:34:14] set shenjiangshijie_uid=1488576529 from game URL
+[22:34:14] game username=40019230082810
+[22:34:14] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=47e12f4f9334f0492a7c1fae83b53300&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789914853013&username=40019230082810
+[22:38:18] doc: about:blank
+[22:38:18] injecting cookies for 40019230082810 (uid=40019230082810)
+[22:38:18] pre-set shenjiangshijie_uid=40019230082810
+[22:38:18] cookie: USESSIONID
+[22:38:18] cookie: phlogact
+[22:38:18] cookie: Uauth
+[22:38:18] cookie: Pauth
+[22:38:18] cookie: ck_accname
+[22:38:18] cookie: Puser
+[22:38:18] cookie: Xauth
+[22:38:18] cookie: ptusertype
+[22:38:18] cookie: Pnick
+[22:38:18] cookie: Qnick
+[22:38:19] navigating to check URL
+[22:38:19] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=b01522342321ac6d2871ab1492847a0b&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789915098753&username=40019230082810
+[22:38:19] game.html detected, wrapping in iframe
+[22:38:19] set shenjiangshijie_uid=1488576529 from game URL
+[22:38:19] game username=40019230082810
+[22:38:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:38:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:38:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:47:26] doc: about:blank
+[22:47:26] injecting cookies for 40019230082810 (uid=40019230082810)
+[22:47:26] pre-set shenjiangshijie_uid=40019230082810
+[22:47:26] cookie: USESSIONID
+[22:47:26] cookie: phlogact
+[22:47:26] cookie: Uauth
+[22:47:26] cookie: Pauth
+[22:47:26] cookie: ck_accname
+[22:47:26] cookie: Puser
+[22:47:26] cookie: Xauth
+[22:47:26] cookie: ptusertype
+[22:47:26] cookie: Pnick
+[22:47:26] cookie: Qnick
+[22:47:27] navigating to check URL
+[22:47:27] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=c1cc8ebb30f3fda45e590fd9ed5cdb45&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789915646589&username=40019230082810
+[22:47:27] game.html detected, wrapping in iframe
+[22:47:27] set shenjiangshijie_uid=1488576529 from game URL
+[22:47:27] game username=40019230082810
+[22:47:27] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:47:27] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[22:47:28] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[23:08:27] doc: about:blank
+[23:08:27] injecting cookies for 40019230082810 (uid=40019230082810)
+[23:08:27] pre-set shenjiangshijie_uid=40019230082810
+[23:08:27] cookie: USESSIONID
+[23:08:27] cookie: phlogact
+[23:08:27] cookie: Uauth
+[23:08:27] cookie: Pauth
+[23:08:27] cookie: ck_accname
+[23:08:27] cookie: Puser
+[23:08:27] cookie: Xauth
+[23:08:27] cookie: ptusertype
+[23:08:27] cookie: Pnick
+[23:08:27] cookie: Qnick
+[23:08:28] navigating to check URL
+[23:08:28] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=757d64626de024ebdd92ebb202f55853&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789916907423&username=40019230082810
+[23:08:28] game.html detected, wrapping in iframe
+[23:08:28] set shenjiangshijie_uid=1488576529 from game URL
+[23:08:28] game username=40019230082810
+[23:08:28] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[23:08:28] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[23:08:29] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[23:32:19] doc: about:blank
+[23:32:19] injecting cookies for 40019230082810 (uid=40019230082810)
+[23:32:19] pre-set shenjiangshijie_uid=40019230082810
+[23:32:19] cookie: USESSIONID
+[23:32:19] cookie: phlogact
+[23:32:19] cookie: Uauth
+[23:32:19] cookie: Pauth
+[23:32:19] cookie: ck_accname
+[23:32:19] cookie: Puser
+[23:32:19] cookie: Xauth
+[23:32:19] cookie: ptusertype
+[23:32:19] cookie: Pnick
+[23:32:19] cookie: Qnick
+[23:32:20] navigating to check URL
+[23:32:20] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=46f9a5e59e1e5e63d895798daaafd354&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789918339205&username=40019230082810
+[23:32:20] game.html detected, wrapping in iframe
+[23:32:20] set shenjiangshijie_uid=1488576529 from game URL
+[23:32:20] game username=40019230082810
+[23:32:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[23:32:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[23:32:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:25:48] doc: about:blank
+[01:25:48] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:25:48] pre-set shenjiangshijie_uid=40019230082810
+[01:25:48] cookie: USESSIONID
+[01:25:48] cookie: phlogact
+[01:25:48] cookie: Uauth
+[01:25:48] cookie: Pauth
+[01:25:48] cookie: ck_accname
+[01:25:48] cookie: Puser
+[01:25:48] cookie: Xauth
+[01:25:48] cookie: ptusertype
+[01:25:48] cookie: Pnick
+[01:25:48] cookie: Qnick
+[01:25:49] navigating to check URL
+[01:25:49] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=64f3f9fa55fa0720602045b8bc66174b&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789925148369&username=40019230082810
+[01:25:49] game.html detected, wrapping in iframe
+[01:25:49] set shenjiangshijie_uid=1488576529 from game URL
+[01:25:49] game username=40019230082810
+[01:25:49] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:25:49] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:25:50] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:26:33] doc: about:blank
+[01:26:33] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:26:33] pre-set shenjiangshijie_uid=40019230082810
+[01:26:33] cookie: USESSIONID
+[01:26:33] cookie: phlogact
+[01:26:33] cookie: Uauth
+[01:26:33] cookie: Pauth
+[01:26:33] cookie: ck_accname
+[01:26:33] cookie: Puser
+[01:26:33] cookie: Xauth
+[01:26:33] cookie: ptusertype
+[01:26:33] cookie: Pnick
+[01:26:33] cookie: Qnick
+[01:26:34] navigating to check URL
+[01:26:34] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=4ad3d6c6f7d88311c1d97cbb027924d4&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789925193092&username=40019230082810
+[01:26:34] game.html detected, wrapping in iframe
+[01:26:34] set shenjiangshijie_uid=1488576529 from game URL
+[01:26:34] game username=40019230082810
+[01:26:34] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:26:34] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:26:34] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:43:54] doc: about:blank
+[01:43:54] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:43:54] pre-set shenjiangshijie_uid=40019230082810
+[01:43:54] cookie: USESSIONID
+[01:43:54] cookie: phlogact
+[01:43:54] cookie: Uauth
+[01:43:54] cookie: Pauth
+[01:43:54] cookie: ck_accname
+[01:43:54] cookie: Puser
+[01:43:54] cookie: Xauth
+[01:43:54] cookie: ptusertype
+[01:43:54] cookie: Pnick
+[01:43:54] cookie: Qnick
+[01:43:55] navigating to check URL
+[01:43:56] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=bb09587c51711cde96ddfe90bdf8a654&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789926234929&username=40019230082810
+[01:43:56] game.html detected, wrapping in iframe
+[01:43:56] set shenjiangshijie_uid=1488576529 from game URL
+[01:43:56] game username=40019230082810
+[01:43:56] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:43:56] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:43:56] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:45:18] doc: about:blank
+[01:45:18] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:45:18] pre-set shenjiangshijie_uid=40019230082810
+[01:45:18] cookie: USESSIONID
+[01:45:18] cookie: phlogact
+[01:45:18] cookie: Uauth
+[01:45:18] cookie: Pauth
+[01:45:18] cookie: ck_accname
+[01:45:18] cookie: Puser
+[01:45:18] cookie: Xauth
+[01:45:18] cookie: ptusertype
+[01:45:18] cookie: Pnick
+[01:45:18] cookie: Qnick
+[01:45:19] navigating to check URL
+[01:45:19] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=f255fd06e138470d1b092a4517dda334&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789926318654&username=40019230082810
+[01:45:19] game.html detected, wrapping in iframe
+[01:45:19] set shenjiangshijie_uid=1488576529 from game URL
+[01:45:19] game username=40019230082810
+[01:45:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:45:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:45:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:46:33] doc: about:blank
+[01:46:33] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:46:33] pre-set shenjiangshijie_uid=40019230082810
+[01:46:33] cookie: USESSIONID
+[01:46:33] cookie: phlogact
+[01:46:33] cookie: Uauth
+[01:46:33] cookie: Pauth
+[01:46:33] cookie: ck_accname
+[01:46:33] cookie: Puser
+[01:46:33] cookie: Xauth
+[01:46:33] cookie: ptusertype
+[01:46:33] cookie: Pnick
+[01:46:33] cookie: Qnick
+[01:46:34] navigating to check URL
+[01:46:34] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=6088b3baa4865e230b68410f395ac801&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789926393132&username=40019230082810
+[01:46:34] game.html detected, wrapping in iframe
+[01:46:34] set shenjiangshijie_uid=1488576529 from game URL
+[01:46:34] game username=40019230082810
+[01:46:34] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:46:34] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:46:35] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:21:52] doc: about:blank
+[08:21:52] injecting cookies for 40019230082810 (uid=40019230082810)
+[08:21:52] pre-set shenjiangshijie_uid=40019230082810
+[08:21:52] cookie: USESSIONID
+[08:21:52] cookie: phlogact
+[08:21:52] cookie: Uauth
+[08:21:52] cookie: Pauth
+[08:21:52] cookie: ck_accname
+[08:21:52] cookie: Puser
+[08:21:52] cookie: Xauth
+[08:21:52] cookie: ptusertype
+[08:21:52] cookie: Pnick
+[08:21:52] cookie: Qnick
+[08:21:53] navigating to check URL
+[08:21:54] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=e1d3a7fe73520cbedee4d9a6f1cc0896&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1789950112625&username=40019230082810
+[08:21:54] game.html detected, wrapping in iframe
+[08:21:54] set shenjiangshijie_uid=1488576529 from game URL
+[08:21:54] game username=40019230082810
+[08:21:54] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:21:54] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[08:21:54] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:33:46] doc: about:blank
+[01:33:46] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:33:46] pre-set shenjiangshijie_uid=40019230082810
+[01:33:46] cookie: USESSIONID
+[01:33:46] cookie: phlogact
+[01:33:46] cookie: Uauth
+[01:33:46] cookie: Pauth
+[01:33:46] cookie: ck_accname
+[01:33:46] cookie: Puser
+[01:33:46] cookie: Xauth
+[01:33:46] cookie: ptusertype
+[01:33:46] cookie: Pnick
+[01:33:46] cookie: Qnick
+[01:33:47] navigating to check URL
+[01:33:47] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=fb73b82f52575ae0fba6ae2a0750538e&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1790012025549&username=40019230082810
+[01:33:47] game.html detected, wrapping in iframe
+[01:33:47] set shenjiangshijie_uid=1488576529 from game URL
+[01:33:47] game username=40019230082810
+[01:33:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:33:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:33:48] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:20:19] doc: about:blank
+[01:20:19] injecting cookies for 40019230082810 (uid=40019230082810)
+[01:20:19] pre-set shenjiangshijie_uid=40019230082810
+[01:20:19] cookie: USESSIONID
+[01:20:19] cookie: phlogact
+[01:20:19] cookie: Uauth
+[01:20:19] cookie: Pauth
+[01:20:19] cookie: ck_accname
+[01:20:19] cookie: Puser
+[01:20:19] cookie: Xauth
+[01:20:19] cookie: ptusertype
+[01:20:19] cookie: Pnick
+[01:20:19] cookie: Qnick
+[01:20:20] navigating to check URL
+[01:20:20] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=643c9b91f8d615cf9e11e5de8aaf031f&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1790097620334&username=40019230082810
+[01:20:20] game.html detected, wrapping in iframe
+[01:20:20] set shenjiangshijie_uid=1488576529 from game URL
+[01:20:20] game username=40019230082810
+[01:20:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:20:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[01:20:20] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[10:06:45] doc: about:blank
+[10:06:45] injecting cookies for 40019230082810 (uid=40019230082810)
+[10:06:45] pre-set shenjiangshijie_uid=40019230082810
+[10:06:45] cookie: USESSIONID
+[10:06:45] cookie: phlogact
+[10:06:45] cookie: Uauth
+[10:06:45] cookie: Pauth
+[10:06:45] cookie: ck_accname
+[10:06:45] cookie: Puser
+[10:06:45] cookie: Xauth
+[10:06:45] cookie: ptusertype
+[10:06:45] cookie: Pnick
+[10:06:45] cookie: Qnick
+[10:06:46] navigating to check URL
+[10:06:47] doc: http://sjsj-client.wanwan4399.com/www_sjsj/game.html?level=8&show=1&isCrossDomain=1&canBack=true&validateState=1&regLevel=8&sig=e1eaa21d18b9ef37d7a3b96ab2bbd196&uid=1488576529&fcm=0&loginLevel=8&ptusertype=4399&time=1790129207434&username=40019230082810
+[10:06:47] game.html detected, wrapping in iframe
+[10:06:47] set shenjiangshijie_uid=1488576529 from game URL
+[10:06:47] game username=40019230082810
+[10:06:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[10:06:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html
+[10:06:47] doc: file:///C:/Users/Administrator/AppData/Local/Temp/sjsj_iframe_40019230082810.html

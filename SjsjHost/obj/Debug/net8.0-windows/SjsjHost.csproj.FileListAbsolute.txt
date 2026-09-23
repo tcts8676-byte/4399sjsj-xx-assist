@@ -1,0 +1,17 @@
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.GeneratedMSBuildEditorConfig.editorconfig
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.AssemblyInfoInputs.cache
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.AssemblyInfo.cs
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.csproj.CoreCompileInputs.cache
+E:\labubu\game\sjsj-login\SjsjHost\bin\Debug\net8.0-windows\SjsjHost.exe
+E:\labubu\game\sjsj-login\SjsjHost\bin\Debug\net8.0-windows\SjsjHost.deps.json
+E:\labubu\game\sjsj-login\SjsjHost\bin\Debug\net8.0-windows\SjsjHost.runtimeconfig.json
+E:\labubu\game\sjsj-login\SjsjHost\bin\Debug\net8.0-windows\SjsjHost.dll
+E:\labubu\game\sjsj-login\SjsjHost\bin\Debug\net8.0-windows\SjsjHost.pdb
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.dll
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\refint\SjsjHost.dll
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.pdb
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.genruntimeconfig.cache
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\ref\SjsjHost.dll
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.LoginForm.resources
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.MainForm.resources
+E:\labubu\game\sjsj-login\SjsjHost\obj\Debug\net8.0-windows\SjsjHost.csproj.GenerateResource.cache

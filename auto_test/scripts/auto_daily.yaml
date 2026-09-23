@@ -1,0 +1,116 @@
+name: "自动日常"
+description: "自动完成日常活动任务"
+steps:
+  - name: "等待游戏就绪"
+    action: wait
+    seconds: 2
+
+  # ========== 第一步: 打开日常活动 ==========
+  - name: "点击日常活动入口"
+    action: click
+    x: 50
+    y: 600
+    delay: 2.0
+
+  # 如果有日常活动界面的截图，可以用图像匹配替代坐标点击:
+  # - name: "等待日常活动界面"
+  #   action: wait_for_image
+  #   image: "daily_panel.png"
+  #   timeout: 10
+
+  # ========== 第二步: 领取各项奖励 ==========
+  - name: "领取活跃度奖励"
+    action: click
+    x: 200
+    y: 300
+    delay: 1.5
+
+  - name: "领取签到奖励"
+    action: click
+    x: 300
+    y: 300
+    delay: 1.5
+    continue_on_error: true
+
+  - name: "领取在线奖励"
+    action: click
+    x: 400
+    y: 300
+    delay: 1.5
+    continue_on_error: true
+
+  # ========== 第三步: 执行日常副本 ==========
+  - name: "点击日常副本"
+    action: click
+    x: 512
+    y: 350
+    delay: 2.0
+
+  - name: "选择副本难度"
+    action: click
+    x: 300
+    y: 400
+    delay: 1.0
+    continue_on_error: true
+
+  - name: "开始副本"
+    action: click
+    x: 512
+    y: 500
+    delay: 3.0
+
+  # 等待副本完成 (根据副本时间调整)
+  - name: "等待副本进行"
+    action: wait
+    seconds: 10
+
+  - name: "点击结算奖励"
+    action: click
+    x: 512
+    y: 400
+    delay: 2.0
+    continue_on_error: true
+
+  # ========== 第四步: 完成其他日常 ==========
+  - name: "完成竞技场挑战"
+    action: click
+    x: 600
+    y: 300
+    delay: 2.0
+    continue_on_error: true
+
+  - name: "等待竞技场"
+    action: wait
+    seconds: 5
+
+  - name: "竞技场结算"
+    action: click
+    x: 512
+    y: 400
+    delay: 2.0
+    continue_on_error: true
+
+  # ========== 第五步: 领取日常完成奖励 ==========
+  - name: "打开日常奖励面板"
+    action: click
+    x: 100
+    y: 200
+    delay: 1.5
+
+  - name: "一键领取所有奖励"
+    action: click
+    x: 512
+    y: 450
+    delay: 2.0
+    continue_on_error: true
+
+  # ========== 第六步: 关闭并截图 ==========
+  - name: "关闭日常面板"
+    action: click
+    x: 680
+    y: 120
+    delay: 1.0
+
+  - name: "截图保存结果"
+    action: screenshot
+    name: "daily_complete"

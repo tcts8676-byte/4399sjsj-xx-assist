@@ -1,0 +1,97 @@
+name: "自动战魂殿"
+description: "自动完成战魂殿挑战任务"
+steps:
+  - name: "等待游戏就绪"
+    action: wait
+    seconds: 2
+
+  # ========== 第一步: 打开战魂殿 ==========
+  - name: "点击战魂殿入口"
+    action: click
+    x: 250
+    y: 600
+    delay: 2.0
+
+  # ========== 第二步: 选择关卡 ==========
+  - name: "选择挑战关卡"
+    action: click
+    x: 300
+    y: 300
+    delay: 1.5
+    continue_on_error: true
+
+  - name: "确认关卡"
+    action: click
+    x: 512
+    y: 400
+    delay: 1.5
+    continue_on_error: true
+
+  # ========== 第三步: 开始挑战 ==========
+  - name: "点击挑战按钮"
+    action: click
+    x: 512
+    y: 450
+    delay: 3.0
+
+  # ========== 第四步: 自动战斗 ==========
+  - name: "开启自动战斗"
+    action: click
+    x: 600
+    y: 500
+    delay: 1.0
+    continue_on_error: true
+
+  # 等待战斗结束 (根据战力调整时间)
+  - name: "等待战斗进行"
+    action: wait
+    seconds: 15
+
+  # ========== 第五步: 结算 ==========
+  - name: "战斗结算点击"
+    action: click
+    x: 512
+    y: 400
+    delay: 2.0
+    continue_on_error: true
+
+  - name: "领取通关奖励"
+    action: click
+    x: 512
+    y: 450
+    delay: 1.5
+    continue_on_error: true
+
+  # ========== 第六步: 重复挑战 (每天可多次) ==========
+  - name: "再次挑战"
+    action: loop
+    count: 3
+    steps:
+      - name: "点击再次挑战"
+        action: click
+        x: 400
+        y: 450
+        delay: 3.0
+        continue_on_error: true
+
+      - name: "等待战斗"
+        action: wait
+        seconds: 15
+
+      - name: "结算"
+        action: click
+        x: 512
+        y: 400
+        delay: 2.0
+        continue_on_error: true
+
+  # ========== 第七步: 关闭界面 ==========
+  - name: "关闭战魂殿面板"
+    action: click
+    x: 680
+    y: 120
+    delay: 1.0
+
+  - name: "截图保存结果"
+    action: screenshot
+    name: "war_soul_complete"

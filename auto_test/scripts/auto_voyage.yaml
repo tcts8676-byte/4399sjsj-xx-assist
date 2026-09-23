@@ -1,0 +1,111 @@
+name: "自动远航"
+description: "自动完成远航派遣任务"
+steps:
+  - name: "等待游戏就绪"
+    action: wait
+    seconds: 2
+
+  # ========== 第一步: 打开远航界面 ==========
+  - name: "点击远航入口"
+    action: click
+    x: 350
+    y: 600
+    delay: 2.0
+
+  # ========== 第二步: 检查可派遣船只 ==========
+  - name: "查看可派遣船只"
+    action: wait
+    seconds: 2
+
+  # ========== 第三步: 派遣船只 ==========
+  - name: "选择第一艘船"
+    action: click
+    x: 200
+    y: 300
+    delay: 1.0
+    continue_on_error: true
+
+  - name: "选择目的地"
+    action: click
+    x: 400
+    y: 350
+    delay: 1.0
+    continue_on_error: true
+
+  - name: "确认派遣"
+    action: click
+    x: 512
+    y: 450
+    delay: 2.0
+    continue_on_error: true
+
+  # 重复派遣多艘船
+  - name: "继续派遣"
+    action: loop
+    count: 5
+    steps:
+      - name: "选择船只"
+        action: click
+        x: 200
+        y: 300
+        delay: 1.0
+        continue_on_error: true
+      - name: "选择目的地"
+        action: click
+        x: 400
+        y: 350
+        delay: 1.0
+        continue_on_error: true
+      - name: "确认"
+        action: click
+        x: 512
+        y: 450
+        delay: 1.5
+
+  # ========== 第四步: 领取已完成的远航奖励 ==========
+  - name: "点击已完成远航"
+    action: click
+    x: 300
+    y: 200
+    delay: 1.5
+    continue_on_error: true
+
+  - name: "一键领取奖励"
+    action: click
+    x: 512
+    y: 450
+    delay: 2.0
+    continue_on_error: true
+
+  # ========== 第五步: 商店购买 (如果有免费物品) ==========
+  - name: "打开远航商店"
+    action: click
+    x: 500
+    y: 200
+    delay: 1.5
+    continue_on_error: true
+
+  - name: "购买免费物品"
+    action: click
+    x: 200
+    y: 350
+    delay: 1.0
+    continue_on_error: true
+
+  - name: "确认购买"
+    action: click
+    x: 512
+    y: 450
+    delay: 1.5
+    continue_on_error: true
+
+  # ========== 第六步: 关闭界面 ==========
+  - name: "关闭远航面板"
+    action: click
+    x: 680
+    y: 120
+    delay: 1.0
+
+  - name: "截图保存结果"
+    action: screenshot
+    name: "voyage_complete"

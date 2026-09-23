@@ -1,0 +1,58 @@
+name: "Game Action Test"
+description: "Perform actions after entering game"
+depends: "Login Test"
+steps:
+  - name: "Wait for game to be ready"
+    action: wait_for_image
+    image: "game_ready.png"
+    timeout: 30
+
+  - name: "Click daily reward"
+    action: click_image
+    image: "daily_reward_btn.png"
+    timeout: 10
+    continue_on_error: true
+
+  - name: "Wait for reward panel"
+    action: wait
+    seconds: 2
+
+  - name: "Click claim reward"
+    action: click
+    x: 512
+    y: 400
+    continue_on_error: true
+
+  - name: "Close reward panel"
+    action: click
+    x: 680
+    y: 200
+    delay: 1
+
+  - name: "Click battle button"
+    action: click_image
+    image: "battle_btn.png"
+    timeout: 10
+    continue_on_error: true
+
+  - name: "Wait for battle screen"
+    action: wait
+    seconds: 3
+
+  - name: "Screenshot battle"
+    action: screenshot
+    name: "battle_screen"
+
+  - name: "Loop click attack 5 times"
+    action: loop
+    count: 5
+    steps:
+      - name: "Click attack"
+        action: click
+        x: 512
+        y: 450
+        delay: 2.0
+
+  - name: "Final screenshot"
+    action: screenshot
+    name: "game_action_result"
