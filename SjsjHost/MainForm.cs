@@ -1,12 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Threading;
 using System.Windows.Forms;
 
 namespace SjsjHost
@@ -68,10 +66,6 @@ namespace SjsjHost
         private readonly string _logFile;
 
         private WebBrowser _webBrowser;
-        private Panel _sidebarPanel;
-        private Label _statusLabel;
-        private Label _taskLabel;
-        private TextBox _logBox;
 
         private bool _gameLoaded;
 
@@ -99,7 +93,7 @@ namespace SjsjHost
             this.Text = "\u9EA6\u82BD\u7CD6 [" + _username + "]";
             this.StartPosition = FormStartPosition.Manual;
             this.Location = new Point(0, 0);
-            this.ClientSize = new Size(1170, 590);
+            this.ClientSize = new Size(1040, 630);
             this.FormBorderStyle = FormBorderStyle.None;
             this.MaximizeBox = false;
             this.BackColor = Color.FromArgb(0, 0, 0);
@@ -127,7 +121,7 @@ namespace SjsjHost
                 ForeColor = Color.White,
                 Font = new Font("Microsoft YaHei", 9f),
                 AutoSize = false,
-                Width = 1000,
+                Width = this.ClientSize.Width - 130,
                 Height = 30,
                 Location = new Point(10, 0),
                 TextAlign = ContentAlignment.MiddleLeft
@@ -166,14 +160,14 @@ namespace SjsjHost
             titleBar.Controls.Add(btnMin);
 
             int gameTop = 30;
-            int gameHeight = 560;
+            int gameHeight = this.ClientSize.Height - gameTop;
 
             _webBrowser = new WebBrowser
             {
                 ScriptErrorsSuppressed = true,
                 Dock = DockStyle.None,
-                Size = new Size(1180, gameHeight + 10),
-                Location = new Point(-5, gameTop - 5),
+                Size = new Size(this.ClientSize.Width, gameHeight),
+                Location = new Point(0, gameTop),
                 ScrollBarsEnabled = false,
                 IsWebBrowserContextMenuEnabled = false,
                 Margin = new Padding(0),
@@ -181,9 +175,6 @@ namespace SjsjHost
             };
             _webBrowser.DocumentCompleted += WebBrowser_DocumentCompleted;
             this.Controls.Add(_webBrowser);
-
-            CreateSidebar(gameTop, gameHeight);
-            _sidebarPanel.BringToFront();
 
             this.Controls.Add(titleBar);
             titleBar.BringToFront();
@@ -267,127 +258,11 @@ namespace SjsjHost
         {
             try
             {
-                var rgn = CreateRectRgn(2, 2, 1170, 558);
+                var rgn = CreateRectRgn(2, 2, this.ClientSize.Width - 4, this.ClientSize.Height - 34);
                 SetWindowRgn(hWnd, rgn, true);
             }
             catch { }
         }
-
-        private void CreateSidebar(int gameTop, int gameHeight)
-        {
-            _sidebarPanel = new Panel
-            {
-                Size = new Size(150, gameHeight),
-                Location = new Point(1020, gameTop),
-                BackColor = Color.FromArgb(26, 26, 46)
-            };
-            this.Controls.Add(_sidebarPanel);
-
-            var titleLabel = new Label
-            {
-                Text = "\u81EA\u52A8\u6302\u673A",
-                Font = new Font("Microsoft YaHei", 11f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(255, 215, 106),
-                BackColor = Color.Transparent,
-                AutoSize = false,
-                Width = 150,
-                Height = 30,
-                TextAlign = ContentAlignment.MiddleCenter,
-                Location = new Point(0, 8)
-            };
-            _sidebarPanel.Controls.Add(titleLabel);
-
-            var sep = new Panel { Height = 1, BackColor = Color.FromArgb(51, 51, 51), Width = 130, Location = new Point(10, 40) };
-            _sidebarPanel.Controls.Add(sep);
-
-            int y = 50;
-            AddSidebarButton("\u622A\u56FE", y, Color.FromArgb(42, 74, 107), OnScreenshotClick);
-            y += 34;
-            AddSidebarButton("\u53D6\u5750\u6807", y, Color.FromArgb(42, 74, 107), OnGetCoordsClick);
-            y += 40;
-
-            AddSidebarButton("\u81EA\u52A8\u65E5\u5E38", y, Color.FromArgb(14, 90, 58), OnAutoDailyClick);
-            y += 34;
-            AddSidebarButton("\u5929\u547D\u517D", y, Color.FromArgb(14, 90, 58), OnDestinyBeastClick);
-            y += 34;
-            AddSidebarButton("\u6218\u9B42\u6BBF", y, Color.FromArgb(14, 90, 58), OnWarSoulClick);
-            y += 34;
-            AddSidebarButton("\u8FDC\u822A", y, Color.FromArgb(14, 90, 58), OnVoyageClick);
-            y += 40;
-
-            AddSidebarButton("\u505C\u6B62", y, Color.FromArgb(90, 26, 26), OnStopClick);
-            y += 44;
-
-            _statusLabel = new Label
-            {
-                Text = "\u5C31\u7EEA",
-                Font = new Font("Consolas", 8f),
-                ForeColor = Color.FromArgb(83, 215, 105),
-                BackColor = Color.FromArgb(15, 52, 96),
-                AutoSize = false,
-                Width = 150,
-                Height = 20,
-                Location = new Point(0, y),
-                Padding = new Padding(4, 0, 0, 0),
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-            _sidebarPanel.Controls.Add(_statusLabel);
-            y += 20;
-
-            _taskLabel = new Label
-            {
-                Text = "\u6682\u65E0\u6267\u884C",
-                Font = new Font("Consolas", 7f),
-                ForeColor = Color.FromArgb(170, 221, 255),
-                BackColor = Color.FromArgb(15, 52, 96),
-                AutoSize = false,
-                Width = 150,
-                Height = 18,
-                Location = new Point(0, y),
-                Padding = new Padding(4, 0, 0, 0),
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-            _sidebarPanel.Controls.Add(_taskLabel);
-            y += 22;
-
-            _logBox = new TextBox
-            {
-                Multiline = true,
-                ReadOnly = true,
-                BackColor = Color.FromArgb(10, 10, 26),
-                ForeColor = Color.FromArgb(0, 255, 136),
-                Font = new Font("Consolas", 7f),
-                BorderStyle = BorderStyle.None,
-                ScrollBars = ScrollBars.Vertical,
-                Location = new Point(10, y),
-                Width = 130,
-                Height = _sidebarPanel.Height - y - 8
-            };
-            _sidebarPanel.Controls.Add(_logBox);
-        }
-
-        private void AddSidebarButton(string text, int y, Color backColor, EventHandler onClick)
-        {
-            var btn = new Button
-            {
-                Text = text,
-                Font = new Font("Microsoft YaHei", 9f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(224, 224, 224),
-                BackColor = backColor,
-                FlatStyle = FlatStyle.Flat,
-                Size = new Size(130, 28),
-                Location = new Point(10, y),
-                Cursor = Cursors.Hand
-            };
-            btn.FlatAppearance.BorderSize = 0;
-            btn.Click += onClick;
-            _sidebarPanel.Controls.Add(btn);
-        }
-
-        private void OnAutoDailyClick(object sender, EventArgs e) { RunScript("auto_daily.yaml"); }
-        private void OnDestinyBeastClick(object sender, EventArgs e) { RunScript("auto_destiny_beast.yaml"); }
-        private void OnWarSoulClick(object sender, EventArgs e) { RunScript("auto_war_soul.yaml"); }
-        private void OnVoyageClick(object sender, EventArgs e) { RunScript("auto_voyage.yaml"); }
 
         // ── Cookie injection + game load (mirrors PS1 parent flow) ──
 
@@ -556,128 +431,9 @@ namespace SjsjHost
             return m.Success ? Uri.UnescapeDataString(m.Groups[1].Value) : null;
         }
 
-        // ── Sidebar callbacks ──
-
-        private void OnScreenshotClick(object sender, EventArgs e)
-        {
-            try
-            {
-                string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "screenshots");
-                Directory.CreateDirectory(dir);
-                string path = Path.Combine(dir, $"shot_{DateTime.Now:yyyyMMdd_HHmmss}.png");
-                var screenPos = this.PointToScreen(_webBrowser.Location);
-                using (var bmp = new Bitmap(_webBrowser.Width, _webBrowser.Height))
-                {
-                    using (var g = Graphics.FromImage(bmp))
-                        g.CopyFromScreen(screenPos, Point.Empty, _webBrowser.Size);
-                    bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-                }
-                AppendLog($"\u622A\u56FE: {Path.GetFileName(path)}");
-            }
-            catch (Exception ex) { AppendLog($"\u622A\u56FE\u5931\u8D25: {ex.Message}"); }
-        }
-
-        private void OnGetCoordsClick(object sender, EventArgs e)
-        {
-            try
-            {
-                var screenPos = this.PointToScreen(_webBrowser.Location);
-                var mousePos = Cursor.Position;
-                int x = mousePos.X - screenPos.X;
-                int y = mousePos.Y - screenPos.Y;
-                AppendLog($"\u5750\u6807: x={x}, y={y}");
-            }
-            catch (Exception ex) { AppendLog($"\u53D6\u5750\u6807\u5931\u8D25: {ex.Message}"); }
-        }
-
-        // ── Script runner ──
-
-        private Thread _scriptThread;
-        private volatile bool _scriptRunning;
-
-        private void RunScript(string filename)
-        {
-            if (_scriptRunning)
-            {
-                AppendLog("\u505C\u6B62\u5F53\u524D\u4EFB\u52A1...");
-                _scriptRunning = false;
-                _scriptThread?.Join(5000);
-            }
-
-            string scriptPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scripts", filename);
-            if (!File.Exists(scriptPath))
-            {
-                AppendLog($"\u811A\u672C\u4E0D\u5B58\u5728: {filename}");
-                return;
-            }
-
-            string label = filename.Replace("auto_", "").Replace(".yaml", "");
-            SetStatus("\u6267\u884C\u4E2D");
-            SetTask(label);
-            AppendLog($"\u5F00\u59CB: {label}");
-
-            _scriptRunning = true;
-            _scriptThread = new Thread(() =>
-            {
-                try
-                {
-                    string autoTestDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "auto_test");
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "python",
-                        Arguments = $"\"{Path.Combine(autoTestDir, "run_script.py")}\" \"{scriptPath}\" \"{Path.Combine(autoTestDir, "config.yaml")}\"",
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        WorkingDirectory = autoTestDir
-                    };
-                    var proc = Process.Start(psi);
-                    proc.OutputDataReceived += (s, ev) => { if (ev.Data != null) AppendLog(ev.Data); };
-                    proc.ErrorDataReceived += (s, ev) => { if (ev.Data != null) AppendLog(ev.Data); };
-                    proc.BeginOutputReadLine();
-                    proc.BeginErrorReadLine();
-                    proc.WaitForExit(300000);
-                    AppendLog(_scriptRunning ? $"\u5B8C\u6210: {label}" : $"\u5DF2\u505C\u6B62: {label}");
-                    SetStatus(_scriptRunning ? "\u5B8C\u6210" : "\u5DF2\u505C\u6B62");
-                }
-                catch (Exception ex) { AppendLog($"\u51FA\u9519: {ex.Message}"); SetStatus("\u51FA\u9519"); }
-                finally { SetTask("\u6682\u65E0\u6267\u884C"); _scriptRunning = false; }
-            }) { IsBackground = true };
-            _scriptThread.Start();
-        }
-
-        private void OnStopClick(object sender, EventArgs e)
-        {
-            _scriptRunning = false;
-            AppendLog("\u5DF2\u505C\u6B62");
-            SetStatus("\u5DF2\u505C\u6B62");
-            SetTask("\u6682\u65E0\u6267\u884C");
-        }
-
-        // ── Helpers ──
-
-        private void AppendLog(string msg)
-        {
-            if (this.InvokeRequired) { this.BeginInvoke(new Action(() => AppendLog(msg))); return; }
-            _logBox.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
-        }
-
-        private void SetStatus(string text)
-        {
-            if (this.InvokeRequired) { this.BeginInvoke(new Action(() => SetStatus(text))); return; }
-            _statusLabel.Text = text;
-        }
-
-        private void SetTask(string text)
-        {
-            if (this.InvokeRequired) { this.BeginInvoke(new Action(() => SetTask(text))); return; }
-            _taskLabel.Text = text;
-        }
-
         private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            try { _scriptRunning = false; FlashHelper.CleanupRegistration(); } catch { }
+            try { FlashHelper.CleanupRegistration(); } catch { }
         }
 
         private void Log(string msg)
