@@ -1,3 +1,0 @@
-[00:56:59] ps1 path: E:\labubu\game\sjsj-login\sjsj_host_clean.ps1
-[00:56:59] ps1 exists: True
-[00:56:59] child launched (pid=22020)

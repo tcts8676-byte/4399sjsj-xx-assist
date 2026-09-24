@@ -6,9 +6,11 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
     private let username: String
     private let uid: String
     private let cookies: [String: String]
+    private let instanceId: Int
     private var gameLoaded = false
     private var logFile: String
     private var consoleLogFile: String
+    private var didInitialFocus = false
 
     private static let documentConsoleBootstrap = """
     (function(){
@@ -76,14 +78,17 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         + "&onLineStart=false&show=1&isCrossDomain=1&canBack=true"
         + "&retUrl=http%3A%2F%2Fsjsj-client.wanwan4399.com%2Fwww_sjsj%2Fgame.html"
 
-    init(username: String, uid: String, cookies: [String: String]) {
+    init(username: String, uid: String, cookies: [String: String], instanceId: Int = 1) {
         self.username = username
         self.uid = uid
         self.cookies = cookies
-        self.logFile = NSTemporaryDirectory() + "sjsj_mac_\(uid).log"
-        self.consoleLogFile = NSTemporaryDirectory() + "sjsj_mac_console_\(uid).log"
+        self.instanceId = instanceId
+        self.logFile = NSTemporaryDirectory() + "sjsj_mac_\(uid)_\(instanceId).log"
+        self.consoleLogFile = NSTemporaryDirectory() + "sjsj_mac_console_\(uid)_\(instanceId).log"
 
         let config = WKWebViewConfiguration()
+        // Isolated cookie/data store so multi-open accounts never clobber each other
+        config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(RuffleSchemeHandler(), forURLScheme: "maiyatang")
 
         let userContent = WKUserContentController()
@@ -110,7 +115,8 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         // Allow media autoplay / Flash-like interaction without extra prompts where possible
         config.mediaTypesRequiringUserActionForPlayback = []
 
-        let contentSize = NSSize(width: 1040, height: 630)
+        // Match Flash stage 1000x560 exactly so there are no letterbox bars.
+        let contentSize = NSSize(width: 1000, height: 560)
         let wv = WKWebView(frame: NSRect(origin: .zero, size: contentSize), configuration: config)
         wv.autoresizingMask = [.width, .height]
         if #available(macOS 13.3, *) {
@@ -124,7 +130,7 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
             backing: .buffered,
             defer: false
         )
-        window.title = "麦芽糖 [\(username)]"
+        window.title = "麦芽糖 [\(username)]#\(instanceId)"
         window.backgroundColor = .black
         window.isReleasedWhenClosed = false
         window.contentView = wv
@@ -135,7 +141,7 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         wv.uiDelegate = self
         userContent.add(self, name: "console")
 
-        log("game window init user=\(username) uid=\(uid) frame=\(window.frame)")
+        log("game window init user=\(username) uid=\(uid) instance=\(instanceId) frame=\(window.frame)")
         DispatchQueue.main.async { [weak self] in
             self?.startCookieFlow()
         }
@@ -231,6 +237,16 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         }
     }
 
+    // MARK: - Window lifecycle
+
+    func windowWillClose(_ notification: Notification) {
+        livenessTimer?.invalidate()
+        livenessTimer = nil
+        GameWindowManager.shared.remove(self)
+        log("window will close instance=\(instanceId)")
+        NotificationCenter.default.post(name: .gameWindowDidClose, object: self)
+    }
+
     // MARK: - WKNavigationDelegate
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -241,12 +257,14 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         let url = webView.url?.absoluteString ?? ""
         log("doc: \(url) windowFrame=\(window?.frame.debugDescription ?? "nil") isVisible=\(window?.isVisible ?? false)")
 
-        // Keep game window on screen and focused
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let w = self.window else { return }
-            w.center()
-            w.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+        // Focus only once at startup — multi-open must not steal focus on every nav
+        if !didInitialFocus {
+            didInitialFocus = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let w = self.window else { return }
+                w.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
         }
 
         if url.contains("game.html") && !gameLoaded {
@@ -267,8 +285,9 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
             }
             if let realUser = extractParam(url, name: "username") {
                 log("game username=\(realUser)")
-                DispatchQueue.main.async {
-                    self.window?.title = "麦芽糖 [\(realUser)]"
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.window?.title = "麦芽糖 [\(realUser)]#\(self.instanceId)"
                 }
             }
 
@@ -532,4 +551,8 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
             try? line.data(using: .utf8)?.write(to: URL(fileURLWithPath: logFile))
         }
     }
+}
+
+extension Notification.Name {
+    static let gameWindowDidClose = Notification.Name("gameWindowDidClose")
 }

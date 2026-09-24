@@ -4,13 +4,13 @@
 <dict>
 	<key>files</key>
 	<dict>
+		<key>Resources/AppIcon.icns</key>
+		<data>
+		fWnWJ7o7ShgvNMVutVnSEnKgfMg=
+		</data>
 		<key>Resources/accounts.json</key>
 		<data>
 		dDDIsrwKrlwwyzBDyOloNY+1LJI=
-		</data>
-		<key>Resources/appIcon.png</key>
-		<data>
-		yx4Sfy69qe9Yl9+1eBOXDltLJHI=
 		</data>
 		<key>Resources/ruffle/LICENSE_APACHE</key>
 		<data>
@@ -63,18 +63,18 @@
 	</dict>
 	<key>files2</key>
 	<dict>
+		<key>Resources/AppIcon.icns</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			4gGQ9LcsCEziUtyop/FhWq4vysSFkOZxBL094oPWjMI=
+			</data>
+		</dict>
 		<key>Resources/accounts.json</key>
 		<dict>
 			<key>hash2</key>
 			<data>
 			1028qJry/1/Xfk8tr63SrUIxYvIUZS7irNn7BUa7lmc=
-			</data>
-		</dict>
-		<key>Resources/appIcon.png</key>
-		<dict>
-			<key>hash2</key>
-			<data>
-			ixaRnluTQnzE4ZOVjwQyYvUSUDQUwKapq86r3Ihel08=
 			</data>
 		</dict>
 		<key>Resources/ruffle/LICENSE_APACHE</key>

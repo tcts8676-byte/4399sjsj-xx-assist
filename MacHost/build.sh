@@ -29,11 +29,11 @@ cp "$SCRIPT_DIR/Resources/Info.plist" "$CONTENTS/Info.plist"
 # Ruffle Flash emulator
 mkdir -p "$RES_DIR/ruffle"
 cp -R "$SCRIPT_DIR/Resources/ruffle/." "$RES_DIR/ruffle/"
-# Optional app icon
-if [ -f "$ROOT_DIR/icon.png" ]; then
-  cp "$ROOT_DIR/icon.png" "$RES_DIR/appIcon.png"
+# App icon (from icon.ico → AppIcon.icns)
+if [ -f "$SCRIPT_DIR/Resources/AppIcon.icns" ]; then
+  cp "$SCRIPT_DIR/Resources/AppIcon.icns" "$RES_DIR/AppIcon.icns"
 fi
-# Seed accounts.json from Windows output if present (optional)
+# Seed accounts.json if present
 if [ -f "$ROOT_DIR/output/accounts.json" ] && [ ! -f "$RES_DIR/accounts.json" ]; then
   cp "$ROOT_DIR/output/accounts.json" "$RES_DIR/accounts.json"
 fi
@@ -45,6 +45,14 @@ fi
 echo "==> Ad-hoc code sign (local machine)"
 codesign --force --deep -s - "$APP_DIR" 2>/dev/null || true
 
+# Distributable zip
+ZIP_PATH="$BUILD_DIR/${APP_NAME}-macOS.zip"
+rm -f "$ZIP_PATH"
+ditto -c -k --keepParent "$APP_DIR" "$ZIP_PATH"
+cp "$ZIP_PATH" "$ROOT_DIR/${APP_NAME}-macOS.zip"
+
 echo ""
 echo "Built: $APP_DIR"
+echo "Zip:   $ZIP_PATH"
+echo "Zip:   $ROOT_DIR/${APP_NAME}-macOS.zip"
 echo "Run:   open \"$APP_DIR\""

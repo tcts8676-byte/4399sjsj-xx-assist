@@ -46,6 +46,7 @@ enum RuffleInjector {
             upgradeToHttps: false,
             logLevel: "warn",
             quality: "high",
+            scale: "showAll",
             deviceFontRenderer: "canvas",
             defaultFonts: {
               sans: ["PingFang SC", "Hiragino Sans GB", "Heiti SC"],
@@ -613,10 +614,11 @@ enum RuffleInjector {
         css.id = 'maiyatang-ruffle-css';
         css.textContent = [
           '#flashdiv,#flashContent,#flashImage{display:block!important;visibility:visible!important;opacity:1!important;}',
-          '#flashContent{width:1000px!important;height:560px!important;margin:0 auto!important;}',
-          'ruffle-player,ruffle-object,ruffle-embed{display:block!important;width:1000px!important;height:560px!important;visibility:visible!important;opacity:1!important;}',
-          'ruffle-player>*,ruffle-object>*,ruffle-embed>*{width:1000px!important;height:560px!important;}',
+          '#flashContent{width:1000px!important;height:560px!important;margin:0!important;left:0!important;top:0!important;}',
+          'ruffle-player,ruffle-object,ruffle-embed{display:block!important;width:1000px!important;height:560px!important;margin:0!important;visibility:visible!important;opacity:1!important;}',
+          'ruffle-player>*,ruffle-object>*,ruffle-embed>*{width:100%!important;height:100%!important;}',
           'object,embed{width:1000px;height:560px;}',
+          'html,body{width:100%!important;height:100%!important;margin:0!important;padding:0!important;text-align:left!important;}',
           'body{background:#000!important;overflow:hidden!important;}',
           'ruffle-player #panic,ruffle-object #panic,ruffle-embed #panic{z-index:99999;}'
         ].join('\\n');
@@ -681,7 +683,8 @@ enum RuffleInjector {
           unmuteOverlay: 'hidden',
           allowScriptAccess: 'always',
           backgroundColor: '#000000',
-          quality: 'high'
+          quality: 'high',
+          scale: 'showAll'
         };
         if (typeof player.ruffle === 'function') {
           var api = player.ruffle();
@@ -693,14 +696,21 @@ enum RuffleInjector {
       function playerEls() {
         return document.querySelectorAll('ruffle-player, ruffle-object, ruffle-embed');
       }
+      function stagePx() {
+        var w = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth || 1000));
+        var h = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight || 560));
+        return { w: w, h: h };
+      }
       function ensureVisible() {
+        var px = stagePx();
         var nodes = playerEls();
         for (var i = 0; i < nodes.length; i++) {
           var el = nodes[i];
           try {
             el.style.setProperty('display', 'block', 'important');
-            el.style.setProperty('width', '1000px', 'important');
-            el.style.setProperty('height', '560px', 'important');
+            el.style.setProperty('width', px.w + 'px', 'important');
+            el.style.setProperty('height', px.h + 'px', 'important');
+            el.style.setProperty('margin', '0', 'important');
             el.style.setProperty('visibility', 'visible', 'important');
             el.style.setProperty('opacity', '1', 'important');
             var p = el.parentElement;
@@ -709,7 +719,16 @@ enum RuffleInjector {
               p.style.setProperty('display', 'block', 'important');
               p.style.setProperty('visibility', 'visible', 'important');
               p.style.setProperty('opacity', '1', 'important');
-              p.style.setProperty('overflow', 'visible', 'important');
+              p.style.setProperty('overflow', 'hidden', 'important');
+              p.style.setProperty('margin', '0', 'important');
+              if (p.id === 'flashContent' || p.id === 'flashdiv') {
+                p.style.setProperty('width', px.w + 'px', 'important');
+                p.style.setProperty('height', px.h + 'px', 'important');
+              }
+              if (p.tagName && p.tagName.toLowerCase() === 'body') {
+                p.style.setProperty('width', '100%', 'important');
+                p.style.setProperty('height', '100%', 'important');
+              }
               p = p.parentElement;
               depth++;
             }
@@ -718,10 +737,14 @@ enum RuffleInjector {
         var fc = document.getElementById('flashContent');
         if (fc) {
           fc.style.setProperty('display', 'block', 'important');
-          fc.style.setProperty('width', '1000px', 'important');
-          fc.style.setProperty('height', '560px', 'important');
+          fc.style.setProperty('width', px.w + 'px', 'important');
+          fc.style.setProperty('height', px.h + 'px', 'important');
+          fc.style.setProperty('margin', '0', 'important');
         }
       }
+      try {
+        window.addEventListener('resize', function(){ ensureVisible(); });
+      } catch (e) {}
       function snapshot() {
         var nodes = playerEls();
         var rects = [];
@@ -833,12 +856,17 @@ enum RuffleInjector {
         var flash = document.getElementById('flashContent') || document.getElementById('flashdiv') || document.body;
         var abs = discoverSwf();
         log('force embed ' + abs);
+        var px0 = stagePx();
         flash.style.setProperty('display', 'block', 'important');
-        flash.style.setProperty('width', '1000px', 'important');
-        flash.style.setProperty('height', '560px', 'important');
+        if (flash !== document.body) {
+          flash.style.setProperty('width', px0.w + 'px', 'important');
+          flash.style.setProperty('height', px0.h + 'px', 'important');
+        }
+        flash.style.setProperty('margin', '0', 'important');
         var player = r.createPlayer();
-        player.style.width = '1000px';
-        player.style.height = '560px';
+        player.style.width = px0.w + 'px';
+        player.style.height = px0.h + 'px';
+        player.style.margin = '0';
         player.style.display = 'block';
         if (flash === document.body) {
           flash.appendChild(player);

@@ -2,7 +2,6 @@ import Cocoa
 
 final class LoginWindowController: NSWindowController {
     private var accounts: [AccountInfo] = []
-    private var gameWC: GameWindowController?
 
     // Controls
     private var userField: NSTextField!
@@ -11,10 +10,13 @@ final class LoginWindowController: NSWindowController {
     private var loginButton: NSButton!
     private var accountStack: NSStackView!
     private var scrollView: NSScrollView!
+    private var leftPanel: NSView!
+    private var rightPanel: NSView!
+    private var addButton: NSButton!
 
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 760, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 520),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered,
             defer: false
@@ -36,7 +38,6 @@ final class LoginWindowController: NSWindowController {
         let gold = NSColor(red: 255/255, green: 210/255, blue: 90/255, alpha: 1)
         let textDim = NSColor(red: 110/255, green: 135/255, blue: 165/255, alpha: 1)
 
-        // Title
         let title = NSTextField(labelWithString: "麦芽糖登录器 V1.0.0 (macOS)")
         title.font = .systemFont(ofSize: 14)
         title.textColor = textDim
@@ -50,7 +51,7 @@ final class LoginWindowController: NSWindowController {
         content.addSubview(sep)
 
         // Left: saved accounts
-        let leftPanel = NSView()
+        leftPanel = NSView()
         leftPanel.wantsLayer = true
         leftPanel.layer?.backgroundColor = panelC.cgColor
         leftPanel.layer?.cornerRadius = 6
@@ -64,21 +65,40 @@ final class LoginWindowController: NSWindowController {
         accTitle.translatesAutoresizingMaskIntoConstraints = false
         leftPanel.addSubview(accTitle)
 
+        let hintCount = NSTextField(labelWithString: "点击账号可快速登录")
+        hintCount.font = .systemFont(ofSize: 10)
+        hintCount.textColor = NSColor(red: 70/255, green: 95/255, blue: 125/255, alpha: 1)
+        hintCount.alignment = .center
+        hintCount.translatesAutoresizingMaskIntoConstraints = false
+        leftPanel.addSubview(hintCount)
+
         scrollView = NSScrollView()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.autohidesScrollers = false
         leftPanel.addSubview(scrollView)
 
         accountStack = NSStackView()
         accountStack.orientation = .vertical
         accountStack.spacing = 6
-        accountStack.alignment = .leading
+        accountStack.alignment = .centerX
+        accountStack.distribution = .fill
         accountStack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.documentView = accountStack
 
+        addButton = NSButton(title: "+ 添加账号", target: self, action: #selector(addAccountClicked))
+        addButton.bezelStyle = .rounded
+        addButton.wantsLayer = true
+        addButton.layer?.backgroundColor = gold.cgColor
+        addButton.contentTintColor = NSColor(red: 15/255, green: 20/255, blue: 30/255, alpha: 1)
+        addButton.font = .systemFont(ofSize: 13)
+        addButton.translatesAutoresizingMaskIntoConstraints = false
+        leftPanel.addSubview(addButton)
+
         // Right: login form
-        let rightPanel = NSView()
+        rightPanel = NSView()
         rightPanel.wantsLayer = true
         rightPanel.layer?.backgroundColor = panelC.cgColor
         rightPanel.layer?.cornerRadius = 6
@@ -122,20 +142,17 @@ final class LoginWindowController: NSWindowController {
         messageLabel.alignment = .center
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.maximumNumberOfLines = 3
+        messageLabel.isEditable = false
+        messageLabel.isSelectable = false
         messageLabel.translatesAutoresizingMaskIntoConstraints = false
         rightPanel.addSubview(messageLabel)
 
-        let hint = NSTextField(labelWithString: "登录后自动进入游戏")
+        let hint = NSTextField(labelWithString: "登录后自动进入游戏 · 支持多开")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = NSColor(red: 70/255, green: 95/255, blue: 125/255, alpha: 1)
         hint.alignment = .center
         hint.translatesAutoresizingMaskIntoConstraints = false
         rightPanel.addSubview(hint)
-
-        let addButton = NSButton(title: "+ 添加账号", target: self, action: #selector(addAccountClicked))
-        addButton.bezelStyle = .rounded
-        addButton.translatesAutoresizingMaskIntoConstraints = false
-        leftPanel.addSubview(addButton)
 
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
@@ -148,26 +165,32 @@ final class LoginWindowController: NSWindowController {
             leftPanel.topAnchor.constraint(equalTo: sep.bottomAnchor, constant: 10),
             leftPanel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
             leftPanel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
-            leftPanel.widthAnchor.constraint(equalToConstant: 250),
+            leftPanel.widthAnchor.constraint(equalToConstant: 260),
 
-            accTitle.topAnchor.constraint(equalTo: leftPanel.topAnchor, constant: 8),
+            accTitle.topAnchor.constraint(equalTo: leftPanel.topAnchor, constant: 10),
             accTitle.centerXAnchor.constraint(equalTo: leftPanel.centerXAnchor),
+            accTitle.leadingAnchor.constraint(greaterThanOrEqualTo: leftPanel.leadingAnchor, constant: 8),
+            accTitle.trailingAnchor.constraint(lessThanOrEqualTo: leftPanel.trailingAnchor, constant: -8),
 
-            scrollView.topAnchor.constraint(equalTo: accTitle.bottomAnchor, constant: 8),
-            scrollView.leadingAnchor.constraint(equalTo: leftPanel.leadingAnchor, constant: 8),
-            scrollView.trailingAnchor.constraint(equalTo: leftPanel.trailingAnchor, constant: -8),
+            hintCount.topAnchor.constraint(equalTo: accTitle.bottomAnchor, constant: 2),
+            hintCount.centerXAnchor.constraint(equalTo: leftPanel.centerXAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: hintCount.bottomAnchor, constant: 8),
+            scrollView.leadingAnchor.constraint(equalTo: leftPanel.leadingAnchor, constant: 10),
+            scrollView.trailingAnchor.constraint(equalTo: leftPanel.trailingAnchor, constant: -10),
             scrollView.bottomAnchor.constraint(equalTo: addButton.topAnchor, constant: -8),
 
-            addButton.bottomAnchor.constraint(equalTo: leftPanel.bottomAnchor, constant: -8),
+            addButton.bottomAnchor.constraint(equalTo: leftPanel.bottomAnchor, constant: -10),
             addButton.centerXAnchor.constraint(equalTo: leftPanel.centerXAnchor),
-            addButton.widthAnchor.constraint(equalToConstant: 200),
+            addButton.widthAnchor.constraint(equalToConstant: 220),
+            addButton.heightAnchor.constraint(equalToConstant: 32),
 
             rightPanel.topAnchor.constraint(equalTo: sep.bottomAnchor, constant: 10),
             rightPanel.leadingAnchor.constraint(equalTo: leftPanel.trailingAnchor, constant: 12),
             rightPanel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             rightPanel.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
 
-            userLabel.topAnchor.constraint(equalTo: rightPanel.topAnchor, constant: 40),
+            userLabel.topAnchor.constraint(equalTo: rightPanel.topAnchor, constant: 36),
             userLabel.centerXAnchor.constraint(equalTo: rightPanel.centerXAnchor),
 
             userField.topAnchor.constraint(equalTo: userLabel.bottomAnchor, constant: 8),
@@ -188,7 +211,8 @@ final class LoginWindowController: NSWindowController {
 
             messageLabel.topAnchor.constraint(equalTo: loginButton.bottomAnchor, constant: 14),
             messageLabel.centerXAnchor.constraint(equalTo: rightPanel.centerXAnchor),
-            messageLabel.widthAnchor.constraint(equalToConstant: 320),
+            messageLabel.leadingAnchor.constraint(greaterThanOrEqualTo: rightPanel.leadingAnchor, constant: 12),
+            messageLabel.trailingAnchor.constraint(lessThanOrEqualTo: rightPanel.trailingAnchor, constant: -12),
 
             hint.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: 8),
             hint.centerXAnchor.constraint(equalTo: rightPanel.centerXAnchor)
@@ -196,9 +220,13 @@ final class LoginWindowController: NSWindowController {
 
         passField.target = self
         passField.action = #selector(loginClicked)
+        userField.target = self
+        userField.action = #selector(loginClicked)
 
         refreshAccountList()
     }
+
+    // MARK: - Account list
 
     private func refreshAccountList() {
         for v in accountStack.arrangedSubviews {
@@ -206,29 +234,61 @@ final class LoginWindowController: NSWindowController {
             v.removeFromSuperview()
         }
 
-        for acc in accounts {
+        // Left panel content width: 260 - 10 - 10 padding
+        let rowWidth: CGFloat = 240
+
+        if accounts.isEmpty {
+            let empty = NSTextField(labelWithString: "暂无账号\n点击下方按钮添加")
+            empty.font = .systemFont(ofSize: 11)
+            empty.textColor = NSColor(red: 70/255, green: 95/255, blue: 125/255, alpha: 1)
+            empty.alignment = .center
+            empty.isEditable = false
+            empty.isSelectable = false
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            empty.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
+            empty.heightAnchor.constraint(equalToConstant: 48).isActive = true
+            accountStack.addArrangedSubview(empty)
+            return
+        }
+
+        for (idx, acc) in accounts.enumerated() {
             let display = acc.Note.isEmpty ? acc.Username : "\(acc.Note) (\(acc.Username))"
+
             let row = NSButton(title: display, target: self, action: #selector(accountRowClicked(_:)))
-            row.tag = accounts.firstIndex(where: { $0.Username == acc.Username }) ?? -1
-            row.bezelStyle = .smallSquare
+            row.tag = idx
+            row.bezelStyle = .regularSquare
+            row.isBordered = false
             row.alignment = .left
             row.wantsLayer = true
             row.layer?.backgroundColor = NSColor(red: 20/255, green: 35/255, blue: 58/255, alpha: 1).cgColor
+            row.layer?.cornerRadius = 4
             row.contentTintColor = NSColor(red: 210/255, green: 220/255, blue: 235/255, alpha: 1)
+            row.font = .systemFont(ofSize: 12)
             row.translatesAutoresizingMaskIntoConstraints = false
-            row.widthAnchor.constraint(equalToConstant: 220).isActive = true
-            row.heightAnchor.constraint(equalToConstant: 32).isActive = true
+            row.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            row.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            row.heightAnchor.constraint(equalToConstant: 34).isActive = true
 
             let del = NSButton(title: "✕", target: self, action: #selector(deleteAccountClicked(_:)))
-            del.tag = row.tag
-            del.bezelStyle = .smallSquare
-            del.contentTintColor = NSColor(red: 140/255, green: 70/255, blue: 70/255, alpha: 1)
+            del.tag = idx
+            del.bezelStyle = .regularSquare
+            del.isBordered = false
+            del.wantsLayer = true
+            del.layer?.cornerRadius = 4
+            del.layer?.backgroundColor = NSColor(red: 55/255, green: 30/255, blue: 35/255, alpha: 1).cgColor
+            del.contentTintColor = NSColor(red: 230/255, green: 120/255, blue: 120/255, alpha: 1)
+            del.font = .systemFont(ofSize: 12)
             del.translatesAutoresizingMaskIntoConstraints = false
-            del.widthAnchor.constraint(equalToConstant: 28).isActive = true
+            del.widthAnchor.constraint(equalToConstant: 30).isActive = true
+            del.heightAnchor.constraint(equalToConstant: 34).isActive = true
 
             let h = NSStackView(views: [row, del])
             h.orientation = .horizontal
             h.spacing = 4
+            h.alignment = .centerY
+            h.translatesAutoresizingMaskIntoConstraints = false
+            h.widthAnchor.constraint(equalToConstant: rowWidth).isActive = true
+            h.heightAnchor.constraint(equalToConstant: 34).isActive = true
             accountStack.addArrangedSubview(h)
         }
     }
@@ -243,47 +303,76 @@ final class LoginWindowController: NSWindowController {
 
     @objc private func deleteAccountClicked(_ sender: NSButton) {
         guard sender.tag >= 0 && sender.tag < accounts.count else { return }
-        accounts.remove(at: sender.tag)
-        AccountsStore.save(accounts)
-        refreshAccountList()
+        let acc = accounts[sender.tag]
+        let alert = NSAlert()
+        alert.messageText = "删除账号"
+        alert.informativeText = "确定删除 \(acc.Note.isEmpty ? acc.Username : acc.Note) 吗？"
+        alert.addButton(withTitle: "删除")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn {
+            accounts.remove(at: sender.tag)
+            AccountsStore.save(accounts)
+            refreshAccountList()
+        }
     }
 
     @objc private func addAccountClicked() {
         let alert = NSAlert()
         alert.messageText = "添加账号"
+        alert.informativeText = "保存多个账号，方便多开登录"
         alert.addButton(withTitle: "保存")
         alert.addButton(withTitle: "取消")
 
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.spacing = 8
+        // Pure frame layout — Auto Layout inside NSAlert.accessoryView collapses fields
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 118))
 
-        let u = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        u.placeholderString = "账号"
-        let p = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        p.placeholderString = "密码"
-        let n = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        let u = NSTextField(frame: NSRect(x: 0, y: 88, width: 300, height: 26))
+        u.placeholderString = "账号（必填）"
+        u.font = .systemFont(ofSize: 13)
+
+        let p = NSSecureTextField(frame: NSRect(x: 0, y: 46, width: 300, height: 26))
+        p.placeholderString = "密码（必填）"
+        p.font = .systemFont(ofSize: 13)
+
+        let n = NSTextField(frame: NSRect(x: 0, y: 4, width: 300, height: 26))
         n.placeholderString = "备注（可选）"
+        n.font = .systemFont(ofSize: 13)
 
-        stack.addArrangedSubview(u)
-        stack.addArrangedSubview(p)
-        stack.addArrangedSubview(n)
-        alert.accessoryView = stack
+        container.addSubview(u)
+        container.addSubview(p)
+        container.addSubview(n)
+
+        alert.accessoryView = container
         alert.window.initialFirstResponder = u
 
         if alert.runModal() == .alertFirstButtonReturn {
             let user = u.stringValue.trimmingCharacters(in: .whitespaces)
             let pass = p.stringValue
             let note = n.stringValue.trimmingCharacters(in: .whitespaces)
-            guard !user.isEmpty, !pass.isEmpty else { return }
+            guard !user.isEmpty else {
+                messageLabel.textColor = NSColor(red: 220/255, green: 80/255, blue: 80/255, alpha: 1)
+                messageLabel.stringValue = "账号不能为空"
+                return
+            }
+            guard !pass.isEmpty else {
+                messageLabel.textColor = NSColor(red: 220/255, green: 80/255, blue: 80/255, alpha: 1)
+                messageLabel.stringValue = "密码不能为空"
+                return
+            }
             if let idx = accounts.firstIndex(where: { $0.Username == user }) {
                 accounts[idx].Password = pass
                 accounts[idx].Note = note
             } else {
                 accounts.append(AccountInfo(Username: user, Password: pass, Note: note))
             }
-            AccountsStore.save(accounts)
-            refreshAccountList()
+            if AccountsStore.save(accounts) {
+                refreshAccountList()
+                messageLabel.textColor = NSColor(red: 90/255, green: 200/255, blue: 120/255, alpha: 1)
+                messageLabel.stringValue = "已保存账号，共 \(accounts.count) 个"
+            } else {
+                messageLabel.textColor = NSColor(red: 220/255, green: 80/255, blue: 80/255, alpha: 1)
+                messageLabel.stringValue = "保存失败：无写入权限"
+            }
         }
     }
 
@@ -322,27 +411,23 @@ final class LoginWindowController: NSWindowController {
         try? "[\(Date().description)] login ok openGame\n".data(using: .utf8)?
             .write(to: URL(fileURLWithPath: logPath))
 
-        // If an old game window exists, close it first
-        gameWC?.close()
-        gameWC = nil
+        let gameWC = GameWindowManager.shared.open(
+            username: username,
+            uid: uid,
+            cookies: cookies
+        )
+        let openedOk = gameWC.window?.isVisible == true
 
-        let gameWC = GameWindowController(username: username, uid: uid, cookies: cookies)
-        self.gameWC = gameWC
-        gameWC.showWindow(nil)
-        if let w = gameWC.window {
-            w.center()
-            w.makeKeyAndOrderFront(nil)
-            w.orderFrontRegardless()
-        }
-        NSApp.activate(ignoringOtherApps: true)
+        loginButton.isEnabled = true
+        messageLabel.textColor = NSColor(red: 90/255, green: 200/255, blue: 120/255, alpha: 1)
+        let count = GameWindowManager.shared.windows.count
+        messageLabel.stringValue = "已打开 \(count) 个游戏窗口，可继续登录其他账号多开"
 
-        // Hide login only after the game window is up (avoids a blank desktop gap)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self else { return }
-            if let gw = self.gameWC?.window, gw.isVisible {
+            if openedOk {
                 self.window?.orderOut(nil)
             } else {
-                // Game window failed to show — keep login visible
                 self.window?.makeKeyAndOrderFront(nil)
                 self.messageLabel.stringValue = "游戏窗口未能显示，请重试"
                 self.loginButton.isEnabled = true
