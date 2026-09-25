@@ -169,7 +169,7 @@ enum LoginService {
             if html.contains("点击图片换一张") {
                 result.error = "需要验证码（登录受限），请稍后再试"
             } else if html.contains("忘记密码") || html.contains("验证码") {
-                result.error = "账号或密码错误"
+                result.error = "账号或密码错误（频繁登录可能触发限制，请稍后再试）"
             } else {
                 result.error = "no auth cookies"
             }
