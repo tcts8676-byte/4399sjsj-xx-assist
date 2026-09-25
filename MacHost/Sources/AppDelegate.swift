@@ -63,6 +63,44 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             action: #selector(showLoginWindow(_:)),
             keyEquivalent: "n"
         )
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(
+            withTitle: "关闭当前窗口",
+            action: #selector(NSWindow.performClose(_:)),
+            keyEquivalent: "w"
+        )
+
+        // Edit menu — required for Cut/Copy/Paste in text fields (add-account dialog)
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "编辑")
+        editItem.submenu = editMenu
+        editMenu.addItem(
+            withTitle: "剪切",
+            action: #selector(NSText.cut(_:)),
+            keyEquivalent: "x"
+        )
+        editMenu.addItem(
+            withTitle: "拷贝",
+            action: #selector(NSText.copy(_:)),
+            keyEquivalent: "c"
+        )
+        editMenu.addItem(
+            withTitle: "粘贴",
+            action: #selector(NSText.paste(_:)),
+            keyEquivalent: "v"
+        )
+        editMenu.addItem(
+            withTitle: "全选",
+            action: #selector(NSText.selectAll(_:)),
+            keyEquivalent: "a"
+        )
+        editMenu.addItem(.separator())
+        editMenu.addItem(
+            withTitle: "撤销",
+            action: Selector(("undo:")),
+            keyEquivalent: "z"
+        )
 
         // Window menu
         let windowItem = NSMenuItem()
@@ -89,6 +127,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             loginWindowController = LoginWindowController()
         }
         guard let wc = loginWindowController else { return }
+        // Re-show existing window (multi-open: same controller, credentials stay for next pick)
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
         wc.window?.orderFrontRegardless()

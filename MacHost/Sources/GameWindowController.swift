@@ -87,8 +87,28 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         self.consoleLogFile = NSTemporaryDirectory() + "sjsj_mac_console_\(uid)_\(instanceId).log"
 
         let config = WKWebViewConfiguration()
-        // Isolated cookie/data store so multi-open accounts never clobber each other
-        config.websiteDataStore = .nonPersistent()
+        // Persistent per-account store: keeps guide/shared-object flags across
+        // sessions; deterministic UUID from username keeps multi-open isolated.
+        var h1: UInt64 = 0xcbf29ce484222325
+        var h2: UInt64 = 0x84222325cbf29ce4
+        for b in username.utf8 {
+            h1 = (h1 ^ UInt64(b)) &* 0x100000001b3
+            h2 = (h2 &* 0x100000001b3) ^ UInt64(b)
+        }
+        var idBytes: [UInt8] = []
+        withUnsafeBytes(of: h1) { idBytes.append(contentsOf: $0) }
+        withUnsafeBytes(of: h2) { idBytes.append(contentsOf: $0) }
+        let storeUUID = UUID(uuid: (
+            idBytes[0], idBytes[1], idBytes[2], idBytes[3],
+            idBytes[4], idBytes[5], idBytes[6], idBytes[7],
+            idBytes[8], idBytes[9], idBytes[10], idBytes[11],
+            idBytes[12], idBytes[13], idBytes[14], idBytes[15]
+        ))
+        if #available(macOS 14.0, *) {
+            config.websiteDataStore = WKWebsiteDataStore(forIdentifier: storeUUID)
+        } else {
+            config.websiteDataStore = .nonPersistent()
+        }
         config.setURLSchemeHandler(RuffleSchemeHandler(), forURLScheme: "maiyatang")
 
         let userContent = WKUserContentController()
@@ -134,7 +154,18 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         window.backgroundColor = .black
         window.isReleasedWhenClosed = false
         window.contentView = wv
-        window.center()
+        // Float above normal windows so activating the editor/browser never
+        // fully occludes the game: WebKit suspends RAF + sockets on occlusion,
+        // which froze the game and got the session kicked (断开连接).
+        window.level = .floating
+        if let vf = NSScreen.main?.visibleFrame {
+            window.setFrameOrigin(NSPoint(
+                x: vf.maxX - contentSize.width - 16,
+                y: vf.minY + 16
+            ))
+        } else {
+            window.center()
+        }
 
         super.init(window: window)
         wv.navigationDelegate = self
@@ -181,11 +212,6 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         log("injecting cookies for \(username) (uid=\(uid))")
         let store = webView.configuration.websiteDataStore.httpCookieStore
 
-        let cookieDomains = [
-            "http://ptlogin.4399.com/",
-            "http://4399.com/",
-            "http://sjsj.4399.com/"
-        ]
         let gameDomains = [
             "http://sjsj-client.wanwan4399.com/",
             "http://ptlogin.4399.com/",
@@ -209,24 +235,28 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
             log("pre-set shenjiangshijie_uid=\(uid) @ \(url.host ?? d)")
         }
 
-        // Inject ptlogin auth cookies
+        // Inject ptlogin auth cookies:
+        //  - domain cookie ".4399.com" mirrors Windows InternetSetCookie("http://.4399.com/", ...)
+        //    so every 4399 subdomain (ptlogin/sjsj/my.4399.com SDK iframe) can read them;
+        //  - also on the game domain, since the SWF reads snw_getCookie/document.cookie there.
+        let authDomains = [".4399.com", "sjsj-client.wanwan4399.com"]
         for (name, value) in cookies {
-            for d in cookieDomains {
-                guard let url = URL(string: d) else { continue }
+            for d in authDomains {
                 let c = HTTPCookie(properties: [
-                    .domain: url.host ?? "",
+                    .domain: d,
                     .path: "/",
                     .name: name,
                     .value: value
                 ])!
                 group.enter()
                 store.setCookie(c) { group.leave() }
-                log("cookie: \(name) @ \(url.host ?? d)")
+                log("cookie: \(name) @ \(d)")
             }
         }
 
         group.notify(queue: .main) { [weak self] in
             guard let self = self else { return }
+            self.dumpCookies(tag: "post-injection")
             // Small delay so cookie store settles
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
                 self.log("navigating to check URL")
@@ -234,6 +264,15 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
                     self.webView.load(URLRequest(url: u))
                 }
             }
+        }
+    }
+
+    private func dumpCookies(tag: String) {
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        store.getAllCookies { [weak self] all in
+            guard let self else { return }
+            let names = all.map { "\($0.name)@\($0.domain)\($0.path)" }.sorted().joined(separator: ", ")
+            self.log("cookies[\(tag)] (\(all.count)): \(names)")
         }
     }
 
@@ -270,6 +309,7 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         if url.contains("game.html") && !gameLoaded {
             gameLoaded = true
             log("game.html detected, wrapping in iframe")
+            dumpCookies(tag: "game.html")
 
             if let realUid = extractParam(url, name: "uid") {
                 log("set shenjiangshijie_uid=\(realUid) from game URL")
@@ -438,6 +478,7 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
             flashInfo: info('#flashContent,#flashdiv'),
             panic: panic ? (panic.innerText||'').slice(0,300) : null,
             overlay: overlay ? (overlay.innerText||'').slice(0,300) : null,
+            docCookies: (function(){try{return document.cookie;}catch(e){return 'ERR:'+e;}})(),
             resources: (function(){
               try {
                 var es = performance.getEntriesByType('resource')||[];
@@ -479,6 +520,7 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
                   var idoc = f.contentDocument;
                   out.sameOrigin = !!idoc;
                   if (idoc) {
+                    out.cookies = (function(){try{return idoc.cookie;}catch(e){return 'ERR:'+e;}})();
                     out.ready = idoc.readyState;
                     out.ruffleTags = idoc.querySelectorAll('ruffle-player,ruffle-object,ruffle-embed').length;
                     out.flash = !!idoc.getElementById('flashContent');

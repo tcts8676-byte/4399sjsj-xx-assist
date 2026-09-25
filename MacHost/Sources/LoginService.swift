@@ -9,6 +9,9 @@ struct PtloginResult {
 enum LoginService {
     private static let ua = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36"
 
+    /// Serialize multi-open logins so concurrent requests never share cookie state.
+    private static let loginLock = NSLock()
+
     static func invokePtlogin(username: String, password: String, completion: @escaping (PtloginResult) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = invokePtloginSync(username: username, password: password)
@@ -17,6 +20,9 @@ enum LoginService {
     }
 
     static func invokePtloginSync(username: String, password: String) -> PtloginResult {
+        loginLock.lock()
+        defer { loginLock.unlock() }
+
         var result = PtloginResult()
 
         guard let encPw = CryptoHelper.encryptAESForPtlogin(password) else {
@@ -24,11 +30,17 @@ enum LoginService {
             return result
         }
 
-        let cookieStorage = HTTPCookieStorage.shared
-        let session = URLSession.shared
+        // Ephemeral config: empty cookie jar per login — never reuse another account's session.
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = HTTPCookieStorage()
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: config)
 
-        // GET loginFrame.do to initialize cookies
-        if let url = URL(string: "http://ptlogin.4399.com/ptlogin/loginFrame.do?iframeid=stage_login&clientuin=0&clientkey=&pas=0&style=43&app=100&s_url=http%3A%2F%2Fsjsj.4399.com%2F&uin=&aid=100060014&pt_3rd_aid=0&ptredirect=4&havession=0&uinonetype=0&ptlang=2052&low_login_enable=1&partnerid=&pt_3rd_aid=0") {
+        // GET loginFrame.do to initialize cookies for THIS login only
+        if let url = URL(string: "http://ptlogin.4399.com/ptlogin/loginFrame.do?iframeid=stage_login&clientuin=0&clientkey=&pas=0&style=43&app=100&s_url=http%3A%2F%2Fsjsj.4399.com%2Fuin=&aid=100060014&pt_3rd_aid=0&ptredirect=4&havession=0&uinonetype=0&ptlang=2052&low_login_enable=1&partnerid=&pt_3rd_aid=0") {
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
             req.setValue(ua, forHTTPHeaderField: "User-Agent")
@@ -82,10 +94,27 @@ enum LoginService {
         let sem = DispatchSemaphore(value: 0)
         var html = ""
         var reqError: Error?
+        var respCookies: [HTTPCookie] = []
 
-        session.dataTask(with: req) { data, _, error in
+        session.dataTask(with: req) { data, response, error in
             if let data = data {
                 html = String(data: data, encoding: .utf8) ?? ""
+            }
+            if let http = response as? HTTPURLResponse {
+                var headerFields: [String: String] = [:]
+                for (k, v) in http.allHeaderFields {
+                    if let ks = k as? String, let vs = v as? String {
+                        headerFields[ks] = vs
+                    } else {
+                        headerFields[String(describing: k)] = String(describing: v)
+                    }
+                }
+                respCookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: loginUrl)
+                if let storage = session.configuration.httpCookieStorage {
+                    for c in respCookies {
+                        storage.setCookie(c)
+                    }
+                }
             }
             reqError = error
             sem.signal()
@@ -96,15 +125,13 @@ enum LoginService {
             return result
         }
 
-        if let err = reqError {
-            // URLSession may still return data with error (e.g. redirects disabled behavior differs); only fail if no html
-            if html.isEmpty {
-                result.error = "login request failed: \(err.localizedDescription)"
-                return result
-            }
+        if let err = reqError, html.isEmpty {
+            result.error = "login request failed: \(err.localizedDescription)"
+            return result
         }
 
-        // Collect cookies from multiple domains
+        // Collect cookies ONLY from this login's ephemeral jar (+ Set-Cookie on the response)
+        let cookieStorage = session.configuration.httpCookieStorage
         let domains = [
             "http://ptlogin.4399.com",
             "http://4399.com",
@@ -113,20 +140,43 @@ enum LoginService {
         ]
         for d in domains {
             guard let u = URL(string: d) else { continue }
-            if let cookies = cookieStorage.cookies(for: u) {
+            if let cookies = cookieStorage?.cookies(for: u) {
                 for c in cookies {
                     result.cookies[c.name] = c.value
                 }
             }
         }
+        for c in respCookies {
+            if result.cookies[c.name] == nil {
+                result.cookies[c.name] = c.value
+            }
+        }
+
+        // Prefer Set-Cookie auth values when present (most authoritative for this request)
+        for c in respCookies {
+            if ["Pauth", "Uauth", "Xauth"].contains(c.name) {
+                result.cookies[c.name] = c.value
+            }
+        }
 
         if result.cookies["Pauth"] != nil || result.cookies["Uauth"] != nil || result.cookies["Xauth"] != nil {
             result.ok = true
+            NSLog("ptlogin ok user=\(username) auth=\(result.cookies.keys.filter { ["Pauth","Uauth","Xauth"].contains($0) }.sorted())")
         } else {
             result.ok = false
-            result.error = "no auth cookies"
+            let dumpPath = NSTemporaryDirectory() + "ptlogin_fail_\(username).html"
+            try? html.data(using: .utf8)?.write(to: URL(fileURLWithPath: dumpPath))
+            if html.contains("点击图片换一张") {
+                result.error = "需要验证码（登录受限），请稍后再试"
+            } else if html.contains("忘记密码") || html.contains("验证码") {
+                result.error = "账号或密码错误"
+            } else {
+                result.error = "no auth cookies"
+            }
+            NSLog("ptlogin fail user=\(username): \(result.error ?? "no auth cookies") htmlLen=\(html.count)")
         }
 
+        session.finishTasksAndInvalidate()
         return result
     }
 }

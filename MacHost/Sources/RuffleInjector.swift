@@ -508,9 +508,9 @@ enum RuffleInjector {
                       // Preserve method receiver: window.location.search.substring needs this=search string
                       var dotted = expr.match(/^(.+)\\.([A-Za-z_$][\\w$]*)$/);
                       if (dotted && dotted[1].indexOf('=') < 0) {
-                        wrapped = 'try{var __o=(' + dotted[1] + ');var __r=__o[' + JSON.stringify(dotted[2]) + '].apply(__o,arguments);console.log("[maiyatang-ei-ret] ' + tag + ' => " + __r);return __r;}catch(e){console.log("[maiyatang-ei-err] ' + tag + ' " + e);return null;}';
+                        wrapped = 'try{var __o=(' + dotted[1] + ');var __r=__o[' + JSON.stringify(dotted[2]) + '].apply(__o,arguments);console.log("[maiyatang-ei-ret] ' + tag + '(' + '" + String(Array.prototype.slice.call(arguments)).slice(0,200) + "' + ') => " + __r);return __r;}catch(e){console.log("[maiyatang-ei-err] ' + tag + ' " + e);return null;}';
                       } else {
-                        wrapped = 'try{var __fn=('+expr+');var __r=__fn.apply(this,arguments);console.log("[maiyatang-ei-ret] '+tag+' => "+__r);return __r;}catch(e){console.log("[maiyatang-ei-err] '+tag+' "+e);return null;}';
+                        wrapped = 'try{var __fn=('+expr+');var __r=__fn.apply(this,arguments);console.log("[maiyatang-ei-ret] '+tag+'(' + '" + String(Array.prototype.slice.call(arguments)).slice(0,200) + "' + ') => "+__r);return __r;}catch(e){console.log("[maiyatang-ei-err] '+tag+' "+e);return null;}';
                       }
                     }
                   } catch(e) {}

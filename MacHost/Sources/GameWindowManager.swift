@@ -23,11 +23,17 @@ final class GameWindowManager {
         windows.append(wc)
         wc.showWindow(nil)
         if let w = wc.window {
-            // Cascade so multi-open windows are all reachable
+            // Cascade so multi-open windows are all reachable, staying inside
+            // the visible frame (origin starts bottom-right of screen)
             let step = CGFloat((instanceId - 1) % 6) * 28
             var origin = w.frame.origin
-            origin.x += step
-            origin.y -= step
+            if let vf = NSScreen.main?.visibleFrame {
+                origin.x = min(origin.x + step, vf.maxX - w.frame.width - 8)
+                origin.y = min(origin.y + step, vf.maxY - w.frame.height - 8)
+            } else {
+                origin.x += step
+                origin.y += step
+            }
             w.setFrameOrigin(origin)
             w.makeKeyAndOrderFront(nil)
             w.orderFrontRegardless()
