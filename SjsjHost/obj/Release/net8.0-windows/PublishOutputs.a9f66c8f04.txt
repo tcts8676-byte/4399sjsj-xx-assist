@@ -1,5 +1,0 @@
-E:\labubu\game\sjsj-login\SjsjHost\bin\Release\SjsjHost.exe
-E:\labubu\game\sjsj-login\SjsjHost\bin\Release\SjsjHost.dll
-E:\labubu\game\sjsj-login\SjsjHost\bin\Release\SjsjHost.deps.json
-E:\labubu\game\sjsj-login\SjsjHost\bin\Release\SjsjHost.runtimeconfig.json
-E:\labubu\game\sjsj-login\SjsjHost\bin\Release\SjsjHost.pdb
