@@ -116,15 +116,20 @@ class GameWindow {
     });
     this.win = win;
 
+    // macOS 上 BrowserWindow 的 height 含 ~28px 标题栏；Swift 用 contentRect
+    // 保证内容区正好 1000x560，否则 Flash 舞台底部会被裁掉。
+    win.setContentSize(CONTENT_W, CONTENT_H);
+
     // Same rationale as window.level = .floating in Swift: keep the game above
     // normal windows so editors/browsers never fully occlude it.
     win.setAlwaysOnTop(true, 'floating');
 
     const wa = screen.getPrimaryDisplay().workArea;
+    const bounds = win.getBounds(); // window frame (includes title bar)
     const step = ((this.instanceId - 1) % 6) * 28;
-    let x = wa.x + wa.width - CONTENT_W - 16 + step;
-    let y = wa.y + wa.height - CONTENT_H - 16 - step; // AppKit y-up cascade → screen y-down
-    x = Math.min(x, wa.x + wa.width - CONTENT_W - 8);
+    let x = wa.x + wa.width - bounds.width - 16 + step;
+    let y = wa.y + wa.height - bounds.height - 16 - step; // AppKit y-up cascade → screen y-down
+    x = Math.min(x, wa.x + wa.width - bounds.width - 8);
     y = Math.max(y, wa.y + 8);
     win.setPosition(Math.round(x), Math.round(y));
 
