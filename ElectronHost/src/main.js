@@ -8,6 +8,7 @@ const loginService = require('./login-service');
 const { GameWindowManager, GAME_URL, findByWcId } = require('./game-window');
 
 const SMOKE = process.env.MAIYATANG_SMOKE === '1';
+const LOGIN_SMOKE = process.env.MAIYATANG_LOGIN_SMOKE === '1';
 
 // Set on app quit so window-close handlers don't reopen the login window mid-quit.
 let quitting = false;
@@ -225,6 +226,62 @@ async function runSmoke() {
   app.quit();
 }
 
+// --- Login smoke (MAIYATANG_LOGIN_SMOKE=1): real ptlogin E2E -----------------
+// Uses the first account from accounts.json: ptlogin HTTP+AES → cookies →
+// check URL → game window → screenshot → exit.
+
+async function runLoginSmoke() {
+  const list = accounts.load();
+  if (!list.length) {
+    console.log('[login-smoke] no accounts available');
+    app.quit();
+    return;
+  }
+  const acc = list[0];
+  console.log('[login-smoke] user=' + acc.Username + ' flash=' + !!flashPath);
+  let result;
+  try {
+    result = await loginService.invokePtlogin(acc.Username, acc.Password);
+  } catch (e) {
+    console.log('[login-smoke] ptlogin threw: ' + e.message);
+    app.quit();
+    return;
+  }
+  console.log('[login-smoke] ptlogin ok=' + result.ok + (result.error ? ' error=' + result.error : ''));
+  if (!result.ok) {
+    await delay(500);
+    app.quit();
+    return;
+  }
+  const gw = manager.open({ username: acc.Username, uid: acc.Username, cookies: result.cookies });
+  await delay(32000);
+
+  // Click the title screen 开始 button (content coords; Retina screenshot is 2x)
+  const btn = { x: 502, y: 467 };
+  console.log('[login-smoke] click 开始 @ ' + btn.x + ',' + btn.y);
+  try {
+    gw.win.webContents.sendInputEvent({ type: 'mouseMove', x: btn.x, y: btn.y });
+    await delay(300);
+    gw.win.webContents.sendInputEvent({ type: 'mouseDown', x: btn.x, y: btn.y, button: 'left', clickCount: 1 });
+    await delay(90);
+    gw.win.webContents.sendInputEvent({ type: 'mouseUp', x: btn.x, y: btn.y, button: 'left', clickCount: 1 });
+  } catch (e) {
+    console.log('[login-smoke] click failed: ' + e.message);
+  }
+
+  await delay(15000);
+  try {
+    const img = await gw.win.webContents.capturePage();
+    require('fs').writeFileSync('/tmp/maiyatang_login_smoke.png', img.toPNG());
+    console.log('[login-smoke] screenshot -> /tmp/maiyatang_login_smoke.png');
+  } catch (e) {
+    console.log('[login-smoke] capture failed: ' + e.message);
+  }
+  console.log('[login-smoke] log: ' + gw.logFile);
+  await delay(500);
+  app.quit();
+}
+
 // --- Lifecycle --------------------------------------------------------------
 
 app.whenReady().then(function () {
@@ -234,6 +291,9 @@ app.whenReady().then(function () {
     // Smoke mode: hide the login window, drive the game window directly.
     if (loginWin && !loginWin.isDestroyed()) loginWin.hide();
     runSmoke();
+  } else if (LOGIN_SMOKE) {
+    if (loginWin && !loginWin.isDestroyed()) loginWin.hide();
+    runLoginSmoke();
   }
 });
 

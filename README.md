@@ -34,11 +34,15 @@ open "build/麦芽糖登录器-darwin-x64/麦芽糖登录器.app"
 ```bash
 cd ElectronHost
 MAIYATANG_SMOKE=1 npx electron .        # 开发树直接跑
+MAIYATANG_LOGIN_SMOKE=1 npx electron .  # 真实账号端到端：ptlogin→cookie→进服→点「开始」→截图
 MAIYATANG_SMOKE=1 "./build/麦芽糖登录器-darwin-x64/麦芽糖登录器.app/Contents/MacOS/麦芽糖登录器"  # 打包版
 ```
 
-32 秒后截图写入 `/tmp/maiyatang_smoke.png`，探针日志见
-`/var/folders/.../T/sjsj_mac_<uid>_<n>.log`（`probe[top]`/`probe[game]`/`probe[live]`）。
+`SMOKE` 32 秒后截图写入 `/tmp/maiyatang_smoke.png`；`LOGIN_SMOKE` 使用
+`accounts.json` 第一个账号，截图写入 `/tmp/maiyatang_login_smoke.png`。
+探针日志见 `/var/folders/.../T/sjsj_mac_<uid>_<n>.log`
+（`probe[top]`/`probe[game]`/`probe[live]`，`alive:true` 表示 SWF 的
+`GetLogoutTip` 已注册且 ExternalInterface 正常）。
 
 ## 实现说明
 
@@ -54,6 +58,8 @@ MAIYATANG_SMOKE=1 "./build/麦芽糖登录器-darwin-x64/麦芽糖登录器.app/
   探针由 `game-preload.js` 注入各 frame（`nodeIntegrationInSubFrames`），日志格式与
   Swift 版一致（`sjsj_mac_...log`、窗口标题 `麦芽糖 [user]#n`）
 - **Cookie**：ptlogin 验证通过后用 `ses.cookies.set` 注入，再跳转 check URL 进入游戏
+- **退出**：`logout_tip.js` 的 `onbeforeunload` 在游戏内返回提示语会阻止关闭，Electron
+  侧用 `will-prevent-unload` 忽略阻止（与 Swift 宿主"直接关窗"行为对等）
 - **多开**：菜单「文件 → 新开登录（多开）」（⌘N）
 
 ## 自动挂机（可选）

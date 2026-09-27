@@ -132,6 +132,14 @@ class GameWindow {
     this.wcId = wc.id;
     byWcId.set(wc.id, this);
 
+    // logout_tip.js 的 onbeforeunload 在游戏内返回提示语，会阻止窗口关闭，
+    // 且 Electron 不弹原生确认框 → 点关闭无反应。Swift 宿主（NSWindow 直接
+    // 关闭，从不展示该确认）对等处理：忽略阻止。
+    wc.on('will-prevent-unload', function (event) {
+      event.preventDefault();
+      this.log('beforeunload prevented close; ignored');
+    }.bind(this));
+
     wc.on('did-start-navigation', function (e, url, isInPlace, isMainFrame) {
       if (isMainFrame) this.log('nav start: ' + url);
     }.bind(this));
