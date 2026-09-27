@@ -6,35 +6,55 @@
 
 | 路径 | 说明 |
 |------|------|
-| `MacHost/` | macOS 版（Swift + WKWebView + Ruffle Flash 模拟器） |
+| `ElectronHost/` | **当前主实现**：Electron 11（Chromium 87）+ 真实 PPAPI Flash 插件 |
+| `MacHost/` | 旧实现（Swift + WKWebView + Ruffle），保留作参考 |
 | `auto_test/` | Python 自动化脚本（可独立使用） |
-| `icon.ico` | 应用图标源（已转换为 `MacHost/Resources/AppIcon.icns`） |
+| `icon.ico` | 应用图标源（已转换为 `AppIcon.icns`） |
 | `output/accounts.json` | 账号列表种子文件（可选） |
 
 ## 构建与运行
 
-需要：macOS 12+、Xcode Command Line Tools（`xcode-select --install`）。
+需要：macOS 12+、Node.js 16+、**Rosetta 2**（插件与 Electron 均为 x86_64，arm64 机器执行
+`softwareupdate --install-rosetta`）。
 
 ```bash
-cd MacHost
+cd ElectronHost
+npm install          # .npmrc 已固定 arch=x64（勿删）
 ./build.sh
-open "build/麦芽糖登录器.app"
+open "build/麦芽糖登录器-darwin-x64/麦芽糖登录器.app"
 ```
 
 产物：
 
-- `MacHost/build/麦芽糖登录器.app`
-- `MacHost/build/麦芽糖登录器-macOS.zip`（及仓库根目录同名 zip）
+- `ElectronHost/build/麦芽糖登录器-darwin-x64/麦芽糖登录器.app`（ad-hoc 签名）
+- `ElectronHost/build/麦芽糖登录器-Chromium87-macOS.zip`（及仓库根目录同名 zip）
+
+### 冒烟测试
+
+```bash
+cd ElectronHost
+MAIYATANG_SMOKE=1 npx electron .        # 开发树直接跑
+MAIYATANG_SMOKE=1 "./build/麦芽糖登录器-darwin-x64/麦芽糖登录器.app/Contents/MacOS/麦芽糖登录器"  # 打包版
+```
+
+32 秒后截图写入 `/tmp/maiyatang_smoke.png`，探针日志见
+`/var/folders/.../T/sjsj_mac_<uid>_<n>.log`（`probe[top]`/`probe[game]`/`probe[live]`）。
 
 ## 实现说明
 
-- **登录**：4399 ptlogin HTTP + AES 流程（`LoginService.swift` / `CryptoHelper.swift`）
-- **游戏渲染**：`WKWebView` 加载 `game.html`
-- **Flash**：macOS 无官方 Flash，使用 [Ruffle](https://ruffle.rs) WASM 模拟器，资源内置于
-  `MacHost/Resources/ruffle/`，通过自定义 URL 协议 `maiyatang://` 提供，并在页面加载时自动注入
-- **Cookie**：登录成功后写入 `WKWebsiteDataStore` 的 cookie store，再跳转 check URL 进入游戏
-- **多开**：菜单「文件 → 新开登录（多开）」（⌘N）；每个实例独立 cookie store、日志与窗口标题
-- **图标**：`icon.ico` → `AppIcon.icns`（`CFBundleIconFile`）
+- **内核**：Electron 11.5.0 = Chromium 87.0.4280.141（最后一个原生支持 Flash 的 Chromium）
+- **Flash**：真实 Adobe Flash Player **32.0.0.371**（PPAPI / `pepflashplayer.plugin`，x86_64），
+  位于 `ElectronHost/resources/flash/`（含 `manifest.json`），打包时经 `--extra-resource`
+  进入 `Contents/Resources/flash/`；主进程通过 `ppapi-flash-path`/`ppapi-flash-version` 注册
+- **插件版本须为 371**：32.0.0.445 起带 2021-01-12 EOL 时间炸弹，465 版会拒绝播放
+  （画面显示"Flash 图标 + 蓝色 i"占位），371（2020-05）无此检查
+- **登录**：4399 ptlogin HTTP + AES 流程，由 Swift 版移植为 `src/login-service.js` /
+  `src/crypto-aes.js`
+- **游戏加载**：`game.html` 包在 `data:` 全屏 iframe 中（SWF 要求 `self != top`）；
+  探针由 `game-preload.js` 注入各 frame（`nodeIntegrationInSubFrames`），日志格式与
+  Swift 版一致（`sjsj_mac_...log`、窗口标题 `麦芽糖 [user]#n`）
+- **Cookie**：ptlogin 验证通过后用 `ses.cookies.set` 注入，再跳转 check URL 进入游戏
+- **多开**：菜单「文件 → 新开登录（多开）」（⌘N）
 
 ## 自动挂机（可选）
 
@@ -48,7 +68,9 @@ python run.py
 
 ## 注意
 
-- 使用 Ruffle，无需安装 Flash
+- **需要 Rosetta 2**：macOS PPAPI Flash 插件只有 x86_64 版本，Electron 固定 x64 构建
+  （`.npmrc` 的 `arch=x64` 与 `build.sh` 的 `ARCH="x64"` 不要改）
+- Flash 插件来源：Wayback Machine 保存的 Adobe 官方
+  `install_flash_player_osx_ppapi.dmg`（32.0.0.371）；本机未安装/不需要系统级 Flash
 - `accounts.json` 以明文保存账号密码，请注意本机文件安全
-- Ruffle 对部分 AS3 游戏兼容性良好，若遇画面/输入异常请关注 Ruffle 更新
 - 本分支（`mac-master`）仅维护 macOS 宿主；Windows 版（C# WinForms + Flash OCX）已移除

@@ -1,0 +1,350 @@
+'use strict';
+
+const { BrowserWindow, screen } = require('electron');
+const logger = require('./logger');
+
+// Same check URL as GameWindowController.swift — 4399 validates the ptlogin
+// cookie and redirects into game.html.
+const CHECK_URL =
+  'http://ptlogin.4399.com/ptlogin/checkKidLoginUserCookie.do'
+  + '?appId=kid_sjsj'
+  + '&gameUrl=http%3A%2F%2Fsjsj-client.wanwan4399.com%2Fwww_sjsj%2Fgame.html'
+  + '&css=&level=8&loginLevel=8&regLevel=8'
+  + '&onLineStart=false&show=1&isCrossDomain=1&canBack=true'
+  + '&retUrl=http%3A%2F%2Fsjsj-client.wanwan4399.com%2Fwww_sjsj%2Fgame.html';
+
+const GAME_URL = 'http://sjsj-client.wanwan4399.com/www_sjsj/game.html';
+
+const CONTENT_W = 1000;
+const CONTENT_H = 560;
+
+function delay(ms) {
+  return new Promise(function (resolve) { setTimeout(resolve, ms); });
+}
+
+// Deterministic per-account store id — byte-for-byte port of the double FNV-style
+// hash in GameWindowController.swift so persistent stores stay isolated per account.
+function accountStoreId(username) {
+  const M = 0xffffffffffffffffn;
+  const F = 0x100000001b3n;
+  let h1 = 0xcbf29ce484222325n;
+  let h2 = 0x84222325cbf29ce4n;
+  const bytes = Buffer.from(username, 'utf8');
+  for (let i = 0; i < bytes.length; i++) {
+    const b = BigInt(bytes[i]);
+    h1 = ((h1 ^ b) * F) & M;
+    h2 = ((h2 * F) ^ b) & M;
+  }
+  const out = [];
+  for (let i = 0; i < 8; i++) out.push(Number((h1 >> (8n * BigInt(i))) & 0xffn));
+  for (let i = 0; i < 8; i++) out.push(Number((h2 >> (8n * BigInt(i))) & 0xffn));
+  const hex = out.map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-'
+    + hex.slice(16, 20) + '-' + hex.slice(20);
+}
+
+function extractParam(url, name) {
+  const key = name + '=';
+  const idx = url.indexOf(key);
+  if (idx < 0) return null;
+  let rest = url.slice(idx + key.length);
+  const amp = rest.indexOf('&');
+  if (amp >= 0) rest = rest.slice(0, amp);
+  try { return decodeURIComponent(rest); } catch (e) { return rest; }
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname; } catch (e) { return ''; }
+}
+
+// webContents id -> GameWindow (routes probe IPC from game-preload.js)
+const byWcId = new Map();
+
+class GameWindow {
+  constructor(opts) {
+    this.username = opts.username;
+    this.uid = opts.uid;
+    this.cookies = opts.cookies || {};
+    this.instanceId = opts.instanceId;
+    this.startUrl = opts.startUrl || CHECK_URL;
+    this.onClose = opts.onClose || function () {};
+
+    this.logFile = logger.tmpFile('sjsj_mac_' + this.uid + '_' + this.instanceId + '.log');
+    this.consoleLogFile = logger.tmpFile('sjsj_mac_console_' + this.uid + '_' + this.instanceId + '.log');
+
+    this.gameLoaded = false;
+    this.didInitialFocus = false;
+    this.timers = [];
+    this.livenessTimer = null;
+    this.closed = false;
+    this.win = null;
+  }
+
+  log(msg) { logger.append(this.logFile, msg); }
+  logConsole(msg) { logger.append(this.consoleLogFile, msg); }
+
+  later(ms, fn) {
+    const self = this;
+    const t = setTimeout(function () {
+      if (!self.closed) fn();
+    }, ms);
+    this.timers.push(t);
+    return t;
+  }
+
+  open() {
+    const partition = 'persist:acc_' + accountStoreId(this.username);
+    const win = new BrowserWindow({
+      width: CONTENT_W,
+      height: CONTENT_H,
+      minWidth: 480,
+      minHeight: 320,
+      title: '麦芽糖 [' + this.username + ']#' + this.instanceId,
+      backgroundColor: '#000000',
+      webPreferences: {
+        partition: partition,
+        plugins: true,               // Pepper Flash (PPAPI) must be enabled
+        backgroundThrottling: false, // keep RAF/timers alive while occluded (挂机)
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: true, // inject preload into the game.html iframe
+        contextIsolation: false,     // page-world probes (SWF expandos), like Swift injection
+        preload: require('path').join(__dirname, 'game-preload.js'),
+        enableRemoteModule: false,
+        autoplayPolicy: 'no-user-gesture-required',
+        webviewTag: false
+      }
+    });
+    this.win = win;
+
+    // Same rationale as window.level = .floating in Swift: keep the game above
+    // normal windows so editors/browsers never fully occlude it.
+    win.setAlwaysOnTop(true, 'floating');
+
+    const wa = screen.getPrimaryDisplay().workArea;
+    const step = ((this.instanceId - 1) % 6) * 28;
+    let x = wa.x + wa.width - CONTENT_W - 16 + step;
+    let y = wa.y + wa.height - CONTENT_H - 16 - step; // AppKit y-up cascade → screen y-down
+    x = Math.min(x, wa.x + wa.width - CONTENT_W - 8);
+    y = Math.max(y, wa.y + 8);
+    win.setPosition(Math.round(x), Math.round(y));
+
+    const wc = win.webContents;
+    this.wcId = wc.id;
+    byWcId.set(wc.id, this);
+
+    wc.on('did-start-navigation', function (e, url, isInPlace, isMainFrame) {
+      if (isMainFrame) this.log('nav start: ' + url);
+    }.bind(this));
+
+    wc.on('did-finish-load', function () {
+      this.handleDidFinish();
+    }.bind(this));
+
+    wc.on('did-fail-load', function (e, code, desc, url, isMainFrame) {
+      if (isMainFrame) this.log('nav fail: ' + code + ' ' + desc + ' ' + (url || ''));
+    }.bind(this));
+
+    wc.on('console-message', function (event, level, message, line, sourceId) {
+      const levels = ['verbose', 'info', 'warning', 'error', 'debug'];
+      const lv = levels[level] || String(level);
+      this.logConsole('[' + lv + '] ' + message + (line ? ' (' + sourceId + ':' + line + ')' : ''));
+    }.bind(this));
+
+    wc.on('new-window', function (e) {
+      // Swift's WKUIDelegate doesn't create auxiliary views either.
+      this.log('blocked new-window: ' + (e.url || ''));
+      e.preventDefault();
+    }.bind(this));
+
+    win.on('closed', function () {
+      this.handleClosed();
+    }.bind(this));
+
+    this.log('game window init user=' + this.username + ' uid=' + this.uid
+      + ' instance=' + this.instanceId + ' partition=' + partition);
+
+    this.startCookieFlow();
+    return win;
+  }
+
+  handleClosed() {
+    if (this.closed) return;
+    this.closed = true;
+    if (this.wcId !== undefined) byWcId.delete(this.wcId);
+    for (let i = 0; i < this.timers.length; i++) clearTimeout(this.timers[i]);
+    this.timers = [];
+    if (this.livenessTimer) { clearInterval(this.livenessTimer); this.livenessTimer = null; }
+    this.log('window will close instance=' + this.instanceId);
+    this.onClose(this);
+  }
+
+  // MARK: - Cookie + navigation flow (port of startCookieFlow)
+
+  async setCookie(props) {
+    try {
+      await this.win.webContents.session.cookies.set(props);
+      this.log('cookie: ' + props.name + '=' + String(props.value).slice(0, 24) + ' @ ' + (props.domain || props.url));
+    } catch (e) {
+      this.log('cookie err: ' + props.name + ' @ ' + (props.domain || props.url) + ': ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  async dumpCookies(tag) {
+    try {
+      const all = await this.win.webContents.session.cookies.get({});
+      const names = (all || []).map(function (c) { return c.name + '@' + c.domain + c.path; }).sort().join(', ');
+      this.log('cookies[' + tag + '] (' + (all ? all.length : 0) + '): ' + names);
+    } catch (e) {
+      this.log('cookies[' + tag + '] err: ' + (e && e.message ? e.message : e));
+    }
+  }
+
+  async startCookieFlow() {
+    const self = this;
+    this.log('injecting cookies for ' + this.username + ' (uid=' + this.uid + ')');
+
+    const gameDomains = [
+      'http://sjsj-client.wanwan4399.com/',
+      'http://ptlogin.4399.com/',
+      'http://4399.com/',
+      'http://sjsj.4399.com/'
+    ];
+
+    // Pre-set shenjiangshijie_uid first (mirrors Windows flow)
+    for (let i = 0; i < gameDomains.length; i++) {
+      const d = gameDomains[i];
+      await this.setCookie({
+        url: d,
+        domain: hostOf(d),
+        path: '/',
+        name: 'shenjiangshijie_uid',
+        value: String(this.uid)
+      });
+    }
+
+    // Auth cookies: domain ".4399.com" mirrors Windows InternetSetCookie("http://.4399.com/")
+    const authDomains = [
+      { domain: '.4399.com', url: 'http://4399.com/' },
+      { domain: 'sjsj-client.wanwan4399.com', url: 'http://sjsj-client.wanwan4399.com/' }
+    ];
+    const names = Object.keys(this.cookies);
+    for (let i = 0; i < names.length; i++) {
+      for (let j = 0; j < authDomains.length; j++) {
+        await this.setCookie({
+          url: authDomains[j].url,
+          domain: authDomains[j].domain,
+          path: '/',
+          name: names[i],
+          value: String(this.cookies[names[i]])
+        });
+      }
+    }
+
+    this.dumpCookies('post-injection');
+    await delay(1000);
+    this.log('navigating to check URL');
+    this.win.loadURL(this.startUrl);
+  }
+
+  // MARK: - Navigation handling (port of didFinish)
+
+  handleDidFinish() {
+    const wc = this.win.webContents;
+    const url = wc.getURL() || '';
+    this.log('doc: ' + url + ' isVisible=' + this.win.isVisible());
+
+    if (!this.didInitialFocus) {
+      this.didInitialFocus = true;
+      this.win.show();
+      this.win.focus();
+    }
+
+    if (url.indexOf('game.html') >= 0 && !this.gameLoaded) {
+      this.gameLoaded = true;
+      this.log('game.html detected');
+      this.dumpCookies('game.html');
+
+      const realUid = extractParam(url, 'uid');
+      if (realUid) {
+        this.log('set shenjiangshijie_uid=' + realUid + ' from game URL');
+        this.setCookie({
+          url: 'http://sjsj-client.wanwan4399.com/',
+          domain: 'sjsj-client.wanwan4399.com',
+          path: '/',
+          name: 'shenjiangshijie_uid',
+          value: realUid
+        });
+      }
+      const realUser = extractParam(url, 'username');
+      if (realUser) {
+        this.log('game username=' + realUser);
+        this.win.setTitle('麦芽糖 [' + realUser + ']#' + this.instanceId);
+      }
+
+      // Wrap game.html in a fullscreen iframe so the SWF's `self!=top` check is true
+      // (same as Windows/macOS WebKit builds).
+      const safeUrl = url.replace(/&/g, '&amp;');
+      const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
+        + '*{margin:0!important;padding:0!important;border:0!important;box-sizing:border-box!important}'
+        + 'html,body{width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important}'
+        + '#gf{position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;border:0!important;margin:0!important;padding:0!important;background:#000!important}'
+        + '</style></head><body>'
+        + '<iframe id="gf" src="' + safeUrl + '" scrolling="no" allowfullscreen="true"'
+        + ' style="position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;border:0!important;margin:0!important;padding:0!important;background:#000!important"></iframe>'
+        + '</body></html>';
+      this.log('loading iframe wrapper for ' + safeUrl.slice(0, 180));
+      wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+      return;
+    }
+
+    if (url.indexOf('about:') === 0 || url.indexOf('data:') === 0) {
+      // Wrapper shell loaded — probes are scheduled by game-preload.js in each frame.
+      this.log('wrapper ready');
+    }
+  }
+
+  // MARK: - Probes arrive from game-preload.js via IPC (routed by webContents id)
+
+  logProbe(tag, json) {
+    this.log('probe[' + tag + ']: ' + json);
+  }
+}
+
+class GameWindowManager {
+  constructor() {
+    this.windows = [];
+    this.nextId = 1;
+    this.onChange = null;
+  }
+
+  get isEmpty() { return this.windows.length === 0; }
+
+  open(opts) {
+    const instanceId = this.nextId++;
+    const self = this;
+    const gw = new GameWindow(Object.assign({}, opts, {
+      instanceId: instanceId,
+      onClose: function (w) { self.remove(w); }
+    }));
+    this.windows.push(gw);
+    gw.open();
+    this.notify();
+    return gw;
+  }
+
+  remove(gw) {
+    const idx = this.windows.indexOf(gw);
+    if (idx >= 0) this.windows.splice(idx, 1);
+    this.notify();
+  }
+
+  notify() {
+    if (typeof this.onChange === 'function') this.onChange(this);
+  }
+}
+
+module.exports = { GameWindow, GameWindowManager, findByWcId, CHECK_URL, GAME_URL, accountStoreId };
+
+function findByWcId(id) {
+  return byWcId.get(id) || null;
+}

@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+*.pyc
+
+# ElectronHost 构建产物
+ElectronHost/node_modules/
+ElectronHost/build/
+麦芽糖登录器-Chromium87-macOS.zip

@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>麦芽糖 - 登录</title>
+  <link rel="stylesheet" href="login.css">
+</head>
+<body>
+  <div class="page">
+    <header>
+      <h1>麦芽糖登录器</h1>
+      <p class="subtitle">V2.0.0 · Chromium 87 内核 · 真实 Flash · 多开支持</p>
+    </header>
+
+    <main>
+      <section class="panel left">
+        <div class="panel-title">已保存账号</div>
+        <div class="hint">点击账号 = 立即用该账号登录</div>
+        <div class="account-list" id="accountList"></div>
+        <button class="btn-gold" id="addBtn">＋ 添加账号</button>
+      </section>
+
+      <section class="panel right">
+        <div class="form">
+          <div class="form-title">登录 4399 账号</div>
+
+          <label class="field-label" for="userField">账号</label>
+          <input id="userField" type="text" placeholder="4399 账号" autocomplete="off" spellcheck="false">
+
+          <label class="field-label" for="passField">密码</label>
+          <input id="passField" type="password" placeholder="密码" autocomplete="off">
+
+          <button class="btn-gold login" id="loginBtn">登&nbsp;&nbsp;录</button>
+
+          <div class="message" id="message">从左侧点击账号，或手动输入后登录</div>
+          <div class="window-count" id="windowCount"></div>
+          <div class="hint-bottom">登录后自动进入游戏 · 每个窗口独立账号 Cookie</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- add account modal -->
+  <div class="modal-mask hidden" id="addModal">
+    <div class="modal">
+      <div class="modal-title">添加账号</div>
+      <div class="modal-sub">保存多个账号，方便多开登录</div>
+      <input id="modalUser" type="text" placeholder="账号（必填）" autocomplete="off">
+      <input id="modalPass" type="password" placeholder="密码（必填）" autocomplete="off">
+      <input id="modalNote" type="text" placeholder="备注（可选）" autocomplete="off">
+      <div class="modal-actions">
+        <button class="btn-gold small" id="modalSave">保存</button>
+        <button class="btn-ghost small" id="modalCancel">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- confirm modal -->
+  <div class="modal-mask hidden" id="confirmModal">
+    <div class="modal">
+      <div class="modal-title">删除账号</div>
+      <div class="modal-sub" id="confirmText">确定删除吗？</div>
+      <div class="modal-actions">
+        <button class="btn-danger small" id="confirmYes">删除</button>
+        <button class="btn-ghost small" id="confirmNo">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="login.js"></script>
+</body>
+</html>
