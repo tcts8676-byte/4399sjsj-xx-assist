@@ -78,6 +78,15 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
         + "&onLineStart=false&show=1&isCrossDomain=1&canBack=true"
         + "&retUrl=http%3A%2F%2Fsjsj-client.wanwan4399.com%2Fwww_sjsj%2Fgame.html"
 
+    /// 窗口标题：麦芽糖 [保存的备注]；账号未保存过（或备注为空）→ 暂未保存
+    private var windowTitle: String {
+        for acc in AccountsStore.load() where acc.Username == username {
+            let note = acc.Note.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "麦芽糖 [\(note.isEmpty ? "暂未保存" : note)]"
+        }
+        return "麦芽糖 [暂未保存]"
+    }
+
     init(username: String, uid: String, cookies: [String: String], instanceId: Int = 1) {
         self.username = username
         self.uid = uid
@@ -150,7 +159,7 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
             backing: .buffered,
             defer: false
         )
-        window.title = "麦芽糖 [\(username)]#\(instanceId)"
+        window.title = windowTitle
         window.backgroundColor = .black
         window.isReleasedWhenClosed = false
         window.contentView = wv
@@ -327,7 +336,7 @@ final class GameWindowController: NSWindowController, WKNavigationDelegate, WKUI
                 log("game username=\(realUser)")
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
-                    self.window?.title = "麦芽糖 [\(realUser)]#\(self.instanceId)"
+                    self.window?.title = self.windowTitle
                 }
             }
 

@@ -6,8 +6,11 @@ contextBridge.exposeInMainWorld('api', {
   getAccounts: function () { return ipcRenderer.invoke('accounts:get'); },
   addAccount: function (acc) { return ipcRenderer.invoke('accounts:add', acc); },
   deleteAccount: function (index) { return ipcRenderer.invoke('accounts:delete', index); },
-  login: function (username, password) {
-    return ipcRenderer.invoke('login:do', { username: username, password: password });
+  login: function (username, password, captcha) {
+    return ipcRenderer.invoke('login:do', { username: username, password: password, captcha: captcha || null });
+  },
+  refreshCaptcha: function (username) {
+    return ipcRenderer.invoke('login:captcha-refresh', username || null);
   },
   windowCount: function () { return ipcRenderer.invoke('windows:count'); },
   flashStatus: function () { return ipcRenderer.invoke('flash:status'); },

@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>麦芽糖 - 登录</title>
   <link rel="stylesheet" href="login.css">
 </head>
@@ -64,6 +64,24 @@
       <div class="modal-actions">
         <button class="btn-danger small" id="confirmYes">删除</button>
         <button class="btn-ghost small" id="confirmNo">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- captcha modal -->
+  <div class="modal-mask hidden" id="captchaModal">
+    <div class="modal">
+      <div class="modal-title">需要输入验证码</div>
+      <div class="modal-sub">4399 要求验证后才能登录该账号</div>
+      <img id="captchaImg" class="captcha-img" alt="验证码" title="点击换一张" draggable="false">
+      <div class="captcha-row">
+        <input id="captchaInput" type="text" placeholder="请输入验证码" autocomplete="off" spellcheck="false" maxlength="8">
+        <button class="btn-ghost small" id="captchaRefreshBtn">换一张</button>
+      </div>
+      <div class="captcha-err" id="captchaErr"></div>
+      <div class="modal-actions">
+        <button class="btn-gold small" id="captchaOk">确定登录</button>
+        <button class="btn-ghost small" id="captchaCancel">取消</button>
       </div>
     </div>
   </div>

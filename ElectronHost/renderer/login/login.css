@@ -295,3 +295,27 @@ main {
   font-weight: 600;
   cursor: pointer;
 }
+
+/* captcha modal */
+.captcha-img {
+  display: block;
+  width: 160px;
+  height: 48px;
+  margin: 2px auto 0;
+  background: #fff;
+  border-radius: 6px;
+  object-fit: contain;
+  cursor: pointer;
+}
+
+.captcha-row { display: flex; gap: 8px; align-items: center; }
+
+.captcha-row input { flex: 1; }
+
+.captcha-err {
+  min-height: 14px;
+  font-size: 11px;
+  color: var(--red);
+  text-align: center;
+  line-height: 1.4;
+}

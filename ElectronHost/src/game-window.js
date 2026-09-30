@@ -2,6 +2,7 @@
 
 const { BrowserWindow, screen } = require('electron');
 const logger = require('./logger');
+const accounts = require('./accounts');
 
 // Same check URL as GameWindowController.swift — 4399 validates the ptlogin
 // cookie and redirects into game.html.
@@ -57,6 +58,25 @@ function hostOf(url) {
   try { return new URL(url).hostname; } catch (e) { return ''; }
 }
 
+// Window title = 麦芽糖 [保存的备注]; 账号未保存过（或备注为空）→ 暂未保存.
+function titleNote(username) {
+  try {
+    const list = accounts.load();
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].Username === username) {
+        return String(list[i].Note || '').trim() || '暂未保存';
+      }
+    }
+  } catch (e) {
+    // fall through → 暂未保存
+  }
+  return '暂未保存';
+}
+
+function windowTitle(username) {
+  return '麦芽糖 [' + titleNote(username) + ']';
+}
+
 // webContents id -> GameWindow (routes probe IPC from game-preload.js)
 const byWcId = new Map();
 
@@ -99,7 +119,7 @@ class GameWindow {
       height: CONTENT_H,
       minWidth: 480,
       minHeight: 320,
-      title: '麦芽糖 [' + this.username + ']#' + this.instanceId,
+      title: windowTitle(this.username),
       backgroundColor: '#000000',
       webPreferences: {
         partition: partition,
@@ -119,10 +139,6 @@ class GameWindow {
     // macOS 上 BrowserWindow 的 height 含 ~28px 标题栏；Swift 用 contentRect
     // 保证内容区正好 1000x560，否则 Flash 舞台底部会被裁掉。
     win.setContentSize(CONTENT_W, CONTENT_H);
-
-    // Same rationale as window.level = .floating in Swift: keep the game above
-    // normal windows so editors/browsers never fully occlude it.
-    win.setAlwaysOnTop(true, 'floating');
 
     const wa = screen.getPrimaryDisplay().workArea;
     const bounds = win.getBounds(); // window frame (includes title bar)
@@ -291,7 +307,7 @@ class GameWindow {
       const realUser = extractParam(url, 'username');
       if (realUser) {
         this.log('game username=' + realUser);
-        this.win.setTitle('麦芽糖 [' + realUser + ']#' + this.instanceId);
+        this.win.setTitle(windowTitle(this.username));
       }
 
       // Wrap game.html in a fullscreen iframe so the SWF's `self!=top` check is true
@@ -356,7 +372,7 @@ class GameWindowManager {
   }
 }
 
-module.exports = { GameWindow, GameWindowManager, findByWcId, CHECK_URL, GAME_URL, accountStoreId };
+module.exports = { GameWindow, GameWindowManager, findByWcId, CHECK_URL, GAME_URL, accountStoreId, windowTitle };
 
 function findByWcId(id) {
   return byWcId.get(id) || null;

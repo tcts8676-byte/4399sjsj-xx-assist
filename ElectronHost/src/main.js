@@ -195,11 +195,24 @@ ipcMain.handle('login:do', async function (e, args) {
   if (!username || !password) {
     return { ok: false, error: '账号或密码不能为空', count: manager.windows.length, flash: !!flashPath };
   }
-  const result = await loginService.invokePtlogin(username, password);
+  const result = await loginService.invokePtlogin(username, password, args && args.captcha);
   if (result.ok) {
     manager.open({ username: username, uid: username, cookies: result.cookies });
   }
-  return { ok: result.ok, error: result.error || null, count: manager.windows.length, flash: !!flashPath };
+  return {
+    ok: result.ok,
+    error: result.error || null,
+    count: manager.windows.length,
+    flash: !!flashPath,
+    needCaptcha: !!result.needCaptcha,
+    captchaId: result.captchaId || null,
+    image: result.image || null
+  };
+});
+
+// "换一张" in the captcha dialog: re-fetch the image for the pending challenge.
+ipcMain.handle('login:captcha-refresh', async function (e, username) {
+  return loginService.refreshCaptcha(username || null);
 });
 
 // --- Smoke test (MAIYATANG_SMOKE=1): load game page, screenshot, exit -------
@@ -247,7 +260,12 @@ async function runLoginSmoke() {
     app.quit();
     return;
   }
-  console.log('[login-smoke] ptlogin ok=' + result.ok + (result.error ? ' error=' + result.error : ''));
+  console.log('[login-smoke] ptlogin ok=' + result.ok +
+    (result.needCaptcha ? ' needCaptcha=true' : '') +
+    (result.error ? ' error=' + result.error : ''));
+  if (result.needCaptcha) {
+    console.log('[login-smoke] captcha required — manual entry needed, quitting');
+  }
   if (!result.ok) {
     await delay(500);
     app.quit();

@@ -54,9 +54,14 @@ MAIYATANG_SMOKE=1 "./build/麦芽糖登录器-darwin-x64/麦芽糖登录器.app/
   （画面显示"Flash 图标 + 蓝色 i"占位），371（2020-05）无此检查
 - **登录**：4399 ptlogin HTTP + AES 流程，由 Swift 版移植为 `src/login-service.js` /
   `src/crypto-aes.js`
+- **验证码**：4399 风控要求验证码时（响应含 `inputCaptcha` + `captcha.do` 图片），
+  登录窗弹出验证码对话框——图片取自 `captcha.do`（保留会话 cookie），用户手动输入后
+  携带 `sessionId`+`inputCaptcha` 重试，支持「换一张」（`&xx=` 防缓存，同官方页面
+  `UniLoginChangPIC`）；错误提示取自响应内 `__errorCallback('...')` 的真实文案
 - **游戏加载**：`game.html` 包在 `data:` 全屏 iframe 中（SWF 要求 `self != top`）；
   探针由 `game-preload.js` 注入各 frame（`nodeIntegrationInSubFrames`），日志格式与
-  Swift 版一致（`sjsj_mac_...log`、窗口标题 `麦芽糖 [user]#n`）
+  Swift 版一致（`sjsj_mac_...log`、窗口标题 `麦芽糖 [备注]`，账号未保存备注时为
+  `麦芽糖 [暂未保存]`）
 - **Cookie**：ptlogin 验证通过后用 `ses.cookies.set` 注入，再跳转 check URL 进入游戏
 - **退出**：`logout_tip.js` 的 `onbeforeunload` 在游戏内返回提示语会阻止关闭，Electron
   侧用 `will-prevent-unload` 忽略阻止（与 Swift 宿主"直接关窗"行为对等）
