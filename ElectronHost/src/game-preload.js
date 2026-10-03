@@ -49,8 +49,24 @@ if (loc.indexOf('data:') === 0) {
   });
   later(12000, function () {
     send('live', evalJS(probes.gameLivenessJS));
-    setInterval(function () {
-      send('live', evalJS(probes.gameLivenessJS));
-    }, 5000);
+    // Dense only while the game is loading, then back off to keep the main
+    // process and the Flash plugin quiet during long sessions.
+    let ticks = 0;
+    (function loop() {
+      ticks++;
+      const wait = ticks < 24 ? 5000 : 30000;
+      const t = setTimeout(function () {
+        send('live', evalJS(probes.gameLivenessJS));
+        loop();
+      }, wait);
+      timers.push(t);
+    })();
   });
 }
+
+// Frame going away (navigation/close): drop pending probes so they don't fire
+// into a destroyed document.
+window.addEventListener('pagehide', function () {
+  for (let i = 0; i < timers.length; i++) clearTimeout(timers[i]);
+  timers.length = 0;
+});

@@ -6,13 +6,17 @@ const flash = require('./flash');
 const accounts = require('./accounts');
 const loginService = require('./login-service');
 const { GameWindowManager, GAME_URL, findByWcId } = require('./game-window');
+const logger = require('./logger');
 
 const SMOKE = process.env.MAIYATANG_SMOKE === '1';
 const LOGIN_SMOKE = process.env.MAIYATANG_LOGIN_SMOKE === '1';
 
 // Set on app quit so window-close handlers don't reopen the login window mid-quit.
 let quitting = false;
-app.on('before-quit', function () { quitting = true; });
+app.on('before-quit', function () {
+  quitting = true;
+  logger.flushSync(); // persist buffered log lines before exit
+});
 
 // --- Flash PPAPI plugin (must be registered before app 'ready') -------------
 const flashPath = flash.resolveFlashPath();

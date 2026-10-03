@@ -98,10 +98,32 @@ class GameWindow {
     this.livenessTimer = null;
     this.closed = false;
     this.win = null;
+
+    // console-message rate limit (per second, per window)
+    this.consoleQuota = 0;
+    this.consoleQuotaAt = 0;
+    this.consoleDropped = 0;
   }
 
   log(msg) { logger.append(this.logFile, msg); }
-  logConsole(msg) { logger.append(this.consoleLogFile, msg); }
+
+  logConsole(msg) {
+    const now = Date.now();
+    if (now - this.consoleQuotaAt >= 1000) {
+      if (this.consoleDropped > 0) {
+        logger.append(this.consoleLogFile, '[' + this.consoleDropped + ' lines dropped (rate limit)]');
+        this.consoleDropped = 0;
+      }
+      this.consoleQuotaAt = now;
+      this.consoleQuota = 60;
+    }
+    if (this.consoleQuota <= 0) {
+      this.consoleDropped++;
+      return;
+    }
+    this.consoleQuota--;
+    logger.append(this.consoleLogFile, msg);
+  }
 
   later(ms, fn) {
     const self = this;
@@ -239,16 +261,20 @@ class GameWindow {
       'http://sjsj.4399.com/'
     ];
 
-    // Pre-set shenjiangshijie_uid first (mirrors Windows flow)
+    // Pre-set shenjiangshijie_uid first (mirrors Windows flow).
+    // All cookie writes go through the same cookie store — run them in
+    // parallel (Swift does the same via DispatchGroup), awaiting every result
+    // so navigation still starts only after the store has them.
+    const uidWrites = [];
     for (let i = 0; i < gameDomains.length; i++) {
       const d = gameDomains[i];
-      await this.setCookie({
+      uidWrites.push(this.setCookie({
         url: d,
         domain: hostOf(d),
         path: '/',
         name: 'shenjiangshijie_uid',
         value: String(this.uid)
-      });
+      }));
     }
 
     // Auth cookies: domain ".4399.com" mirrors Windows InternetSetCookie("http://.4399.com/")
@@ -257,20 +283,24 @@ class GameWindow {
       { domain: 'sjsj-client.wanwan4399.com', url: 'http://sjsj-client.wanwan4399.com/' }
     ];
     const names = Object.keys(this.cookies);
+    const authWrites = [];
     for (let i = 0; i < names.length; i++) {
       for (let j = 0; j < authDomains.length; j++) {
-        await this.setCookie({
+        authWrites.push(this.setCookie({
           url: authDomains[j].url,
           domain: authDomains[j].domain,
           path: '/',
           name: names[i],
           value: String(this.cookies[names[i]])
-        });
+        }));
       }
     }
 
+    await Promise.all(uidWrites);
+    await Promise.all(authWrites);
+
     this.dumpCookies('post-injection');
-    await delay(1000);
+    await delay(300);
     this.log('navigating to check URL');
     this.win.loadURL(this.startUrl);
   }

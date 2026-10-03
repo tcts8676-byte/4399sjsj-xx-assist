@@ -88,11 +88,12 @@ const gameProbeJS = `
         try {
           var es = performance.getEntriesByType('resource') || [];
           var out = [];
-          for (var i = 0; i < es.length; i++){
+          var from = es.length > 15 ? es.length - 15 : 0; // only walk the tail
+          for (var i = from; i < es.length; i++){
             var n = es[i].name || '';
             out.push({ n: n.slice(-120), d: Math.round(es[i].duration), status: es[i].responseStatus || 0 });
           }
-          return out.slice(-15);
+          return out;
         } catch (e) { return String(e); }
       })(),
       bodyHTML: (document.body && document.body.innerHTML || '').slice(0, 400)
