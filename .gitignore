@@ -9,3 +9,7 @@ ElectronHost/build/
 
 # 运行期日志
 *.log
+
+# 账号密码（明文，不入库；运行期账号在 %APPDATA%\maiyatang\）
+output/accounts.json
+ElectronHost/resources/accounts.json
