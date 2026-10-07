@@ -1,6 +1,6 @@
 # 麦芽糖登录器
 
-4399《神将世界》登录启动器，**仅支持 Windows（x64）**。
+4399《神将世界》登录启动器，**仅支持 Windows**（登录器为 32 位 / ia32）。
 
 ## 目录结构
 
@@ -10,25 +10,25 @@
 | `launcher.ps1` | 启动入口（优先打包版，其次开发树；`auto_test/` 也调用它） |
 | `auto_test/` | Python 自动化脚本（可独立使用） |
 | `icon.ico` | 应用图标（打包成 exe 图标） |
-| `output/accounts.json` | 账号列表种子文件（可选） |
+| `output/accounts.json` | 账号列表种子文件（可选、**不入库**，见「注意」） |
 
 macOS 宿主（`MacHost/` Swift + WKWebView + Ruffle、`build.sh`、`AppIcon.icns`、
 PPAPI `.plugin` 包）已从本分支移除，需要时见 `mac-master` 分支。
 
 ## 构建与运行
 
-需要：Windows 10+ x64、Node.js 16+（本仓库用 Node 20 / npm 10 验证）。
+需要：Windows 10+（登录器 32 位，x64 系统即可）、Node.js 16+（本仓库用 Node 20 / npm 10 验证）。
 
 ```powershell
 cd ElectronHost
-npm install          # .npmrc 已固定 arch=x64（勿删）
+npm install          # .npmrc 已固定 arch=ia32（勿删，需与插件同架构）
 .\build.ps1          # 或 npm run dist
-.\build\麦芽糖登录器-win32-x64\麦芽糖登录器.exe
+.\build\麦芽糖登录器-win32-ia32\麦芽糖登录器.exe
 ```
 
 产物：
 
-- `ElectronHost\build\麦芽糖登录器-win32-x64\`（含 `resources\flash\pepflashplayer.dll`）
+- `ElectronHost\build\麦芽糖登录器-win32-ia32\`（含 `resources\flash\pepflashplayer.dll`）
 - `ElectronHost\build\麦芽糖登录器-Chromium87-Windows.zip`（及仓库根目录同名 zip）
 
 开发树直接跑：
@@ -45,11 +45,13 @@ cd ElectronHost
 npm run smoke          # 加载游戏页 32 秒后截图
 npm run login-smoke    # 真实账号端到端：ptlogin→cookie→进服→点「开始」→截图
 # 打包版：
-$env:MAIYATANG_SMOKE=1; ".\build\麦芽糖登录器-win32-x64\麦芽糖登录器.exe"
+$env:MAIYATANG_SMOKE=1; ".\build\麦芽糖登录器-win32-ia32\麦芽糖登录器.exe"
+# 也可用参数：".\build\...\麦芽糖登录器.exe --smoke"
 ```
 
 `smoke` 截图写入 `%TEMP%\maiyatang_smoke.png`，`login-smoke` 写入
-`%TEMP%\maiyatang_login_smoke.png`（使用 `accounts.json` 第一个账号）。
+`%TEMP%\maiyatang_login_smoke.png`（使用 `output/accounts.json` 第一个账号；
+该文件已不入库，新克隆需自建后才能跑 `login-smoke`）。
 探针日志见 `%TEMP%\sjsj_win_<uid>_<n>.log`
 （`probe[top]`/`probe[game]`/`probe[live]`，`alive:true` 表示 SWF 的
 `GetLogoutTip` 已注册且 ExternalInterface 正常）；菜单「帮助 → 查看日志目录」
@@ -58,11 +60,14 @@ $env:MAIYATANG_SMOKE=1; ".\build\麦芽糖登录器-win32-x64\麦芽糖登录器
 ## 实现说明
 
 - **内核**：Electron 11.5.0 = Chromium 87.0.4280.141（最后一个原生支持 Flash 的 Chromium）
-- **Flash**：真实 Adobe Flash Player **32.0.0.371**（PPAPI / `pepflashplayer.dll`，**x64**），
+- **Flash**：真实 Adobe Flash Player **34.0.0.380**（PPAPI / `pepflashplayer.dll`，**ia32**，
+  Authenticode 有效，取自本机 `C:\Windows\SysWOW64\Macromed\Flash` 的 Flash 中心版），
   位于 `ElectronHost/resources/flash/`（含 `manifest.json`），打包时经 `--extra-resource`
   进入 `resources\flash\`；主进程通过 `ppapi-flash-path`/`ppapi-flash-version` 注册
-- **插件版本须为 371**：32.0.0.445 起带 2021-01-12 EOL 时间炸弹，465 版会拒绝播放
-  （画面显示"Flash 图标 + 蓝色 i"占位），371（2020-05）无此检查
+- **为什么是本机 380 而不是官方 371**：官方 32.0.0.371（签名校验通过）仍弹版本拦截框，
+  把系统时间调到 2020-11 也照弹——门禁与日期无关；早前入库的 x64「371」dll 被改过
+  （`HashMismatch`，同样拦截）；x64 插件另弹「请升级至 Flash 大厅版」。
+  本机 380 无任何拦截，`smoke` / `login-smoke` / 打包版均验证游戏正常加载
 - **登录**：4399 ptlogin HTTP + AES 流程，`src/login-service.js` / `src/crypto-aes.js`
 - **验证码**：4399 风控要求验证码时（响应含 `inputCaptcha` + `captcha.do` 图片），
   登录窗弹出验证码对话框——图片取自 `captcha.do`（保留会话 cookie），用户手动输入后
@@ -95,8 +100,11 @@ python run.py
 
 ## 注意
 
-- **必须 x64**：PPAPI Flash 插件只有 64 位（进程内加载不能混架构），
-  `.npmrc` 的 `arch=x64` 与 `build.ps1` 的 `$Arch = 'x64'` 不要改
-- Flash 插件来源与 mac 版同一批 Adobe 官方 32.0.0.371；本机未安装/不需要系统级 Flash
-- `accounts.json` 以明文保存账号密码，请注意本机文件安全
+- **必须 ia32**：Adobe 的 Windows PPAPI 插件只有 32 位（PPAPI 进程内加载不能混架构），
+  `.npmrc` 的 `arch=ia32` 与 `build.ps1` 的 `$Arch = 'ia32'` 不要改；
+  `node_modules/electron` 需为 ia32 版（`npm install` 按 `.npmrc` 自动装对架构）
+- Flash 插件随包内置，运行不依赖系统级 Flash 安装；要换插件可设 `MAIYATANG_FLASH_PATH`
+  指向 dll（同目录放对应 `manifest.json`）
+- `accounts.json` 以明文保存账号密码，已从版本库移除并加入 `.gitignore`
+  （运行期账号实际写到 `%APPDATA%\maiyatang\accounts.json`），注意本机文件安全
 - 本分支（`win-master`）仅维护 Windows 宿主；macOS 版见 `mac-master`
