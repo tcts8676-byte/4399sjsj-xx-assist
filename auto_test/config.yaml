@@ -1,6 +1,6 @@
 game:
-  launcher_bat: "../启动神将世界.bat"
-  window_title: "SJ"
+  launcher_bat: "../launcher.ps1"
+  window_title: "麦芽糖"
   window_size: [1024, 640]
   window_pos: [0, 0]
   launch_wait: 15

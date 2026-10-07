@@ -77,6 +77,9 @@ function windowTitle(username) {
   return '麦芽糖 [' + titleNote(username) + ']';
 }
 
+// Probe/console log file prefix: Windows sjsj_win_*, macOS sjsj_mac_*.
+const LOG_PREFIX = process.platform === 'win32' ? 'sjsj_win' : 'sjsj_mac';
+
 // webContents id -> GameWindow (routes probe IPC from game-preload.js)
 const byWcId = new Map();
 
@@ -89,8 +92,8 @@ class GameWindow {
     this.startUrl = opts.startUrl || CHECK_URL;
     this.onClose = opts.onClose || function () {};
 
-    this.logFile = logger.tmpFile('sjsj_mac_' + this.uid + '_' + this.instanceId + '.log');
-    this.consoleLogFile = logger.tmpFile('sjsj_mac_console_' + this.uid + '_' + this.instanceId + '.log');
+    this.logFile = logger.tmpFile(LOG_PREFIX + '_' + this.uid + '_' + this.instanceId + '.log');
+    this.consoleLogFile = logger.tmpFile(LOG_PREFIX + '_console_' + this.uid + '_' + this.instanceId + '.log');
 
     this.gameLoaded = false;
     this.didInitialFocus = false;
@@ -158,8 +161,8 @@ class GameWindow {
     });
     this.win = win;
 
-    // macOS 上 BrowserWindow 的 height 含 ~28px 标题栏；Swift 用 contentRect
-    // 保证内容区正好 1000x560，否则 Flash 舞台底部会被裁掉。
+    // width/height 在 Windows/macOS 上都含标题栏与边框；setContentSize 保证
+    // 内容区正好 1000x560，否则 Flash 舞台底部会被裁掉（对等 Swift contentRect）。
     win.setContentSize(CONTENT_W, CONTENT_H);
 
     const wa = screen.getPrimaryDisplay().workArea;

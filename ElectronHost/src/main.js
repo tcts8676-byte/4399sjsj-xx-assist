@@ -1,15 +1,22 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
+const os = require('os');
 const flash = require('./flash');
 const accounts = require('./accounts');
 const loginService = require('./login-service');
 const { GameWindowManager, GAME_URL, findByWcId } = require('./game-window');
 const logger = require('./logger');
 
-const SMOKE = process.env.MAIYATANG_SMOKE === '1';
-const LOGIN_SMOKE = process.env.MAIYATANG_LOGIN_SMOKE === '1';
+// Smoke modes: env var (mac legacy) or CLI flag (`electron . --smoke`), so the
+// same commands work in cmd/PowerShell without cross-env.
+const SMOKE = process.env.MAIYATANG_SMOKE === '1' || process.argv.indexOf('--smoke') >= 0;
+const LOGIN_SMOKE = process.env.MAIYATANG_LOGIN_SMOKE === '1' || process.argv.indexOf('--login-smoke') >= 0;
+
+// Windows: stable app id so taskbar pinning / jump lists group our windows.
+if (process.platform === 'win32') app.setAppUserModelId('com.maiyatang.sjsj');
+
 
 // Set on app quit so window-close handlers don't reopen the login window mid-quit.
 let quitting = false;
@@ -92,23 +99,43 @@ ipcMain.on('game-probe', function (e, data) {
   if (gw && data) gw.logProbe(data.tag, data.json);
 });
 
-// --- Menu (port of AppDelegate.buildMenu) -----------------------------------
+// --- Menu (Windows 版；⌘/Cmd 分支仅为在 mac 上调试保留) ---------------------
+
+function showAbout() {
+  dialog.showMessageBox({
+    type: 'info',
+    title: '关于 ' + app.name,
+    message: app.name + ' ' + app.getVersion(),
+    detail: [
+      '4399《神将世界》登录启动器',
+      'Electron ' + process.versions.electron + '（Chromium ' + process.versions.chrome + '）',
+      'Node ' + process.versions.node + ' / ' + process.arch + ' / ' + process.platform,
+      'Flash: ' + (flashPath || '未找到'),
+      '',
+      '搜索路径:',
+      '  ' + flash.candidates().join('\n  ')
+    ].join('\n'),
+    buttons: ['确定']
+  });
+}
 
 function buildMenu() {
   const isMac = process.platform === 'darwin';
   const template = [];
 
-  template.push({
-    label: app.name,
-    submenu: [
-      { label: '关于 ' + app.name, role: 'about' },
-      { type: 'separator' },
-      { label: '隐藏 ' + app.name, role: 'hide', accelerator: 'Cmd+H' },
-      { label: '隐藏其他', role: 'hideOthers', accelerator: 'Cmd+Alt+H' },
-      { type: 'separator' },
-      { label: '退出', role: 'quit', accelerator: 'Cmd+Q' }
-    ]
-  });
+  if (isMac) {
+    template.push({
+      label: app.name,
+      submenu: [
+        { label: '关于 ' + app.name, role: 'about' },
+        { type: 'separator' },
+        { label: '隐藏 ' + app.name, role: 'hide', accelerator: 'Cmd+H' },
+        { label: '隐藏其他', role: 'hideOthers', accelerator: 'Cmd+Alt+H' },
+        { type: 'separator' },
+        { label: '退出', role: 'quit', accelerator: 'Cmd+Q' }
+      ]
+    });
+  }
 
   template.push({
     label: '文件',
@@ -119,26 +146,28 @@ function buildMenu() {
         click: function () { showLoginWindow(); }
       },
       { type: 'separator' },
-      { label: '关闭当前窗口', role: 'close', accelerator: 'Cmd+W' }
+      { label: '关闭当前窗口', role: 'close', accelerator: 'CmdOrCtrl+W' },
+      { type: 'separator' },
+      { label: '退出', role: 'quit', accelerator: isMac ? 'Cmd+Q' : null }
     ]
   });
 
   template.push({
     label: '编辑',
     submenu: [
-      { label: '撤销', role: 'undo', accelerator: 'Cmd+Z' },
+      { label: '撤销', role: 'undo', accelerator: 'CmdOrCtrl+Z' },
       { type: 'separator' },
-      { label: '剪切', role: 'cut', accelerator: 'Cmd+X' },
-      { label: '拷贝', role: 'copy', accelerator: 'Cmd+C' },
-      { label: '粘贴', role: 'paste', accelerator: 'Cmd+V' },
-      { label: '全选', role: 'selectAll', accelerator: 'Cmd+A' }
+      { label: '剪切', role: 'cut', accelerator: 'CmdOrCtrl+X' },
+      { label: '拷贝', role: 'copy', accelerator: 'CmdOrCtrl+C' },
+      { label: '粘贴', role: 'paste', accelerator: 'CmdOrCtrl+V' },
+      { label: '全选', role: 'selectAll', accelerator: 'CmdOrCtrl+A' }
     ]
   });
 
   const windowMenu = {
     label: '窗口',
     submenu: [
-      { label: '最小化', role: 'minimize', accelerator: 'Cmd+M' },
+      { label: '最小化', role: 'minimize' },
       { label: '缩放', role: 'zoom' }
     ]
   };
@@ -147,6 +176,19 @@ function buildMenu() {
     windowMenu.submenu.push({ label: '前置全部窗口', role: 'front' });
   }
   template.push(windowMenu);
+
+  template.push({
+    label: '帮助',
+    submenu: [
+      { label: '关于 ' + app.name, click: showAbout },
+      {
+        label: '查看日志目录',
+        click: function () {
+          shell.openPath(os.tmpdir()); // 探针日志 sjsj_win_*.log 都在这里
+        }
+      }
+    ]
+  });
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -232,8 +274,9 @@ async function runSmoke() {
   await delay(32000);
   try {
     const img = await gw.win.webContents.capturePage();
-    require('fs').writeFileSync('/tmp/maiyatang_smoke.png', img.toPNG());
-    console.log('[smoke] screenshot -> /tmp/maiyatang_smoke.png');
+    const shot = path.join(os.tmpdir(), 'maiyatang_smoke.png');
+    require('fs').writeFileSync(shot, img.toPNG());
+    console.log('[smoke] screenshot -> ' + shot);
   } catch (e) {
     console.log('[smoke] capture failed: ' + e.message);
   }
@@ -278,7 +321,7 @@ async function runLoginSmoke() {
   const gw = manager.open({ username: acc.Username, uid: acc.Username, cookies: result.cookies });
   await delay(32000);
 
-  // Click the title screen 开始 button (content coords; Retina screenshot is 2x)
+  // Click the title screen 开始 button (content coords; screenshots are 1x on Windows)
   const btn = { x: 502, y: 467 };
   console.log('[login-smoke] click 开始 @ ' + btn.x + ',' + btn.y);
   try {
@@ -294,8 +337,9 @@ async function runLoginSmoke() {
   await delay(15000);
   try {
     const img = await gw.win.webContents.capturePage();
-    require('fs').writeFileSync('/tmp/maiyatang_login_smoke.png', img.toPNG());
-    console.log('[login-smoke] screenshot -> /tmp/maiyatang_login_smoke.png');
+    const shot = path.join(os.tmpdir(), 'maiyatang_login_smoke.png');
+    require('fs').writeFileSync(shot, img.toPNG());
+    console.log('[login-smoke] screenshot -> ' + shot);
   } catch (e) {
     console.log('[login-smoke] capture failed: ' + e.message);
   }
@@ -324,7 +368,7 @@ app.on('activate', function () {
 });
 
 app.on('window-all-closed', function () {
-  // Explicit quit logic lives in loginWin 'closed' + manager.onChange;
-  // do nothing here on macOS to mirror the Swift multi-open lifecycle.
-  if (process.platform !== 'darwin') app.quit();
+  // 与 macOS 版一致：退出只由 loginWin 'closed' + manager.onChange 的显式逻辑
+  // 决定（最后一个游戏窗关闭 → 重新弹出登录窗；登录窗关闭且无游戏窗 → quit）。
+  // 若在这里直接 app.quit()，会和「重新弹出登录窗」竞争，打断多开流程。
 });

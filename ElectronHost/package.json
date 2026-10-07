@@ -2,13 +2,14 @@
   "name": "maiyatang",
   "productName": "麦芽糖登录器",
   "version": "2.0.0",
-  "description": "4399《神将世界》登录启动器（Electron 11 / Chromium 87 内核 + Flash PPAPI 插件）",
+  "description": "4399《神将世界》登录启动器（Windows / Electron 11 / Chromium 87 内核 + Flash PPAPI 插件）",
   "main": "src/main.js",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "smoke": "MAIYATANG_SMOKE=1 electron .",
-    "dist": "bash build.sh"
+    "smoke": "electron . --smoke",
+    "login-smoke": "electron . --login-smoke",
+    "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",

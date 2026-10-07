@@ -5,4 +5,7 @@ __pycache__/
 # ElectronHost 构建产物
 ElectronHost/node_modules/
 ElectronHost/build/
-麦芽糖登录器-Chromium87-macOS.zip
+麦芽糖登录器-Chromium87-Windows.zip
+
+# 运行期日志
+*.log

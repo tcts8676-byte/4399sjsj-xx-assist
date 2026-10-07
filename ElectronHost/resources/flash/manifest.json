@@ -1,10 +1,10 @@
 {
     "description": "Pepper Flash Player", 
     "name": "Flapper", 
-    "version": "32.0.0.371", 
-    "x-flapper-revision": "101920", 
-    "x-ppapi-arch": "mac", 
-    "x-ppapi-os": "mac", 
+    "version": "34.0.0.380", 
+    "x-flapper-revision": "7b451fa299598d81f9c1a106377b0ed601847a2e", 
+    "x-ppapi-arch": "ia32", 
+    "x-ppapi-os": "win", 
     "x-ppapi-required-interfaces": [
         "PPB_AudioConfig;1.1|PPB_AudioConfig;1.0", 
         "PPB_AudioInput(Dev);0.4|PPB_AudioInput(Dev);0.3", 
