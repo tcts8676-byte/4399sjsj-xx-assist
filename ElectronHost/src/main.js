@@ -227,6 +227,35 @@ ipcMain.handle('accounts:delete', function (e, index) {
   return list;
 });
 
+// 修改指定下标的账号（保持原顺序；账号名可改，改名不产生新条目）
+ipcMain.handle('accounts:update', function (e, args) {
+  const list = accounts.load();
+  const index = args && args.index;
+  if (typeof index === 'number' && index >= 0 && index < list.length) {
+    list[index] = {
+      Username: String(args.username || '').trim(),
+      Password: String(args.password || ''),
+      Note: String(args.note || '').trim()
+    };
+    accounts.save(list);
+  }
+  return list;
+});
+
+// 上下移动排序（delta = -1 / +1），落盘后顺序即下次启动顺序
+ipcMain.handle('accounts:move', function (e, args) {
+  const list = accounts.load();
+  const index = args && args.index;
+  const delta = args && args.delta;
+  if (typeof index === 'number' && typeof delta === 'number' && delta !== 0
+    && index >= 0 && index < list.length && index + delta >= 0 && index + delta < list.length) {
+    const item = list.splice(index, 1)[0];
+    list.splice(index + delta, 0, item);
+    accounts.save(list);
+  }
+  return list;
+});
+
 ipcMain.handle('windows:count', function () {
   return manager.windows.length;
 });

@@ -10,7 +10,19 @@
 | `launcher.ps1` | 启动入口（优先打包版，其次开发树；`auto_test/` 也调用它） |
 | `auto_test/` | Python 自动化脚本（可独立使用） |
 | `icon.ico` | 应用图标（打包成 exe 图标） |
-| `output/accounts.json` | 账号列表种子文件（可选、**不入库**，见「注意」） |
+
+## 账号存储位置
+
+账号列表（明文）统一存放在 C 盘 AppData，**不在应用目录下**：
+
+| 文件 | 说明 |
+|------|------|
+| `%APPDATA%\麦芽糖登录器\accounts.json` | 账号列表运行期唯一存储（= `C:\Users\<用户名>\AppData\Roaming\麦芽糖登录器\accounts.json`），登录窗的增删改、▲▼排序都读写这里 |
+| `%APPDATA%\麦芽糖登录器\`（同目录） | 该目录同时存放各账号的 Cookie/缓存（`Partitions\`、`Cache\` 等） |
+
+应用目录下的旧明文种子（`ElectronHost\resources\accounts.json`、`output\accounts.json`）
+已全部删除、迁移到上面的位置；若升级时 AppData 还没有账号文件而应用目录仍留有旧种子，
+`src/accounts.js` 会自动把它复制到 AppData（一次性迁移）。
 
 macOS 宿主（`MacHost/` Swift + WKWebView + Ruffle、`build.sh`、`AppIcon.icns`、
 PPAPI `.plugin` 包）已从本分支移除，需要时见 `mac-master` 分支。
@@ -50,8 +62,9 @@ $env:MAIYATANG_SMOKE=1; ".\build\麦芽糖登录器-win32-ia32\麦芽糖登录�
 ```
 
 `smoke` 截图写入 `%TEMP%\maiyatang_smoke.png`，`login-smoke` 写入
-`%TEMP%\maiyatang_login_smoke.png`（使用 `output/accounts.json` 第一个账号；
-该文件已不入库，新克隆需自建后才能跑 `login-smoke`）。
+`%TEMP%\maiyatang_login_smoke.png`（使用账号列表第一个账号，即
+`%APPDATA%\麦芽糖登录器\accounts.json` 的首条；新机器需先在登录器里添加账号
+才能跑 `login-smoke`）。
 探针日志见 `%TEMP%\sjsj_win_<uid>_<n>.log`
 （`probe[top]`/`probe[game]`/`probe[live]`，`alive:true` 表示 SWF 的
 `GetLogoutTip` 已注册且 ExternalInterface 正常）；菜单「帮助 → 查看日志目录」
@@ -105,6 +118,7 @@ python run.py
   `node_modules/electron` 需为 ia32 版（`npm install` 按 `.npmrc` 自动装对架构）
 - Flash 插件随包内置，运行不依赖系统级 Flash 安装；要换插件可设 `MAIYATANG_FLASH_PATH`
   指向 dll（同目录放对应 `manifest.json`）
-- `accounts.json` 以明文保存账号密码，已从版本库移除并加入 `.gitignore`
-  （运行期账号实际写到 `%APPDATA%\maiyatang\accounts.json`），注意本机文件安全
+- **账号存储**：账号列表以明文保存账号密码，注意本机文件安全；运行期唯一存储为
+  `%APPDATA%\麦芽糖登录器\accounts.json`（`C:\Users\<用户名>\AppData\Roaming\麦芽糖登录器\accounts.json`）。
+  应用目录下的明文账号文件已删除并迁移到该位置，详见「账号存储位置」
 - 本分支（`win-master`）仅维护 Windows 宿主；macOS 版见 `mac-master`

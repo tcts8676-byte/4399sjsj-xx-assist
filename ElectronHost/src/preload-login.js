@@ -5,6 +5,12 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('api', {
   getAccounts: function () { return ipcRenderer.invoke('accounts:get'); },
   addAccount: function (acc) { return ipcRenderer.invoke('accounts:add', acc); },
+  updateAccount: function (index, acc) {
+    return ipcRenderer.invoke('accounts:update', Object.assign({ index: index }, acc));
+  },
+  moveAccount: function (index, delta) {
+    return ipcRenderer.invoke('accounts:move', { index: index, delta: delta });
+  },
   deleteAccount: function (index) { return ipcRenderer.invoke('accounts:delete', index); },
   login: function (username, password, captcha) {
     return ipcRenderer.invoke('login:do', { username: username, password: password, captcha: captcha || null });

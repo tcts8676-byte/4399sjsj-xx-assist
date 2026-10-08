@@ -139,11 +139,14 @@ class GameWindow {
 
   open() {
     const partition = 'persist:acc_' + accountStoreId(this.username);
+    // 内容区必须正好 1000x560，否则 Flash 舞台底部会被裁掉（对等 Swift contentRect）。
+    // 注意：不要给本窗口加 resizable:false / setMinimumSize / will-resize 等任何
+    // 尺寸锁 —— Electron 11 下锁窗会在创建或拖拽时把高度悄悄改掉 -20（游戏缺底边）。
+    // 不加锁（与老版一致的可缩放窗口）几何才是准的、拖拽/移动全程稳定。
     const win = new BrowserWindow({
       width: CONTENT_W,
       height: CONTENT_H,
-      minWidth: 480,
-      minHeight: 320,
+      useContentSize: true,           // width/height 按内容区解释（外框另加标题栏/边框）
       title: windowTitle(this.username),
       backgroundColor: '#000000',
       webPreferences: {
@@ -161,8 +164,6 @@ class GameWindow {
     });
     this.win = win;
 
-    // width/height 在 Windows/macOS 上都含标题栏与边框；setContentSize 保证
-    // 内容区正好 1000x560，否则 Flash 舞台底部会被裁掉（对等 Swift contentRect）。
     win.setContentSize(CONTENT_W, CONTENT_H);
 
     const wa = screen.getPrimaryDisplay().workArea;
@@ -173,7 +174,6 @@ class GameWindow {
     x = Math.min(x, wa.x + wa.width - bounds.width - 8);
     y = Math.max(y, wa.y + 8);
     win.setPosition(Math.round(x), Math.round(y));
-
     const wc = win.webContents;
     this.wcId = wc.id;
     byWcId.set(wc.id, this);
