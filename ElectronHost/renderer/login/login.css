@@ -38,6 +38,37 @@ header { text-align: center; }
 header h1 { font-size: 18px; font-weight: 600; }
 .subtitle { font-size: 11px; color: var(--text-faint); margin-top: 2px; }
 
+/* top menu：右上角「更新资源文件」 */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.topbar h1 { text-align: left; }
+.top-menu { display: flex; gap: 8px; }
+#resUpdateBtn {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+#resUpdateBtn:disabled { opacity: 0.5; cursor: default; }
+
+.res-status {
+  font-size: 11px;
+  color: var(--text-faint);
+  text-align: center;
+  margin-top: 5px;
+  min-height: 14px;
+  line-height: 1.4;
+  word-break: break-all;
+}
+.res-status.ok { color: var(--green); }
+.res-status.warn { color: var(--gold); }
+.res-status.err { color: var(--red); }
+.res-status.busy { color: var(--gold); }
+
 main {
   flex: 1;
   display: flex;

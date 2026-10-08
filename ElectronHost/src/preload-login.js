@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld('api', {
   },
   windowCount: function () { return ipcRenderer.invoke('windows:count'); },
   flashStatus: function () { return ipcRenderer.invoke('flash:status'); },
+  resStatus: function () { return ipcRenderer.invoke('res:status'); },
+  resUpdate: function () { return ipcRenderer.invoke('res:update'); },
+  onResProgress: function (cb) {
+    ipcRenderer.on('res:progress', function (e, p) { cb(p); });
+  },
   onWindowsChanged: function (cb) {
     ipcRenderer.on('windows:changed', function (e, n) { cb(n); });
   }

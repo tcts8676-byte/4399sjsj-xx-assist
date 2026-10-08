@@ -7,6 +7,9 @@ ElectronHost/node_modules/
 ElectronHost/build/
 麦芽糖登录器-Chromium87-Windows.zip
 
+# SWF 本地资源仓库（由「更新资源文件」/ tools/import-res-cache.js 生成，不入库）
+ElectronHost/flashsource/
+
 # 运行期日志
 *.log
 

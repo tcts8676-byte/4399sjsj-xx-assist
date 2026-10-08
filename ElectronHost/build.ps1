@@ -43,7 +43,9 @@ $packagerArgs = @(
   '--win32metadata.ProductName=麦芽糖登录器',
   '--win32metadata.FileDescription=4399 神将世界登录启动器',
   '--ignore=^/build$',
-  '--ignore=^/vercheck\.js$'
+  '--ignore=^/vercheck\.js$',
+  # 开发工具不入包；flashsource/（SWF 本地资源仓库）保持打包，进应用根目录
+  '--ignore=^/tools$'
 )
 & npx @packagerArgs
 if ($LASTEXITCODE -ne 0) { throw "electron-packager failed ($LASTEXITCODE)" }

@@ -3,6 +3,7 @@
 const { BrowserWindow, screen } = require('electron');
 const logger = require('./logger');
 const accounts = require('./accounts');
+const swfProxy = require('./swf-proxy');
 
 // Same check URL as GameWindowController.swift — 4399 validates the ptlogin
 // cookie and redirects into game.html.
@@ -256,6 +257,21 @@ class GameWindow {
   async startCookieFlow() {
     const self = this;
     this.log('injecting cookies for ' + this.username + ' (uid=' + this.uid + ')');
+
+    // 本会话流量走本地资源代理（SWF 严格本地，其余透传）。
+    // 必须在第一次导航前 await 完成；失败就退回直连（不会比原来更差）。
+    const proxyPort = swfProxy.getPort();
+    if (proxyPort) {
+      try {
+        await this.win.webContents.session.setProxy({
+          proxyRules: 'http=127.0.0.1:' + proxyPort,
+          proxyBypassRules: '4399.com,*.4399.com'
+        });
+        this.log('session proxy -> 127.0.0.1:' + proxyPort);
+      } catch (e) {
+        this.log('setProxy failed: ' + (e && e.message ? e.message : e));
+      }
+    }
 
     const gameDomains = [
       'http://sjsj-client.wanwan4399.com/',

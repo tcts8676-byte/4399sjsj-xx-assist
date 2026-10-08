@@ -8,11 +8,17 @@ const accounts = require('./accounts');
 const loginService = require('./login-service');
 const { GameWindowManager, GAME_URL, findByWcId } = require('./game-window');
 const logger = require('./logger');
+const resourceManager = require('./resource-manager');
+const swfProxy = require('./swf-proxy');
 
 // Smoke modes: env var (mac legacy) or CLI flag (`electron . --smoke`), so the
 // same commands work in cmd/PowerShell without cross-env.
 const SMOKE = process.env.MAIYATANG_SMOKE === '1' || process.argv.indexOf('--smoke') >= 0;
 const LOGIN_SMOKE = process.env.MAIYATANG_LOGIN_SMOKE === '1' || process.argv.indexOf('--login-smoke') >= 0;
+// 严格本地 SWF 加载的总开关（冒烟测试走原始网络路径，保持 E2E 语义）
+const NO_LOCAL_SWF = process.env.MAIYATANG_NO_LOCAL_SWF === '1' || SMOKE || LOGIN_SMOKE;
+const PROXY_LOG = logger.tmpFile('sjsj_proxy.log');
+const RES_LOG = logger.tmpFile('sjsj_res.log');
 
 // Windows: stable app id so taskbar pinning / jump lists group our windows.
 if (process.platform === 'win32') app.setAppUserModelId('com.maiyatang.sjsj');
@@ -22,6 +28,8 @@ if (process.platform === 'win32') app.setAppUserModelId('com.maiyatang.sjsj');
 let quitting = false;
 app.on('before-quit', function () {
   quitting = true;
+  swfProxy.stop();
+  resourceManager.saveSync();
   logger.flushSync(); // persist buffered log lines before exit
 });
 
@@ -86,6 +94,14 @@ function sendWindowCount() {
     loginWin.webContents.send('windows:changed', manager.windows.length);
   }
 }
+
+// 资源更新进度 → 登录窗（右上角「更新资源文件」的状态行）
+function sendResProgress(p) {
+  if (loginWin && !loginWin.isDestroyed()) {
+    loginWin.webContents.send('res:progress', p);
+  }
+}
+resourceManager.onProgress = sendResProgress;
 
 manager.onChange = function () {
   sendWindowCount();
@@ -235,6 +251,20 @@ ipcMain.handle('flash:status', function () {
   return { path: flashPath, candidates: flash.candidates() };
 });
 
+// --- 本地 SWF 资源 -----------------------------------------------------------
+
+ipcMain.handle('res:status', function () {
+  const st = resourceManager.status();
+  st.proxyPort = swfProxy.getPort();
+  st.proxyEnabled = !!swfProxy.getPort();
+  return st;
+});
+
+// 手动「更新资源文件」：刷新文件列表 + 逐条校验 + 补全下载
+ipcMain.handle('res:update', function () {
+  return resourceManager.refresh({ reason: 'manual' });
+});
+
 ipcMain.handle('login:do', async function (e, args) {
   const username = String(args && args.username || '').trim();
   const password = String(args && args.password || '');
@@ -350,9 +380,39 @@ async function runLoginSmoke() {
 
 // --- Lifecycle --------------------------------------------------------------
 
-app.whenReady().then(function () {
+app.whenReady().then(async function () {
+  // 本地 SWF 仓库 + 严格本地代理：必须在任何游戏窗口 setProxy 之前就绪。
+  try {
+    await resourceManager.init({
+      userData: app.getPath('userData'),
+      log: function (m) { logger.append(RES_LOG, m); }
+    });
+  } catch (e) {
+    console.log('[maiyatang] resource manager init failed: ' + e.message);
+  }
+
+  if (!NO_LOCAL_SWF) {
+    try {
+      await swfProxy.start({
+        resource: resourceManager,
+        log: function (m) { logger.append(PROXY_LOG, m); }
+      });
+    } catch (e) {
+      console.log('[maiyatang] swf proxy failed to start: ' + e.message);
+      swfProxy.stop();
+    }
+  }
+
   buildMenu();
   showLoginWindow();
+
+  // 每周四第一次启动 → 刷新一次文件列表（后台跑，进度推给登录窗）
+  if (swfProxy.getPort()) {
+    resourceManager.maybeWeeklyRefresh().catch(function (e) {
+      console.log('[maiyatang] thursday refresh failed: ' + e.message);
+    });
+  }
+
   if (SMOKE) {
     // Smoke mode: hide the login window, drive the game window directly.
     if (loginWin && !loginWin.isDestroyed()) loginWin.hide();

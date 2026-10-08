@@ -9,8 +9,14 @@
 <body>
   <div class="page">
     <header>
-      <h1>麦芽糖登录器</h1>
+      <div class="topbar">
+        <h1>麦芽糖登录器</h1>
+        <nav class="top-menu">
+          <button class="btn-ghost" id="resUpdateBtn" title="刷新资源文件清单，校验并下载本地 Flash (SWF) 资源">更新资源文件</button>
+        </nav>
+      </div>
       <p class="subtitle">V2.0.0 · Chromium 87 内核 · 真实 Flash · 多开支持</p>
+      <div class="res-status" id="resStatus"></div>
     </header>
 
     <main>
