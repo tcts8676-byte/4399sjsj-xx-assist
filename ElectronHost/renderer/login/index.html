@@ -22,7 +22,7 @@
     <main>
       <section class="panel left">
         <div class="panel-title">已保存账号</div>
-        <div class="hint">点击账号 = 立即用该账号登录</div>
+        <div class="hint">点击账号 = 立即登录 · ▲▼ 调整顺序 · ✎ 编辑</div>
         <div class="account-list" id="accountList"></div>
         <button class="btn-gold" id="addBtn">＋ 添加账号</button>
       </section>
@@ -47,11 +47,11 @@
     </main>
   </div>
 
-  <!-- add account modal -->
+  <!-- add / edit account modal -->
   <div class="modal-mask hidden" id="addModal">
     <div class="modal">
-      <div class="modal-title">添加账号</div>
-      <div class="modal-sub">保存多个账号，方便多开登录</div>
+      <div class="modal-title" id="addModalTitle">添加账号</div>
+      <div class="modal-sub" id="addModalSub">保存多个账号，方便多开登录</div>
       <input id="modalUser" type="text" placeholder="账号（必填）" autocomplete="off">
       <input id="modalPass" type="password" placeholder="密码（必填）" autocomplete="off">
       <input id="modalNote" type="text" placeholder="备注（可选）" autocomplete="off">

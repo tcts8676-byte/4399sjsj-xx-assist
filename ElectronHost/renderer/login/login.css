@@ -128,7 +128,7 @@ main {
   background: var(--row-bg);
   border: 1.5px solid transparent;
   border-radius: 7px;
-  padding: 6px 40px 6px 10px;
+  padding: 6px 92px 6px 10px;
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -139,6 +139,38 @@ main {
   background: var(--row-selected);
   border-color: var(--gold);
 }
+
+/* 行内操作：▲▼ 排序 · ✎ 编辑 · ✕ 删除 */
+.row-actions {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 3px;
+}
+
+.row-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: #26314A;
+  color: var(--text-dim);
+  font-size: 9px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.row-btn:hover:not(:disabled) { background: #33405E; color: var(--text-main); }
+.row-btn:disabled { opacity: 0.3; cursor: default; }
+.row-btn.gold { color: var(--gold); }
+.row-btn.danger { background: #371E22; color: var(--red); }
+.row-btn.danger:hover:not(:disabled) { background: #4A262B; color: var(--red); }
 
 .account-row .name {
   font-size: 12px;
@@ -160,24 +192,6 @@ main {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-.account-row .del {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: 5px;
-  background: #371E22;
-  color: var(--red);
-  font-size: 11px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.account-row .del:hover { background: #4A262B; }
 
 .btn-gold {
   border: none;

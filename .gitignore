@@ -13,6 +13,6 @@ ElectronHost/flashsource/
 # 运行期日志
 *.log
 
-# 账号密码（明文，不入库；运行期账号在 %APPDATA%\maiyatang\）
+# 账号密码（明文，不入库；已迁移到 %APPDATA%\麦芽糖登录器\accounts.json，下面两条为旧位置防回归）
 output/accounts.json
 ElectronHost/resources/accounts.json

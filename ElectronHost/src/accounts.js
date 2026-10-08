@@ -39,8 +39,21 @@ function seedFile() {
 function load() {
   const files = [];
   const u = userDataFile();
-  if (u) files.push(u);
   const s = seedFile();
+
+  // 一次性迁移：旧版把种子账号放在应用目录（resources/accounts.json 等），
+  // 现统一存到 %APPDATA%\麦芽糖登录器\accounts.json；AppData 还没有文件时，
+  // 把应用目录那份挪过去（复制成功后不再回读应用目录）。
+  if (u && !fs.existsSync(u) && s && fs.existsSync(s)) {
+    try {
+      fs.copyFileSync(s, u);
+      console.log('migrated accounts seed to ' + u);
+    } catch (e) {
+      console.log('migrate accounts seed failed: ' + e.message);
+    }
+  }
+
+  if (u) files.push(u);
   if (s && files.indexOf(s) < 0) files.push(s);
 
   for (let i = 0; i < files.length; i++) {

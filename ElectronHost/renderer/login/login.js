@@ -7,6 +7,7 @@
   let selectedIndex = null;
   let loggingIn = false;
   let pendingDelete = -1;
+  let editIndex = null; // non-null while the add/edit modal is in edit mode
   let captchaCtx = null; // { username, password, captchaId } while dialog is open
 
   const $ = function (id) { return document.getElementById(id); };
@@ -30,7 +31,21 @@
     }
   }
 
+  function rowBtn(text, title, disabled, onClick, cls) {
+    const b = document.createElement('button');
+    b.className = 'row-btn' + (cls ? ' ' + cls : '');
+    b.textContent = text;
+    b.title = title;
+    b.disabled = !!disabled;
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      if (!b.disabled) onClick();
+    });
+    return b;
+  }
+
   function renderList() {
+    const scrollTop = listEl.scrollTop; // 点击▲▼时焦点滚动会跳，重建后保持原位
     listEl.innerHTML = '';
     if (!accounts.length) {
       const empty = document.createElement('div');
@@ -56,15 +71,13 @@
         row.appendChild(sub);
       }
 
-      const del = document.createElement('button');
-      del.className = 'del';
-      del.textContent = '✕';
-      del.title = '删除此账号';
-      del.addEventListener('click', function (e) {
-        e.stopPropagation();
-        askDelete(idx);
-      });
-      row.appendChild(del);
+      const actions = document.createElement('div');
+      actions.className = 'row-actions';
+      actions.appendChild(rowBtn('▲', '上移', idx === 0, function () { moveAccount(idx, -1); }));
+      actions.appendChild(rowBtn('▼', '下移', idx === accounts.length - 1, function () { moveAccount(idx, 1); }));
+      actions.appendChild(rowBtn('✎', '编辑此账号', false, function () { openEditModal(idx); }, 'gold'));
+      actions.appendChild(rowBtn('✕', '删除此账号', false, function () { askDelete(idx); }, 'danger'));
+      row.appendChild(actions);
 
       row.addEventListener('click', function () {
         selectedIndex = idx;
@@ -76,10 +89,20 @@
 
       listEl.appendChild(row);
     });
+    listEl.scrollTop = scrollTop;
   }
 
   async function refreshAccounts() {
     accounts = await api.getAccounts();
+    renderList();
+  }
+
+  // ▲▼ 排序：写回 accounts.json 后顺序永久生效；选中项跟着账号走
+  async function moveAccount(idx, delta) {
+    const selected = selectedIndex;
+    accounts = await api.moveAccount(idx, delta);
+    if (selected === idx) selectedIndex = idx + delta;
+    else if (selected === idx + delta) selectedIndex = idx;
     renderList();
   }
 
@@ -90,7 +113,7 @@
     updateCount(result.count);
     passField.value = '';
     if (!result.flash) {
-      setMessage('登录成功，但未检测到 Flash 插件（pepflashplayer.plugin），游戏将无法显示', 'warn');
+      setMessage('登录成功，但未检测到 Flash 插件（pepflashplayer.dll），游戏将无法显示', 'warn');
     }
   }
 
@@ -240,11 +263,32 @@
   // --- add / delete ---------------------------------------------------------
 
   function openAddModal() {
+    editIndex = null;
+    $('addModalTitle').textContent = '添加账号';
+    $('addModalSub').textContent = '保存多个账号，方便多开登录';
     $('modalUser').value = '';
     $('modalPass').value = '';
     $('modalNote').value = '';
     $('addModal').classList.remove('hidden');
     setTimeout(function () { $('modalUser').focus(); }, 30);
+  }
+
+  function openEditModal(idx) {
+    const acc = accounts[idx];
+    if (!acc) return;
+    editIndex = idx;
+    $('addModalTitle').textContent = '编辑账号';
+    $('addModalSub').textContent = '保存后仍保持原顺序，不会新增条目';
+    $('modalUser').value = acc.Username;
+    $('modalPass').value = acc.Password;
+    $('modalNote').value = acc.Note || '';
+    $('addModal').classList.remove('hidden');
+    setTimeout(function () { $('modalUser').focus(); }, 30);
+  }
+
+  function closeAddModal() {
+    editIndex = null;
+    $('addModal').classList.add('hidden');
   }
 
   async function saveModalAccount() {
@@ -253,6 +297,16 @@
     const n = $('modalNote').value.trim();
     if (!u) { setMessage('账号不能为空', 'err'); return; }
     if (!p) { setMessage('密码不能为空', 'err'); return; }
+    if (editIndex !== null) {
+      const idx = editIndex;
+      accounts = await api.updateAccount(idx, { username: u, password: p, note: n });
+      selectedIndex = idx;
+      editIndex = null;
+      $('addModal').classList.add('hidden');
+      renderList();
+      setMessage('已更新账号 ' + u, 'ok');
+      return;
+    }
     accounts = await api.addAccount({ username: u, password: p, note: n });
     $('addModal').classList.add('hidden');
     renderList();
@@ -393,9 +447,7 @@
 
   $('addBtn').addEventListener('click', openAddModal);
   $('modalSave').addEventListener('click', saveModalAccount);
-  $('modalCancel').addEventListener('click', function () {
-    $('addModal').classList.add('hidden');
-  });
+  $('modalCancel').addEventListener('click', closeAddModal);
   $('modalUser').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveModalAccount(); });
   $('modalPass').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveModalAccount(); });
   $('modalNote').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveModalAccount(); });
@@ -431,7 +483,7 @@
     updateCount(count);
     const st = await api.flashStatus();
     if (!st.path) {
-      setMessage('未检测到 Flash 插件：请将 pepflashplayer.plugin 放入 resources/flash/ 后重启', 'warn');
+      setMessage('未检测到 Flash 插件：请将 pepflashplayer.dll + manifest.json 放入 resources/flash/ 后重启', 'warn');
     }
     await refreshResStatus();
   })();
