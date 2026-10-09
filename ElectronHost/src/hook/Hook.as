@@ -35,7 +35,16 @@ package
         private var _dragging:Boolean = false;
         private var _dragX:Number = 0;
         private var _dragY:Number = 0;
-        private var _atkMult:Number = 1;
+        private var _status:TextField;
+        private var _buffIds:Array = [];
+        private var _buffIdx:int = 0;
+        private var _watchId:int = -1;
+        private var _watchTries:int = 0;
+        private var _watchPoll:int = -1;
+        private var _buffScanned:Boolean = false;
+        private var _replyHooked:Boolean = false;
+
+        private static const PROP_TYPES:Object = { 5: 1, 15: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 33: 1 };
 
         public function Hook()
         {
@@ -105,17 +114,221 @@ package
             }
             else if (e.keyCode == Keyboard.F6)
             {
-                _atkMult = _atkMult * 10;
+                requestAttackBuff();
+            }
+        }
+
+        // F6：向服务端请求加一个"加攻击" buff（PT_PLUG_IN_ADD_BUFF = 1321）
+        private function requestAttackBuff():void
+        {
+            if (!_buffScanned)
+            {
+                scanPropBuff();
+            }
+            if (_buffIds.length == 0)
+            {
+                setStatus("propBuff 未找到攻击类 buff（配置未加载？）");
+                return;
+            }
+            var e:Object = _buffIds[_buffIdx % _buffIds.length];
+            _buffIdx++;
+            try
+            {
+                var send:* = def("net.protocol.fight.Send");
+                if (!send)
+                {
+                    setStatus("找不到 net.protocol.fight.Send");
+                    return;
+                }
+                hookReply();
+                send["plug_in_add_buff"](int(e.id));
+                setStatus("已发1321 buffId=" + e.id + "「" + e.name + "」(" + (_buffIdx) + "/" + _buffIds.length + ")");
+                watchBuff(int(e.id));
+            }
+            catch (err:Error)
+            {
+                setStatus("发送失败：" + err.message);
+            }
+        }
+
+        // 扫描 propBuff 配置，挑出"名字/描述含攻击"且为属性增益类型的 buff
+        private function scanPropBuff():void
+        {
+            _buffScanned = true;
+            try
+            {
+                var g:* = def("cfg.Global");
+                if (!g)
+                {
+                    return;
+                }
+                var rm:* = g["g_ResourcesManager"];
+                if (!rm)
+                {
+                    return;
+                }
+                var cfg:* = rm["getResXMLObject"]("propBuff");
+                if (!cfg)
+                {
+                    return;
+                }
+                for (var k:String in cfg)
+                {
+                    var e:* = cfg[k];
+                    if (!e)
+                    {
+                        continue;
+                    }
+                    var bt:int = int(e["buffType"]);
+                    if (!PROP_TYPES[bt])
+                    {
+                        continue;
+                    }
+                    var nm:String = String(e["name"] == undefined ? "" : e["name"]);
+                    var ds:String = String(e["Desc"] == undefined ? "" : e["Desc"]);
+                    var hit:Boolean = nm.indexOf("攻击") >= 0 || ds.indexOf("攻击") >= 0;
+                    if (!hit)
+                    {
+                        continue;
+                    }
+                    _buffIds.push({ id: int(e["id"] == undefined ? int(k) : e["id"]), name: nm });
+                }
+                _buffIds.sortOn("id", Array.NUMERIC);
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        // 注册 1322 ST_PLUG_IN_ADD_BUFF 回包（游戏内未注册，不会重复）
+        private function hookReply():void
+        {
+            if (_replyHooked)
+            {
+                return;
+            }
+            try
+            {
+                var gw:* = def("net.Gateway");
+                if (!gw)
+                {
+                    return;
+                }
+                gw["register"](1322, onPlugInBuffReply);
+                _replyHooked = true;
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        private function onPlugInBuffReply(b:*):void
+        {
+            var parts:Array = [];
+            try
+            {
+                var n:int = 0;
+                while (b["bytesAvailable"] > 0 && n < 6)
+                {
+                    parts.push(b["readInt"]());
+                    n++;
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            setStatus("服务端回包1322: [" + parts.join(",") + "]");
+        }
+
+        // 发送后轮询自身 buffContainer，确认 buff 是否真的挂上
+        private function watchBuff(id:int):void
+        {
+            if (_watchPoll >= 0)
+            {
+                clearInterval(_watchPoll);
+                _watchPoll = -1;
+            }
+            _watchId = id;
+            _watchTries = 0;
+            _watchPoll = setInterval(checkWatch, 500);
+        }
+
+        private function checkWatch():void
+        {
+            _watchTries++;
+            var found:Boolean = false;
+            try
+            {
+                var gdc:* = def("data.GameData");
+                var me:* = gdc ? gdc["me"] : null;
+                var bc:* = me ? me["buffContainer"] : null;
+                if (bc)
+                {
+                    var all:* = bc["getAllBuff"]();
+                    if (all)
+                    {
+                        for each (var b:* in all)
+                        {
+                            if (b && b["data"] && int(b["data"]["id"]) == _watchId)
+                            {
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            if (found)
+            {
+                stopWatch();
+                setStatus("buff " + _watchId + " 已生效（服务端认可）");
                 if (_shown)
                 {
                     refresh();
                 }
+                return;
+            }
+            if (_watchTries >= 12)
+            {
+                stopWatch();
+                setStatus("buff " + _watchId + " 6秒内未生效，服务端可能拒绝该 id");
+            }
+        }
+
+        private function stopWatch():void
+        {
+            if (_watchPoll >= 0)
+            {
+                clearInterval(_watchPoll);
+                _watchPoll = -1;
+            }
+            _watchId = -1;
+        }
+
+        private function setStatus(msg:String):void
+        {
+            if (_status)
+            {
+                _status.text = msg;
+            }
+            try
+            {
+                var pc:* = def("ui.prompt.PromptControl");
+                if (pc)
+                {
+                    pc["getInstance"]()["autoDestroyText"](msg);
+                }
+            }
+            catch (err:Error)
+            {
             }
         }
 
         private function togglePanel():void
-        {
-            if (_shown)
+        {            if (_shown)
             {
                 if (_panel && _panel.parent)
                 {
@@ -149,7 +362,7 @@ package
             var w:int = 320;
             var rowH:int = 20;
             var top:int = 28;
-            var h:int = top + LABELS.length * rowH + 8;
+            var h:int = top + LABELS.length * rowH + 40;
             _panel = new Sprite();
             _panel.graphics.lineStyle(1, 0x3d7fd6, 0.9);
             _panel.graphics.beginFill(0x08111e, 0.92);
@@ -164,6 +377,14 @@ package
             _title.y = 5;
             _title.mouseEnabled = true;
             _panel.addChild(_title);
+
+            _status = makeText("F6 请求攻击 buff（1321 plug_in_add_buff）", 11, 0x7f9fc0, false, "left", w - 20);
+            _status.x = 10;
+            _status.y = top + LABELS.length * rowH + 4;
+            _status.wordWrap = true;
+            _status.multiline = true;
+            _status.height = 32;
+            _panel.addChild(_status);
 
             for (var i:int = 0; i < LABELS.length; i++)
             {
@@ -224,7 +445,7 @@ package
             {
                 stage.addChild(_panel);
             }
-            _title.text = _atkMult > 1 ? "出战武魂属性 攻击×" + String(_atkMult) + "（F7 关闭）" : "出战武魂属性（F7 关闭）";
+            _title.text = "出战武魂属性（F7 关闭）";
             subscribe();
             var d:Object = readSoul();
             if (!d)
@@ -239,16 +460,7 @@ package
             _values[1].text = String(d.combat);
             for (var i:int = 0; i < 8; i++)
             {
-                var v:Number = Number(d.attrs[i]);
-                if (i == 2)
-                {
-                    v = v * _atkMult;
-                    _values[i + 2].text = String(Math.round(v)) + (_atkMult > 1 ? " ×" + String(_atkMult) : "");
-                }
-                else
-                {
-                    _values[i + 2].text = String(d.attrs[i]);
-                }
+                _values[i + 2].text = String(d.attrs[i]);
             }
         }
 
