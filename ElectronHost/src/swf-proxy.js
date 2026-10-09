@@ -11,6 +11,9 @@
 
 const http = require('http');
 const net = require('net');
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
 
 const TIMEOUT_MS = 10000;
 const ATTEMPTS = 3;
@@ -27,7 +30,26 @@ let port = 0;
 let resource = null; // resource-manager
 let logFn = function () {};
 
-const stats = { swfHit: 0, swfMiss: 0, pass: 0, err: 0 };
+const stats = { swfHit: 0, swfMiss: 0, pass: 0, err: 0, htmlRewrite: 0, hookHit: 0, hookMiss: 0 };
+
+const HOOK_PATH = '/www_sjsj/myt/hook.swf';
+const HOOK_FILE = path.join(__dirname, 'hook', 'dist', 'hook.swf');
+const GAME_HTML_RE = /\/game\.html$/i;
+const EMBED_RE = /resVersion\s*\+\s*"\/Loading_[^"]+\.swf"/;
+
+function hookFile() {
+  if (process.env.MYT_HOOK === '0') return null;
+  try {
+    return fs.statSync(HOOK_FILE).isFile() ? HOOK_FILE : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function rewriteGameHtml(html) {
+  if (!EMBED_RE.test(html)) return null;
+  return html.replace(EMBED_RE, '"myt/hook.swf"');
+}
 
 function log(msg) {
   try { logFn(msg); } catch (e) { /* ignore */ }
@@ -230,6 +252,115 @@ async function handleSwf(req, res, target) {
   res.end(hit.body);
 }
 
+// --- 本地 hook SWF（F7 属性面板） ---------------------------------------------
+
+let hookCache = { mtimeMs: 0, body: null };
+
+function handleHook(req, res) {
+  const file = hookFile();
+  if (!file) {
+    stats.hookMiss++;
+    res.writeHead(404, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+    res.end('hook not built');
+    return;
+  }
+  try {
+    const st = fs.statSync(file);
+    if (!hookCache.body || st.mtimeMs !== hookCache.mtimeMs) {
+      hookCache = { mtimeMs: st.mtimeMs, body: fs.readFileSync(file) };
+    }
+    stats.hookHit++;
+    res.writeHead(200, {
+      'content-type': 'application/x-shockwave-flash',
+      'content-length': hookCache.body.length,
+      'cache-control': 'no-cache'
+    });
+    if (req.method === 'HEAD') res.end();
+    else res.end(hookCache.body);
+  } catch (e) {
+    stats.err++;
+    log('HOOK ERR ' + e.message);
+    try { res.writeHead(500); res.end(); } catch (e2) { /* ignore */ }
+  }
+}
+
+// --- game.html 改写（把主 SWF embed 换成本地 hook.swf） ------------------------
+
+function decodeBody(body, encoding) {
+  const enc = String(encoding || '').toLowerCase();
+  try {
+    if (enc === 'gzip') return zlib.gunzipSync(body);
+    if (enc === 'deflate') return zlib.inflateSync(body);
+    if (enc === 'br') return zlib.brotliDecompressSync(body);
+  } catch (e) { /* 解不动就按原样返回 */ }
+  return body;
+}
+
+async function handleGameHtml(req, res, target) {
+  if (req.method !== 'GET') {
+    handlePassthrough(req, res, target);
+    return;
+  }
+  stats.pass++;
+  (async function () {
+    await acquire();
+    try {
+      const headers = forwardHeaders(req);
+      delete headers['if-none-match'];
+      delete headers['if-modified-since'];
+      const pres = await forwardWithRetry(target, { method: 'GET', headers: headers }, null);
+      const chunks = [];
+      await new Promise(function (resolve, reject) {
+        pres.on('data', function (c) { chunks.push(c); });
+        pres.on('end', resolve);
+        pres.on('error', reject);
+      });
+      const raw = Buffer.concat(chunks);
+
+      if (pres.statusCode !== 200) {
+        const h0 = filterHeaders(pres.headers);
+        if (pres.headers['content-length']) h0['content-length'] = pres.headers['content-length'];
+        res.writeHead(pres.statusCode, h0);
+        res.end(raw);
+        return;
+      }
+
+      const ctype = String(pres.headers['content-type'] || '');
+      if (ctype && !/html/i.test(ctype)) {
+        const h1 = filterHeaders(pres.headers);
+        h1['content-length'] = raw.length;
+        res.writeHead(200, h1);
+        res.end(raw);
+        return;
+      }
+
+      let body = decodeBody(raw, pres.headers['content-encoding']);
+      let rewritten = false;
+      if (hookFile()) {
+        const out = rewriteGameHtml(body.toString('utf8'));
+        if (out !== null) {
+          body = Buffer.from(out, 'utf8');
+          rewritten = true;
+          stats.htmlRewrite++;
+          log('HTML REWRITE ' + target + ' -> ' + HOOK_PATH);
+        }
+      }
+      res.writeHead(200, {
+        'content-type': ctype || 'text/html; charset=utf-8',
+        'content-length': body.length,
+        'cache-control': 'no-store'
+      });
+      res.end(body);
+    } catch (e) {
+      stats.err++;
+      log('HTML-ERR ' + target + ' ' + e.message);
+      try { res.writeHead(502); res.end(); } catch (e2) { /* ignore */ }
+    } finally {
+      release();
+    }
+  })();
+}
+
 // --- 入口 --------------------------------------------------------------------
 
 function handleRequest(req, res) {
@@ -245,6 +376,22 @@ function handleRequest(req, res) {
 
   if (u.protocol !== 'http:') {
     handlePassthrough(req, res, target); // https 正常走 CONNECT，不会到这里
+    return;
+  }
+
+  // 目标指回代理自身（Host 头被误用）→ 拒绝，防自环
+  if (port && Number(u.port) === port && /^(127\.0\.0\.1|localhost)$/i.test(u.hostname)) {
+    res.writeHead(400); res.end();
+    return;
+  }
+
+  if (u.pathname === HOOK_PATH) {
+    handleHook(req, res);
+    return;
+  }
+
+  if (GAME_HTML_RE.test(u.pathname)) {
+    handleGameHtml(req, res, target);
     return;
   }
 
@@ -321,5 +468,10 @@ module.exports = {
   start: start,
   stop: stop,
   getPort: function () { return port; },
-  getStats: function () { return Object.assign({}, stats); }
+  getStats: function () { return Object.assign({}, stats); },
+  _internals: {
+    rewriteGameHtml: rewriteGameHtml,
+    HOOK_PATH: HOOK_PATH,
+    HOOK_FILE: HOOK_FILE
+  }
 };
