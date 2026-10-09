@@ -308,6 +308,45 @@ function isLocalSwf(rawUrl) {
   return u.hostname === host && /^\/www_sjsj\//.test(u.pathname) && isSwfPath(u.pathname);
 }
 
+// 本地缺失/版本对不上的兜底：回源拉取该 SWF 并落库，字节交给游戏先用。
+// 没有这一步，运行时才按需加载的模块（MusicSetting、CatchSoulSelect 这类
+// 不在 game.html 静态清单里的）会拿到 404，Flash Loader 永远等待 → 功能卡死。
+async function fetchMissingSwf(rawUrl) {
+  if (!manifest) return null;
+  const info = parseSwfUrl(rawUrl);
+  if (!info) return null;
+  let got = null;
+  try {
+    got = await request(rawUrl, 'GET');
+  } catch (e) {
+    log('fallback fetch err ' + info.key + ': ' + e.message);
+    return null;
+  }
+  if (got.status !== 200 || !got.body || !got.body.length) {
+    log('fallback fetch HTTP ' + (got.status || '-') + ' ' + info.key);
+    return null;
+  }
+  const body = decodeBody(got.body, got.headers['content-encoding']);
+  try {
+    const entry = await storeFile(info.key, rawUrl, got.headers, body);
+    entry.state = 'ok';
+    entry.observed = true;
+    entry.lastSeen = Date.now();
+    entry.lastOk = Date.now();
+    scheduleSave();
+    log('fallback stored: ' + info.key + ' ' + body.length + 'B');
+  } catch (e) {
+    log('fallback store err ' + info.key + ': ' + e.message);
+  }
+  const headers = {
+    'content-type': 'application/x-shockwave-flash',
+    'cache-control': 'public, max-age=3600'
+  };
+  if (got.headers.etag) headers.etag = got.headers.etag;
+  if (got.headers['last-modified']) headers['last-modified'] = got.headers['last-modified'];
+  return { status: 200, headers: headers, body: body };
+}
+
 // 严格本地：命中本地文件才返回 200 响应，否则 null（代理回 404）
 async function serveSwf(rawUrl) {
   if (!manifest) return null;
@@ -715,6 +754,7 @@ module.exports = {
   refresh: refresh,
   maybeWeeklyRefresh: maybeWeeklyRefresh,
   serveSwf: serveSwf,
+  fetchMissingSwf: fetchMissingSwf,
   isLocalSwf: isLocalSwf,
   observe: observe,
   status: status,

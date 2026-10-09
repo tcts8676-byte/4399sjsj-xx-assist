@@ -2,9 +2,9 @@
 
 // 本地资源代理：游戏 session 经 session.setProxy() 指到这里，
 // 按资源管理器的「严格本地」策略分流：
-//   - *.swf        → 只读本地仓库（flashsource/），缺失直接 404 并记账；
+//   - *.swf        → 只读本地仓库（flashsource/），缺失回源下载并落库（仍失败才 404）；
 //   - 其它一切     → 原样透传到源站（登录接口、动态资源、html/js 全部照旧）；
-//   - https CONNECT → 隧道直通，不介入。
+//   - https CONNECT → 隧道直通；flash.cn（Flash 中心更新/EOL 域）拦截并记录。
 //
 // 透传部分沿用 mac 分支 cache-proxy.js 的连接策略：网络抖动有限次重试、
 // 源站并发闸门（避免登录高峰把源站打超时）、未发送任何字节前才允许重试。
@@ -36,6 +36,11 @@ function log(msg) {
 function isSwfPath(p) {
   return /\.swf$/i.test(String(p || '').split('?')[0]);
 }
+
+// 非 4399 域的请求逐条记录（插件的 Flash 更新/EOL 检查会以这种形式暴露）
+const QUIET_HOST = /(^|\.)(4399\.com|wanwan4399\.com)$/i;
+// flash.cn = 重橙 Flash 中心（更新/EOL 弹窗判定链）：拦截用于抑制「升级 Flash 大厅版」弹窗
+const FLASHCN_HOST = /(^|\.)flash\.cn$/i;
 
 function norm(v) {
   return String(v || '').trim().replace(/^W\//, '');
@@ -101,13 +106,26 @@ function forwardOnce(target, method, headers, body) {
       method: method,
       headers: headers
     };
+    let connected = false;
     const req = http.request(opts, function (res) { resolve(res); });
-    req.setTimeout(TIMEOUT_MS, function () { req.destroy(new Error('origin timeout')); });
+    req.on('socket', function (s) { s.once('connect', function () { connected = true; }); });
+    req.setTimeout(TIMEOUT_MS, function () {
+      // 连接阶段超时 = 源站不可达，重试无意义；连上之后超时 = 偶发停顿，允许重试
+      const err = new Error(connected ? 'origin timeout' : 'connect timeout');
+      err.code = connected ? 'ESTALL' : 'ECONNECTTIMEOUT';
+      req.destroy(err);
+    });
     req.on('error', reject);
     if (body) req.write(body);
     req.end();
   });
 }
+
+// 连接阶段的致命错误（连不上/拒绝/超时）重试注定还是失败，
+// 白占并发闸门 30+ 秒，会让游戏同时刻的其它请求被拖慢 → 直接快速失败。
+const FATAL_CONNECT_CODES = new Set([
+  'ETIMEDOUT', 'ECONNECTTIMEOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'
+]);
 
 async function forwardWithRetry(target, req, body) {
   let lastErr = null;
@@ -117,6 +135,10 @@ async function forwardWithRetry(target, req, body) {
       return await forwardOnce(target, req.method, forwardHeaders(req), body);
     } catch (e) {
       lastErr = e;
+      if (e && FATAL_CONNECT_CODES.has(e.code)) {
+        log('fatal ' + target + ' (' + e.code + '): ' + e.message);
+        break;
+      }
       log('retry ' + target + ' (' + (i + 1) + '/' + ATTEMPTS + '): ' + e.message);
     }
   }
@@ -165,6 +187,18 @@ async function handleSwf(req, res, target) {
     stats.err++;
     log('SWF ERR ' + target + ' ' + e.message);
   }
+
+  if (!hit) {
+    // 本地缺失 → 回源兜底（下载并落库），游戏立刻可用，下次直接本地命中
+    try {
+      hit = await resource.fetchMissingSwf(target);
+      if (hit) stats.swfFallback = (stats.swfFallback || 0) + 1;
+    } catch (e) {
+      stats.err++;
+      log('SWF FALLBACK ERR ' + target + ' ' + e.message);
+    }
+  }
+
   try {
     resource.observe(target, !!hit);
   } catch (e) { /* 记账失败不影响加载 */ }
@@ -214,6 +248,15 @@ function handleRequest(req, res) {
     return;
   }
 
+  if (FLASHCN_HOST.test(u.hostname)) {
+    log('BLOCKED REQ ' + target);
+    res.writeHead(502, { 'content-type': 'text/plain' });
+    res.end('blocked');
+    return;
+  }
+
+  if (!QUIET_HOST.test(u.hostname)) log('REQ ' + target);
+
   // 只有游戏域 /www_sjsj/ 下的 SWF 走严格本地；其余一律透传。
   if (isSwfPath(u.pathname) && resource.isLocalSwf && resource.isLocalSwf(target)) {
     handleSwf(req, res, target);
@@ -226,6 +269,13 @@ function handleConnect(req, socket, head) {
   const idx = req.url.lastIndexOf(':');
   const hostPart = idx > 0 ? req.url.slice(0, idx) : req.url;
   const p = idx > 0 ? parseInt(req.url.slice(idx + 1), 10) : 443;
+  if (!QUIET_HOST.test(hostPart)) log('CONNECT ' + hostPart + ':' + p);
+  if (FLASHCN_HOST.test(hostPart)) {
+    log('BLOCKED CONNECT ' + hostPart + ':' + p);
+    socket.write('HTTP/1.1 502 Blocked\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+    return;
+  }
   const up = net.connect(p, hostPart, function () {
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     if (head) up.write(head);
