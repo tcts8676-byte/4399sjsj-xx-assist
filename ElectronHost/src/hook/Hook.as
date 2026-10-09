@@ -27,6 +27,7 @@ package
         private var _net:URLLoader;
         private var _game:Loader;
         private var _panel:Sprite;
+        private var _title:TextField;
         private var _values:Array = [];
         private var _shown:Boolean = false;
         private var _subscribed:Boolean = false;
@@ -34,6 +35,7 @@ package
         private var _dragging:Boolean = false;
         private var _dragX:Number = 0;
         private var _dragY:Number = 0;
+        private var _atkMult:Number = 1;
 
         public function Hook()
         {
@@ -101,6 +103,14 @@ package
             {
                 togglePanel();
             }
+            else if (e.keyCode == Keyboard.F6)
+            {
+                _atkMult = _atkMult * 10;
+                if (_shown)
+                {
+                    refresh();
+                }
+            }
         }
 
         private function togglePanel():void
@@ -149,11 +159,11 @@ package
             _panel.graphics.moveTo(8, top - 4);
             _panel.graphics.lineTo(w - 8, top - 4);
 
-            var title:TextField = makeText("出战武魂属性（F7 关闭）", 13, 0x9fd0ff, true, "left", w - 20);
-            title.x = 10;
-            title.y = 5;
-            title.mouseEnabled = true;
-            _panel.addChild(title);
+            _title = makeText("出战武魂属性（F7 关闭）", 13, 0x9fd0ff, true, "left", w - 20);
+            _title.x = 10;
+            _title.y = 5;
+            _title.mouseEnabled = true;
+            _panel.addChild(_title);
 
             for (var i:int = 0; i < LABELS.length; i++)
             {
@@ -214,6 +224,7 @@ package
             {
                 stage.addChild(_panel);
             }
+            _title.text = _atkMult > 1 ? "出战武魂属性 攻击×" + String(_atkMult) + "（F7 关闭）" : "出战武魂属性（F7 关闭）";
             subscribe();
             var d:Object = readSoul();
             if (!d)
@@ -228,7 +239,16 @@ package
             _values[1].text = String(d.combat);
             for (var i:int = 0; i < 8; i++)
             {
-                _values[i + 2].text = String(d.attrs[i]);
+                var v:Number = Number(d.attrs[i]);
+                if (i == 2)
+                {
+                    v = v * _atkMult;
+                    _values[i + 2].text = String(Math.round(v)) + (_atkMult > 1 ? " ×" + String(_atkMult) : "");
+                }
+                else
+                {
+                    _values[i + 2].text = String(d.attrs[i]);
+                }
             }
         }
 
