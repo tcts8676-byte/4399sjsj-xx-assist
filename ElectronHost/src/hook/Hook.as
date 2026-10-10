@@ -8,6 +8,7 @@ package
     import flash.events.MouseEvent;
     import flash.net.URLLoader;
     import flash.net.URLLoaderDataFormat;
+    import flash.net.FileReference;
     import flash.net.URLRequest;
     import flash.system.ApplicationDomain;
     import flash.system.LoaderContext;
@@ -52,6 +53,11 @@ package
         private var _sentAt:int = -1;
         private var _lastSendId:int = -1;
         private var _pushHooked:Boolean = false;
+        private var _allBuffs:Array = [];
+        private var _listPanel:Sprite;
+        private var _listText:TextField;
+        private var _listTitle:TextField;
+        private var _listShown:Boolean = false;
 
         private static const PROP_TYPES:Object = { 5: 1, 15: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 33: 1 };
         private static const LOG_LINES:int = 7;
@@ -131,6 +137,14 @@ package
             if (e.keyCode == Keyboard.F7)
             {
                 togglePanel();
+            }
+            else if (e.keyCode == Keyboard.F8)
+            {
+                toggleBuffList();
+            }
+            else if (e.keyCode == Keyboard.F9)
+            {
+                saveBuffList();
             }
             else if (e.keyCode == Keyboard.F6)
             {
@@ -316,22 +330,64 @@ package
             return "?";
         }
 
-        // 扫描 propBuff 配置，挑出"名字/描述/values 含攻击"且为属性增益类型的 buff
-        private function scanPropBuff():void
+        // 取 propBuff 配置表（资源未加载时返回 null）
+        private function getBuffCfg():*
         {
             try
             {
                 var g:* = def("cfg.Global");
                 if (!g)
                 {
-                    return;
+                    return null;
                 }
                 var rm:* = g["g_ResourcesManager"];
                 if (!rm)
                 {
-                    return;
+                    return null;
                 }
-                var cfg:* = rm["getResXMLObject"]("propBuff");
+                return rm["getResXMLObject"]("propBuff");
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        // F8：全量扫描 propBuff，所有 buff 进 _allBuffs
+        private function scanAllBuffs():void
+        {
+            var cfg:* = getBuffCfg();
+            if (!cfg)
+            {
+                setStatus("propBuff 配置未加载（需先载入游戏）");
+                return;
+            }
+            _allBuffs = [];
+            for (var k:String in cfg)
+            {
+                var e:* = cfg[k];
+                if (!e)
+                {
+                    continue;
+                }
+                _allBuffs.push({
+                    id: int(e["id"] == undefined ? int(k) : e["id"]),
+                    type: int(e["buffType"]),
+                    name: String(e["name"] == undefined ? "" : e["name"]),
+                    desc: String(e["Desc"] == undefined ? "" : e["Desc"]),
+                    time: int(Number(e["time"] == undefined ? 0 : e["time"]) * 1000),
+                    values: String(e["values"] == undefined ? "" : e["values"])
+                });
+            }
+            _allBuffs.sortOn("id", Array.NUMERIC);
+        }
+
+        // 扫描 propBuff 配置，挑出"名字/描述/values 含攻击"且为属性增益类型的 buff
+        private function scanPropBuff():void
+        {
+            try
+            {
+                var cfg:* = getBuffCfg();
                 if (!cfg)
                 {
                     return;
@@ -384,6 +440,117 @@ package
             }
             catch (err:Error)
             {
+            }
+        }
+
+        // F8：打开/关闭全量 buff 列表面板
+        private function toggleBuffList():void
+        {
+            if (_listShown)
+            {
+                if (_listPanel && _listPanel.parent)
+                {
+                    _listPanel.parent.removeChild(_listPanel);
+                }
+                _listShown = false;
+                return;
+            }
+            scanAllBuffs();
+            if (_allBuffs.length == 0)
+            {
+                return;
+            }
+            if (!_listPanel)
+            {
+                buildListPanel();
+            }
+            _listText.text = buffListText();
+            _listTitle.text = "propBuff 全量列表（共 " + _allBuffs.length + " 条）　F8 关闭　F9 存 txt　滚轮翻页";
+            _listPanel.x = int((stage.stageWidth - _listPanel.width) / 2);
+            _listPanel.y = int((stage.stageHeight - _listPanel.height) / 2);
+            stage.addChild(_listPanel);
+            _listText.scrollV = 1;
+            _listShown = true;
+            logLine("已列出全部 buff：" + _allBuffs.length + " 条");
+        }
+
+        private function buildListPanel():void
+        {
+            var w:int = 780;
+            var h:int = 500;
+            _listPanel = new Sprite();
+            _listPanel.graphics.lineStyle(1, 0x3d7fd6, 0.9);
+            _listPanel.graphics.beginFill(0x08111e, 0.95);
+            _listPanel.graphics.drawRoundRect(0, 0, w, h, 8, 8);
+            _listPanel.graphics.endFill();
+            _listTitle = makeText("", 13, 0x9fd0ff, true, "left", w - 20);
+            _listTitle.x = 10;
+            _listTitle.y = 6;
+            _listPanel.addChild(_listTitle);
+            _listText = new TextField();
+            _listText.defaultTextFormat = new TextFormat(null, 11, 0xd8e6f5);
+            _listText.x = 10;
+            _listText.y = 28;
+            _listText.width = w - 20;
+            _listText.height = h - 38;
+            _listText.multiline = true;
+            _listText.wordWrap = false;
+            _listText.selectable = true;
+            _listText.mouseEnabled = true;
+            _listPanel.addChild(_listText);
+            _listText.addEventListener(MouseEvent.MOUSE_WHEEL, onListWheel);
+        }
+
+        private function onListWheel(e:MouseEvent):void
+        {
+            var v:int = _listText.scrollV + (e.delta > 0 ? -3 : 3);
+            if (v < 1)
+            {
+                v = 1;
+            }
+            if (v > _listText.maxScrollV)
+            {
+                v = _listText.maxScrollV;
+            }
+            _listText.scrollV = v;
+        }
+
+        // 列表正文：id | buffType | 名称 | 时长秒 | values | 描述
+        private function buffListText():String
+        {
+            var out:String = "# id | buffType | 名称 | 时长(秒) | values | 描述\n";
+            for (var i:int = 0; i < _allBuffs.length; i++)
+            {
+                var b:Object = _allBuffs[i];
+                out += b.id + " | " + b.type + " | " + b.name + " | " + (b.time / 1000)
+                    + " | " + b.values + (b.desc ? " | " + b.desc : "") + "\n";
+            }
+            return out;
+        }
+
+        // F9：把全量列表导出成 txt
+        private function saveBuffList():void
+        {
+            if (_allBuffs.length == 0)
+            {
+                scanAllBuffs();
+            }
+            if (_allBuffs.length == 0)
+            {
+                setStatus("无 buff 数据可导出（配置未加载）");
+                return;
+            }
+            try
+            {
+                var ba:ByteArray = new ByteArray();
+                ba.writeUTFBytes(buffListText());
+                var fr:FileReference = new FileReference();
+                fr.save(ba, "propBuff_list.txt");
+                setStatus("已弹出保存框：propBuff_list.txt（" + _allBuffs.length + " 条）");
+            }
+            catch (err:Error)
+            {
+                setStatus("导出失败：" + err.message);
             }
         }
 
@@ -717,7 +884,7 @@ package
             _title.mouseEnabled = true;
             _panel.addChild(_title);
 
-            _status = makeText("F6 本地模拟加攻击 buff（Shift+F6 发 1321）", 10, 0x7f9fc0, false, "left", w - 20);
+            _status = makeText("F6 本地模拟加攻击 buff　F8 全量列表　F9 导出 txt", 10, 0x7f9fc0, false, "left", w - 20);
             _status.x = 10;
             _status.y = top + LABELS.length * rowH + 6;
             _status.wordWrap = true;
