@@ -77,7 +77,7 @@ package
         private var _listShown:Boolean = false;
 
         private static const PROP_TYPES:Object = { 5: 1, 15: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 33: 1 };
-        private static const LOG_LINES:int = 7;
+        private static const LOG_LINES:int = 16;
 
         // ===== F6 本地模拟加 buff 可自定义项 =====
         // 攻击倍率：100 = 最终攻击 = (当前攻击 + 配置ADD加成) × 100
@@ -293,6 +293,14 @@ package
                         failed.push(sid + "「" + sk["name"] + "」");
                         continue;
                     }
+                    // 补上游戏按键路径的命中上报（SkillMeActControl.listenSkillHitTest 是私有方法，
+                    // 外部调不到，这里等价复刻）：没有它客户端不上报命中 → 服务端看不到命中
+                    // → selfBuffList 按命中结算时永远不给 buff，伤害也不会有
+                    var skc:* = sk;
+                    act["addEventListener"]("startHistest", function (ev:*):void
+                    {
+                        onF4Histest(skc);
+                    });
                     setStatus("F4 释放技能 " + sid + "「" + sk["name"] + "」→ 服务端应按 selfBuffList 加 buff" + bid + bdesc
                         + "　房间=" + inRoom() + "（轮询 buff 栏 6 秒 / 旁听全部回包与出招包）");
                     watchBuff(bid);
@@ -310,6 +318,27 @@ package
             catch (err:Error)
             {
                 setStatus("F4 释放技能失败：" + err.message);
+            }
+        }
+
+        // F4 技能的命中检测回调：等价于游戏按键路径里 SkillMeActControl 的私有
+        // listenSkillHitTest → startHitTest → SkillHitTestControl.skillHitTestNow
+        // （内部会 sendFlyItemAttackFlyItem 等把命中上报给服务端，服务端才结算伤害/selfBuffList）
+        private function onF4Histest(skc:*):void
+        {
+            try
+            {
+                var stc:* = def("control.skill.SkillHitTestControl");
+                var gdc:* = def("data.GameData");
+                if (stc && gdc && gdc["me"])
+                {
+                    stc["getInstance"]()["skillHitTestNow"](gdc["me"], skc);
+                    logLine("命中检测 skill=" + skc["id"] + " → 已执行（命中上报走 Send）");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("命中检测失败: " + err.message);
             }
         }
 
@@ -928,7 +957,7 @@ package
             {
                 if (_watchId >= 0 || (_sentAt >= 0 && getTimer() - _sentAt < 15000))
                 {
-                    if (_spyCount < 20)
+                    if (_spyCount < 60)
                     {
                         _spyCount++;
                         logLine("收 " + pid + (protoName(pid) ? " " + protoName(pid) : "")
