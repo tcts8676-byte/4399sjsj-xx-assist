@@ -66,6 +66,10 @@ package
         private var _sentAt:int = -1;
         private var _lastSendId:int = -1;
         private var _pushHooked:Boolean = false;
+        private var _throwHooked:Boolean = false;
+        private var _sawThrow:Boolean = false;
+        private var _allHooked:Boolean = false;
+        private var _spyCount:int = 0;
         private var _allBuffs:Array = [];
         private var _listPanel:Sprite;
         private var _listText:TextField;
@@ -247,6 +251,7 @@ package
                     setStatus("技能数据未加载（需先载入游戏）");
                     return;
                 }
+                var failed:Array = [];
                 for (var i:int = 0; i < ATK_BUFF_SKILLS.length; i++)
                 {
                     var sid:int = int(ATK_BUFF_SKILLS[i][0]);
@@ -262,37 +267,41 @@ package
                     _saw1297 = false;
                     _saw1298 = false;
                     _sawUnknown = [];
+                    _sawThrow = false;
+                    _spyCount = 0;
                     _awaitId = bid;
                     _sentAt = getTimer();
+                    hookThrow();
+                    // 游戏按键路径同款入口：actSkill 内部 act() 一次 → 释放态 start()
+                    // → MessageControl.sendSkillCMD → Send.playThrow(1282) 发给服务端
+                    // 注意不能用 castSkillFromServer：它对 castByServer=false 的技能会 act 两次
                     var ok:Boolean = false;
                     try
                     {
-                        ok = Boolean(smac["getInstance"]()["castSkillFromServer"](sk));
+                        var sac:* = def("control.skill.SkillActControl");
+                        var act:* = sac ? sac["getInstance"]()["actSkill"](sk, gdc["me"]) : null;
+                        ok = (act != null);
                     }
                     catch (e0:Error)
                     {
-                    }
-                    if (!ok)
-                    {
-                        // 形态/跳跃前置拦截时直接走 actSkill（castSkillFromServer 的底层路径）
-                        var sac:* = def("control.skill.SkillActControl");
-                        var act:* = sac ? sac["getInstance"]()["actSkill"](sk, gdc["me"]) : null;
-                        if (act)
-                        {
-                            act["act"]();
-                            ok = true;
-                        }
                     }
                     var b:Object = findBuffById(bid);
                     var bdesc:String = b ? "「" + b.name + "」[" + b.values + "]" : " buff" + bid;
                     if (!ok)
                     {
-                        setStatus("F4 技能 " + sid + "「" + sk["name"] + "」本地释放失败（CD/形态/前置不满足），期望 buff" + bid + bdesc + " 未请求");
-                        return;
+                        // 被 actSkill 前置拦截（受击中/形态不满足等）→ 换下一个已学会的候选
+                        failed.push(sid + "「" + sk["name"] + "」");
+                        continue;
                     }
                     setStatus("F4 释放技能 " + sid + "「" + sk["name"] + "」→ 服务端应按 selfBuffList 加 buff" + bid + bdesc
-                        + "　房间=" + inRoom() + "（轮询 buff 栏 6 秒 / 旁听 1298 推送）");
+                        + "　房间=" + inRoom() + "（轮询 buff 栏 6 秒 / 旁听全部回包与出招包）");
                     watchBuff(bid);
+                    return;
+                }
+                if (failed.length > 0)
+                {
+                    setStatus("F4 已学会的候选技能全被 actSkill 拦截：" + failed.join("、") + "（受击/形态/前置）→ 回退本地模拟");
+                    addFixedAttackBuff();
                     return;
                 }
                 setStatus("当前武魂未学会候选的 " + ATK_BUFF_SKILLS.length + " 个加攻技能，回退为本地模拟 buff111");
@@ -514,9 +523,12 @@ package
                 _saw1297 = false;
                 _saw1298 = false;
                 _sawUnknown = [];
+                _sawThrow = false;
+                _spyCount = 0;
                 _lastSendId = buffId;
                 _sentAt = getTimer();
                 hookReply();
+                hookThrow();
                 send["plug_in_add_buff"](buffId);
                 setStatus("已发1321 buffId=" + buffId + " 房间=" + inRoom() + "　等服务端回包…");
                 awaitServerReply(buffId);
@@ -863,6 +875,110 @@ package
                 + " | 1297 " + hookProto(1297, onAddBuffPush)
                 + " | 1298 " + hookProto(1298, onServerAddBuff));
             _replyHooked = true;
+            hookAllProtos();
+        }
+
+        // 旁听 g_msgDic 里**全部**已注册协议：buff 也可能从 1308/1309/1311 等更新协议下来，
+        // 只盯 1297/1298 会漏。仅在观察窗口内打日志（_watchId / _sentAt 后15秒），不影响游戏处理
+        private function hookAllProtos():void
+        {
+            if (_allHooked)
+            {
+                return;
+            }
+            try
+            {
+                var nd:* = def("signal.NetData");
+                var dic:* = nd ? nd["g_msgDic"] : null;
+                if (!dic)
+                {
+                    return;
+                }
+                var cnt:int = 0;
+                for (var pid:* in dic)
+                {
+                    var ipid:int = int(pid);
+                    if (ipid == 1322 || ipid == 1297 || ipid == 1298)
+                    {
+                        continue;
+                    }
+                    var orig:* = dic[pid];
+                    if (!(orig is Function))
+                    {
+                        continue;
+                    }
+                    dic[pid] = makeProtoSpy(ipid, orig);
+                    cnt++;
+                }
+                _allHooked = cnt > 0;
+                if (cnt > 0)
+                {
+                    logLine("已旁听全部已注册协议 ×" + cnt + "（观察窗口内打印）");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("全协议旁听失败: " + err.message);
+            }
+        }
+
+        private function makeProtoSpy(pid:int, orig:Function):Function
+        {
+            return function(b:*):void
+            {
+                if (_watchId >= 0 || (_sentAt >= 0 && getTimer() - _sentAt < 15000))
+                {
+                    if (_spyCount < 20)
+                    {
+                        _spyCount++;
+                        logLine("收 " + pid + (protoName(pid) ? " " + protoName(pid) : "")
+                            + " hex=[" + dumpBytes(b) + "] int=[" + dumpInts(b).join(",") + "]");
+                    }
+                }
+                orig(b);
+            };
+        }
+
+        // 旁听出招事件：F4 后窗口内若 dispatch GAME_PLAY_THROW，说明 playThrow(1282) 真发出去了
+        private function hookThrow():void
+        {
+            if (_throwHooked)
+            {
+                return;
+            }
+            try
+            {
+                var g:* = def("cfg.Global");
+                var bus:* = g ? g["g_NetEvents"] : null;
+                if (!bus)
+                {
+                    return;
+                }
+                bus["addEventListener"]("GAME_PLAY_THROW", onThrowEvt);
+                _throwHooked = true;
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        private function onThrowEvt(e:*):void
+        {
+            if (_watchId < 0 && (_sentAt < 0 || getTimer() - _sentAt > 15000))
+            {
+                return;
+            }
+            _sawThrow = true;
+            try
+            {
+                var p:Array = e["Parameter"];
+                logLine("出招 playThrow(1282) skill=" + (p && p.length > 0 ? p[0] : "?")
+                    + " dir=" + (p && p.length > 1 ? p[1] : "?")
+                    + " pos=" + (p && p.length > 4 ? p[2] + "," + p[3] : "?"));
+            }
+            catch (err:Error)
+            {
+            }
         }
 
         // 协议号 → 名字（Msg.MSG_MAP）
@@ -1122,11 +1238,13 @@ package
             if (_watchTries >= 12)
             {
                 stopWatch();
-                setStatus("buff " + _watchId + " 6秒未挂上 | 1322回包=" + (_saw1322 ? "有" : "无")
+                setStatus("buff " + _watchId + " 6秒未挂上 | 出招包=" + (_sawThrow ? "已发" : "未发")
+                    + " 1322回包=" + (_saw1322 ? "有" : "无")
                     + " 1297推送=" + (_saw1297 ? "有" : "无")
                     + " 1298推送=" + (_saw1298 ? "有" : "无")
                     + " | 未注册协议=" + (_sawUnknown.length > 0 ? _sawUnknown.join("/") : "无")
-                    + " | 房间=" + inRoom());
+                    + " | 房间=" + inRoom()
+                    + "（上方日志有全部回包）");
             }
         }
 
