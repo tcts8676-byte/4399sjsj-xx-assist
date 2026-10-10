@@ -17,6 +17,7 @@ package
     import flash.utils.ByteArray;
     import flash.utils.clearInterval;
     import flash.utils.getDefinitionByName;
+    import flash.utils.getTimer;
     import flash.utils.setInterval;
 
     [SWF(width="1000", height="560", backgroundColor="#000000", frameRate="29")]
@@ -36,6 +37,7 @@ package
         private var _dragX:Number = 0;
         private var _dragY:Number = 0;
         private var _status:TextField;
+        private var _logLines:Array = [];
         private var _buffIds:Array = [];
         private var _buffIdx:int = 0;
         private var _watchId:int = -1;
@@ -43,8 +45,17 @@ package
         private var _watchPoll:int = -1;
         private var _buffScanned:Boolean = false;
         private var _replyHooked:Boolean = false;
+        private var _traceHooked:Boolean = false;
+        private var _saw1322:Boolean = false;
+        private var _saw1297:Boolean = false;
+        private var _sawUnknown:Array = [];
+        private var _sentAt:int = -1;
+        private var _lastSendId:int = -1;
+        private var _pushHooked:Boolean = false;
 
         private static const PROP_TYPES:Object = { 5: 1, 15: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 33: 1 };
+        private static const LOG_LINES:int = 7;
+        private var _t0:int = -1;
 
         public function Hook()
         {
@@ -55,6 +66,7 @@ package
         private function onAdded(e:Event):void
         {
             removeEventListener(Event.ADDED_TO_STAGE, onAdded);
+            _t0 = getTimer();
             stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown);
             stage.addEventListener(MouseEvent.MOUSE_MOVE, onDragMove);
             stage.addEventListener(MouseEvent.MOUSE_UP, onDragEnd);
@@ -96,6 +108,7 @@ package
             _game.contentLoaderInfo.removeEventListener(Event.COMPLETE, onGameReady);
             _game.contentLoaderInfo.removeEventListener(IOErrorEvent.IO_ERROR, onGameFail);
             stage.addChild(_game.content);
+            hookTrace();
         }
 
         private function onGameFail(e:Event):void
@@ -121,6 +134,7 @@ package
         // F6：向服务端请求加一个"加攻击" buff（PT_PLUG_IN_ADD_BUFF = 1321）
         private function requestAttackBuff():void
         {
+            hookTrace();
             if (!_buffScanned)
             {
                 scanPropBuff();
@@ -140,15 +154,37 @@ package
                     setStatus("找不到 net.protocol.fight.Send");
                     return;
                 }
+                _saw1322 = false;
+                _saw1297 = false;
+                _sawUnknown = [];
+                _lastSendId = int(e.id);
+                _sentAt = getTimer();
                 hookReply();
                 send["plug_in_add_buff"](int(e.id));
-                setStatus("已发1321 buffId=" + e.id + "「" + e.name + "」(" + (_buffIdx) + "/" + _buffIds.length + ")");
+                setStatus("已发1321 buffId=" + e.id + "「" + e.name + "」(" + (_buffIdx) + "/" + _buffIds.length + ") 房间=" + inRoom());
                 watchBuff(int(e.id));
             }
             catch (err:Error)
             {
                 setStatus("发送失败：" + err.message);
             }
+        }
+
+        private function inRoom():String
+        {
+            try
+            {
+                var rc:* = def("control.room.RoomControl");
+                if (!rc)
+                {
+                    return "?";
+                }
+                return rc["getInstance"]()["isInRoom"] ? "是" : "否";
+            }
+            catch (err:Error)
+            {
+            }
+            return "?";
         }
 
         // 扫描 propBuff 配置，挑出"名字/描述含攻击"且为属性增益类型的 buff
@@ -200,44 +236,183 @@ package
             }
         }
 
-        // 注册 1322 ST_PLUG_IN_ADD_BUFF 回包（游戏内未注册，不会重复）
+        // 注册 1322 ST_PLUG_IN_ADD_BUFF 回包 + 1297 ST_ADD_BUFF 推送（游戏内均未注册）
         private function hookReply():void
         {
             if (_replyHooked)
             {
                 return;
             }
+            var gw:* = null;
             try
             {
-                var gw:* = def("net.Gateway");
-                if (!gw)
-                {
-                    return;
-                }
+                gw = def("net.Gateway");
+            }
+            catch (err0:Error)
+            {
+                gw = null;
+            }
+            if (!gw)
+            {
+                logLine("找不到 net.Gateway（未注册回包）");
+                return;
+            }
+            try
+            {
                 gw["register"](1322, onPlugInBuffReply);
-                _replyHooked = true;
+                logLine("已注册 1322 ST_PLUG_IN_ADD_BUFF 回包");
+            }
+            catch (err1:Error)
+            {
+                logLine("1322 注册失败: " + err1.message);
+            }
+            try
+            {
+                gw["register"](1297, onAddBuffPush);
+                _pushHooked = true;
+                logLine("已注册 1297 ST_ADD_BUFF 推送");
+            }
+            catch (err2:Error)
+            {
+                logLine("1297 注册失败: " + err2.message);
+            }
+            _replyHooked = true;
+        }
+
+        // 协议号 → 名字（Msg.MSG_MAP）
+        private function protoName(pid:int):String
+        {
+            try
+            {
+                var m:* = def("net.protocol.Msg");
+                var map:* = m ? m["MSG_MAP"] : null;
+                if (map && map[pid] != undefined)
+                {
+                    return String(map[pid]);
+                }
             }
             catch (err:Error)
             {
             }
+            return "";
+        }
+
+        // 监听 SignalManager.siLogTrace：游戏把"未处理的协议号"打到这个 Signal，
+        // 用来抓服务端下发但我们（或游戏）没注册的协议（典型：1297）
+        private function hookTrace():void
+        {
+            if (_traceHooked)
+            {
+                return;
+            }
+            try
+            {
+                var sm:* = def("signal.SignalManager");
+                if (!sm)
+                {
+                    return;
+                }
+                var sig:* = sm["siLogTrace"];
+                if (!sig)
+                {
+                    return;
+                }
+                sig["add"](onTraceMsg);
+                _traceHooked = true;
+                logLine("已监听 siLogTrace（未处理协议号）");
+            }
+            catch (err:Error)
+            {
+                logLine("siLogTrace 挂载失败: " + err.message);
+            }
+        }
+
+        private function onTraceMsg(msg:String):void
+        {
+            if (!msg)
+            {
+                return;
+            }
+            var key:String = "未处理的协议号";
+            var i:int = msg.indexOf(key);
+            if (i < 0)
+            {
+                return;
+            }
+            var hexs:String = String(msg.substr(i + key.length)).replace(/^[\s:：=]*/, "");
+            var pid:int = parseInt(hexs, 16);
+            if (isNaN(pid))
+            {
+                return;
+            }
+            if (_sawUnknown.length < 12)
+            {
+                _sawUnknown.push("0x" + pid.toString(16));
+            }
+            if (_watchId < 0 && (_sentAt < 0 || getTimer() - _sentAt > 15000))
+            {
+                return;
+            }
+            logLine("未注册协议 0x" + pid.toString(16) + " (id " + pid + (protoName(pid) ? " " + protoName(pid) : "") + ") 服务端下发被丢弃");
+        }
+
+        // 读 b 全部字节为 hex（读完复位 position，不影响后续 readInt）
+        private function dumpBytes(b:*):String
+        {
+            var pos:int = -1;
+            var out:String = "";
+            try
+            {
+                pos = int(b["position"]);
+                var n:int = 0;
+                while (b["bytesAvailable"] > 0 && n < 32)
+                {
+                    var v:int = int(b["readUnsignedByte"]());
+                    out += (v < 16 ? "0" : "") + v.toString(16) + " ";
+                    n++;
+                }
+                b["position"] = pos;
+            }
+            catch (err:Error)
+            {
+            }
+            return out;
+        }
+
+        // 读 b 中的 int 序列（复位 position）
+        private function dumpInts(b:*):Array
+        {
+            var parts:Array = [];
+            var pos:int = -1;
+            try
+            {
+                pos = int(b["position"]);
+                var n:int = 0;
+                while (b["bytesAvailable"] >= 4 && n < 8)
+                {
+                    parts.push(int(b["readInt"]()));
+                    n++;
+                }
+                b["position"] = pos;
+            }
+            catch (err:Error)
+            {
+            }
+            return parts;
         }
 
         private function onPlugInBuffReply(b:*):void
         {
-            var parts:Array = [];
-            try
-            {
-                var n:int = 0;
-                while (b["bytesAvailable"] > 0 && n < 6)
-                {
-                    parts.push(b["readInt"]());
-                    n++;
-                }
-            }
-            catch (err:Error)
-            {
-            }
-            setStatus("服务端回包1322: [" + parts.join(",") + "]");
+            _saw1322 = true;
+            var dt:int = _sentAt >= 0 ? (getTimer() - _sentAt) : -1;
+            logLine("回 1322 (+" + dt + "ms) hex=[" + dumpBytes(b) + "] int=[" + dumpInts(b).join(",") + "]");
+        }
+
+        private function onAddBuffPush(b:*):void
+        {
+            _saw1297 = true;
+            var dt:int = _sentAt >= 0 ? (getTimer() - _sentAt) : -1;
+            logLine("推 1297 (+" + dt + "ms) hex=[" + dumpBytes(b) + "] int=[" + dumpInts(b).join(",") + "]");
         }
 
         // 发送后轮询自身 buffContainer，确认 buff 是否真的挂上
@@ -294,7 +469,7 @@ package
             if (_watchTries >= 12)
             {
                 stopWatch();
-                setStatus("buff " + _watchId + " 6秒内未生效，服务端可能拒绝该 id");
+                setStatus("buff " + _watchId + " 6秒未挂上 | 1322回包=" + (_saw1322 ? "有" : "无") + " 1297推送=" + (_saw1297 ? "有" : "无") + " | 未注册协议=" + (_sawUnknown.length > 0 ? _sawUnknown.join("/") : "无") + " | 房间=" + inRoom());
             }
         }
 
@@ -308,12 +483,24 @@ package
             _watchId = -1;
         }
 
-        private function setStatus(msg:String):void
+        // 多行滚动日志（7 行），避免后到的消息覆盖先到的诊断
+        private function logLine(msg:String):void
         {
+            var ts:String = _t0 < 0 ? "" : ((getTimer() - _t0) / 1000).toFixed(1) + "s ";
+            _logLines.push(ts + msg);
+            while (_logLines.length > LOG_LINES)
+            {
+                _logLines.shift();
+            }
             if (_status)
             {
-                _status.text = msg;
+                _status.text = _logLines.join("\n");
             }
+        }
+
+        private function setStatus(msg:String):void
+        {
+            logLine(msg);
             try
             {
                 var pc:* = def("ui.prompt.PromptControl");
@@ -359,10 +546,11 @@ package
 
         private function buildPanel():void
         {
-            var w:int = 320;
+            var w:int = 340;
             var rowH:int = 20;
             var top:int = 28;
-            var h:int = top + LABELS.length * rowH + 40;
+            var logH:int = LOG_LINES * 13 + 4;
+            var h:int = top + LABELS.length * rowH + logH + 14;
             _panel = new Sprite();
             _panel.graphics.lineStyle(1, 0x3d7fd6, 0.9);
             _panel.graphics.beginFill(0x08111e, 0.92);
@@ -378,12 +566,13 @@ package
             _title.mouseEnabled = true;
             _panel.addChild(_title);
 
-            _status = makeText("F6 请求攻击 buff（1321 plug_in_add_buff）", 11, 0x7f9fc0, false, "left", w - 20);
+            _status = makeText("F6 请求攻击 buff（1321 plug_in_add_buff）", 10, 0x7f9fc0, false, "left", w - 20);
             _status.x = 10;
-            _status.y = top + LABELS.length * rowH + 4;
+            _status.y = top + LABELS.length * rowH + 6;
             _status.wordWrap = true;
             _status.multiline = true;
-            _status.height = 32;
+            _status.height = logH;
+            _status.mouseEnabled = false;
             _panel.addChild(_status);
 
             for (var i:int = 0; i < LABELS.length; i++)

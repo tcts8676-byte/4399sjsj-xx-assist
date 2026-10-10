@@ -1,7 +1,7 @@
 .DS_Store
 __pycache__/
 *.pyc
-
+.idea
 # ElectronHost 构建产物
 ElectronHost/node_modules/
 ElectronHost/build/
