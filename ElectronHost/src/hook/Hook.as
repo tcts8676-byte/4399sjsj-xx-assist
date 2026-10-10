@@ -28,9 +28,9 @@ package
         // 注意：伤害数字由服务端计算（客户端只上报命中，36872 下发伤害），
         // 只有服务端加的 buff 才会真实改变伤害；本地模拟只影响面板/图标。
         private static const HELP_LINES:Array = [
-            "F4  加 buff111「一点点攻击力」：本地 + 发1321请求服务端（伤害看服务端是否认）",
+            "F4  释放自带加攻技能：playThrow→服务端 selfBuffList 加 buff（真实伤害）",
             "F6  本地模拟加攻击 buff（仅本地面板/图标，不改伤害）",
-            "Shift+F6  只请求服务端加攻击 buff（真实改伤害的唯一路径）",
+            "Shift+F6  GM 1321 直加 buff（管理端口未开放则无响应）",
             "F7  开关本面板　　F8  propBuff 全量列表",
             "F9  导出全量列表 txt　　面板可拖拽移动"
         ];
@@ -80,6 +80,59 @@ package
         private static const ATK_MULT:Number = 100;
         // buff 持续时间（毫秒）：1800000 = 30 分钟；设为 0 则用 propBuff 配置里的 time
         private static const BUFF_TIME_MS:int = 1800000;
+
+        // ===== F4：自带加攻 buff 的技能 [skillId, buffId] =====
+        // 离线从 cfg.data propSkill 的 selfBuffList（"buffId,概率;..."）提取，按加成强度降序。
+        // selfBuffList 客户端代码从不读取，只有服务端执行：客户端 playThrow 请求释放技能 →
+        // 服务端按配置加 buff → 1297/1298 推回 → 伤害由服务端真实计算。
+        private static const ATK_BUFF_SKILLS:Array = [
+            [20990510,209905103], [212805012,21280502],
+            [212805022,21280502], [212805032,21280502],
+            [212805042,21280502], [212805052,21280502],
+            [212805062,21280502], [212805072,21280502],
+            [212805082,21280502], [212805092,21280502],
+            [212805102,21280502], [20710310,20710310],
+            [20970110,20970110], [21670400,21670403],
+            [21670401,21670403], [21670402,21670403],
+            [21670403,21670403], [21670404,21670403],
+            [21670405,21670403], [21670406,21670403],
+            [21690400,21690404], [21690401,21690404],
+            [21690402,21690404], [21690403,21690404],
+            [21690404,21690404], [21690405,21690404],
+            [21690406,21690404], [21730400,217304012],
+            [21730401,217304012], [21730402,217304012],
+            [21730403,217304012], [21730404,217304012],
+            [21730405,217304012], [21730406,217304012],
+            [20710309,20710309], [20970109,20970109],
+            [21750400,21750401], [21750401,21750401],
+            [21750402,21750401], [21750403,21750401],
+            [21750404,21750401], [21750405,21750401],
+            [21750406,21750401], [217504002,21750401],
+            [217504012,21750401], [217504022,21750401],
+            [217504032,21750401], [217504042,21750401],
+            [217504052,21750401], [217504062,21750401],
+            [20710308,20710308], [20970108,20970108],
+            [20710307,20710307], [20970107,20970107],
+            [20710306,20710306], [20970106,20970106],
+            [21530405,215304052], [21710400,21710400],
+            [21710401,21710400], [21710402,21710400],
+            [21710403,21710400], [21710404,21710400],
+            [21710405,21710400], [21710406,21710400],
+            [20560406,205602062], [25300103,25300103],
+            [25300102,25300102], [20280306,20280306],
+            [25300100,25300101], [25300101,25300101],
+            [30010210,30010210], [30010209,30010209],
+            [30010208,30010208], [30010207,30010207],
+            [30010206,30010206], [30010205,30010205],
+            [30010204,30010204], [30010203,30010203],
+            [10790206,10790206], [20360106,10790206],
+            [20360206,10790206], [20360306,10790206],
+            [20360406,10790206], [20360506,10790206],
+            [30010202,30010202], [203601062,10790206],
+            [203601063,10790206], [203604062,10790206],
+            [203605062,10790206], [203605063,10790206],
+            [203605064,10790206], [30010201,30010201]
+        ];
 
         private var _t0:int = -1;
 
@@ -149,7 +202,7 @@ package
         {
             if (e.keyCode == Keyboard.F4)
             {
-                addFixedAttackBuff();
+                castAtkBuffSkill();
             }
             else if (e.keyCode == Keyboard.F7)
             {
@@ -176,7 +229,82 @@ package
             }
         }
 
-        // F4：本地模拟加固定 buff 111「一点点攻击力」(values=ADD,ATK,999999, buffType=5)
+        // F4：释放"自带加攻 buff"的技能 —— 走真实客户端技能路径
+        // 链路：actSkill().act() → GAME_PLAY_THROW → Send.playThrow 请求服务端释放技能
+        //       → 服务端按技能 selfBuffList（buffId,概率）加 buff → 1297/1298 推回 → 伤害真实变化
+        // 候选技能按加成强度降序，取第一个"当前已学会"的；buff 文案从 propBuff 配置实时读
+        private function castAtkBuffSkill():void
+        {
+            hookTrace();
+            hookReply();
+            try
+            {
+                var gdc:* = def("data.GameData");
+                var list:* = gdc ? gdc["g_skillList"] : null;
+                var smac:* = def("control.player.me.SkillMeActControl");
+                if (!list || !smac)
+                {
+                    setStatus("技能数据未加载（需先载入游戏）");
+                    return;
+                }
+                for (var i:int = 0; i < ATK_BUFF_SKILLS.length; i++)
+                {
+                    var sid:int = int(ATK_BUFF_SKILLS[i][0]);
+                    var bid:int = int(ATK_BUFF_SKILLS[i][1]);
+                    var sk:* = list["getSkill"](sid);
+                    if (!sk)
+                    {
+                        continue;
+                    }
+                    // 以这次释放为基准复位观察状态（1298 命中判断走 _awaitId）
+                    stopAwait();
+                    _saw1322 = false;
+                    _saw1297 = false;
+                    _saw1298 = false;
+                    _sawUnknown = [];
+                    _awaitId = bid;
+                    _sentAt = getTimer();
+                    var ok:Boolean = false;
+                    try
+                    {
+                        ok = Boolean(smac["getInstance"]()["castSkillFromServer"](sk));
+                    }
+                    catch (e0:Error)
+                    {
+                    }
+                    if (!ok)
+                    {
+                        // 形态/跳跃前置拦截时直接走 actSkill（castSkillFromServer 的底层路径）
+                        var sac:* = def("control.skill.SkillActControl");
+                        var act:* = sac ? sac["getInstance"]()["actSkill"](sk, gdc["me"]) : null;
+                        if (act)
+                        {
+                            act["act"]();
+                            ok = true;
+                        }
+                    }
+                    var b:Object = findBuffById(bid);
+                    var bdesc:String = b ? "「" + b.name + "」[" + b.values + "]" : " buff" + bid;
+                    if (!ok)
+                    {
+                        setStatus("F4 技能 " + sid + "「" + sk["name"] + "」本地释放失败（CD/形态/前置不满足），期望 buff" + bid + bdesc + " 未请求");
+                        return;
+                    }
+                    setStatus("F4 释放技能 " + sid + "「" + sk["name"] + "」→ 服务端应按 selfBuffList 加 buff" + bid + bdesc
+                        + "　房间=" + inRoom() + "（轮询 buff 栏 6 秒 / 旁听 1298 推送）");
+                    watchBuff(bid);
+                    return;
+                }
+                setStatus("当前武魂未学会候选的 " + ATK_BUFF_SKILLS.length + " 个加攻技能，回退为本地模拟 buff111");
+                addFixedAttackBuff();
+            }
+            catch (err:Error)
+            {
+                setStatus("F4 释放技能失败：" + err.message);
+            }
+        }
+
+        // F4 回退：本地模拟加固定 buff 111「一点点攻击力」(values=ADD,ATK,999999, buffType=5)
         private function addFixedAttackBuff():void
         {
             var e:Object = findBuffById(111);
@@ -1116,7 +1244,7 @@ package
             help.wordWrap = false;
             _panel.addChild(help);
 
-            _status = makeText("F4 一点点攻击力　F6 模拟加 buff　Shift+F6 请求服务端", 10, 0x7f9fc0, false, "left", w - 20);
+            _status = makeText("F4 释放加攻技能　F6 本地模拟　Shift+F6 GM1321", 10, 0x7f9fc0, false, "left", w - 20);
             _status.x = 10;
             _status.y = top + rowH + helpH + 6;
             _status.wordWrap = true;
