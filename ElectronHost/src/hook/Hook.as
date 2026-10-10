@@ -24,7 +24,14 @@ package
     [SWF(width="1000", height="560", backgroundColor="#000000", frameRate="29")]
     public class Hook extends Sprite
     {
-        private static const LABELS:Array = ["名字", "战力", "生命", "魔法", "攻击", "防御", "暴击", "格挡", "韧性", "命中"];
+        // ===== 按键功能介绍（F7 面板内显示） =====
+        private static const HELP_LINES:Array = [
+            "F4  本地加固定 buff111「一点点攻击力」(ADD,ATK,999999)",
+            "F6  本地模拟加攻击 buff（按分数轮换攻击类 buff）",
+            "Shift+F6  向服务端请求加攻击 buff (1321)",
+            "F7  开关本面板　　F8  propBuff 全量列表",
+            "F9  导出全量列表 txt　　面板可拖拽移动"
+        ];
 
         private var _net:URLLoader;
         private var _game:Loader;
@@ -134,7 +141,11 @@ package
 
         private function onKeyDown(e:KeyboardEvent):void
         {
-            if (e.keyCode == Keyboard.F7)
+            if (e.keyCode == Keyboard.F4)
+            {
+                addFixedAttackBuff();
+            }
+            else if (e.keyCode == Keyboard.F7)
             {
                 togglePanel();
             }
@@ -159,7 +170,56 @@ package
             }
         }
 
-        // F6：本地模拟调用 BuffControl.addBuff() 加一个"加攻击" buff（不走服务端，每按一次加一次）
+        // F4：本地模拟加固定 buff 111「一点点攻击力」(values=ADD,ATK,999999, buffType=5)
+        private function addFixedAttackBuff():void
+        {
+            var e:Object = findBuffById(111);
+            if (!e)
+            {
+                // 配置未加载时用离线 propBuff 表查到的 111 数据兜底
+                e = { id: 111, name: "一点点攻击力", time: 600000, values: "ADD,ATK,999999" };
+            }
+            // 用该 buff 配置自带时长（111: time=600 秒）
+            var ms:int = int(e.time) > 0 ? int(e.time) : 600000;
+            localAddBuff(e, 1, ms, "");
+        }
+
+        // 按 id 在 propBuff 配置里找 buff（找不到返回 null）
+        private function findBuffById(buffId:int):Object
+        {
+            try
+            {
+                var cfg:* = getBuffCfg();
+                if (!cfg)
+                {
+                    return null;
+                }
+                for (var k:String in cfg)
+                {
+                    var e:* = cfg[k];
+                    if (!e)
+                    {
+                        continue;
+                    }
+                    var id:int = int(e["id"] == undefined ? int(k) : e["id"]);
+                    if (id == buffId)
+                    {
+                        return {
+                            id: id,
+                            name: String(e["name"] == undefined ? "" : e["name"]),
+                            time: int(Number(e["time"] == undefined ? 0 : e["time"]) * 1000),
+                            values: String(e["values"] == undefined ? "" : e["values"])
+                        };
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        // F6：本地模拟加一个"加攻击" buff（不走服务端，每按一次加一次）
         private function simulateAttackBuff():void
         {
             if (!_buffScanned)
@@ -173,6 +233,15 @@ package
             }
             var e:Object = _buffIds[_buffIdx % _buffIds.length];
             _buffIdx++;
+            // BUFF_TIME_MS 自定义时长；为 0 时退回配置 time，再退回 30 秒
+            var ms:int = BUFF_TIME_MS > 0 ? BUFF_TIME_MS : (int(e.time) > 0 ? int(e.time) : 30000);
+            localAddBuff(e, ATK_MULT, ms, "(" + _buffIdx + "/" + _buffIds.length + ")");
+        }
+
+        // 本地模拟调用 BuffControl.addBuff() 加攻击 buff（不走服务端）
+        // mult=1 用配置原值（F4）；mult=ATK_MULT 用自定义倍率（F6）；ms 为持续毫秒；tag 附加到状态消息
+        private function localAddBuff(e:Object, mult:Number, ms:int, tag:String):void
+        {
             try
             {
                 var gdc:* = def("data.GameData");
@@ -185,15 +254,13 @@ package
                 var myId:int = int(gdc["g_id"]);
                 var base:int = int(me["physicsAttack"]);
                 var fx:Object = parseAtkEffect(String(e.values));
-                // ATK_MULT 为自定义倍率（替换配置里的 MUL 词条），ADD 加成先加上再乘倍率
-                var newAtk:int = int((base + fx.add) * ATK_MULT);
+                // ADD 加成先加上再乘倍率（F4 时 mult=1，即配置原值）
+                var newAtk:int = int((base + fx.add) * mult);
                 if (newAtk <= base)
                 {
-                    newAtk = base + int(ATK_MULT);
+                    newAtk = fx.add > 0 ? base + fx.add : base + int(mult > 1 ? mult : 100);
                 }
                 var delta:int = newAtk - base;
-                // BUFF_TIME_MS 自定义时长；为 0 时退回配置 time，再退回 30 秒
-                var ms:int = BUFF_TIME_MS > 0 ? BUFF_TIME_MS : (int(e.time) > 0 ? int(e.time) : 30000);
                 var bc:* = def("control.buff.BuffControl");
                 if (!bc)
                 {
@@ -211,7 +278,7 @@ package
                     rim["updateRole"](me);
                 }
                 setStatus("本地模拟加 buff " + e.id + "「" + e.name + "」攻击 " + base + "→" + newAtk
-                    + "（×" + ATK_MULT + "，" + (ms / 60000) + "分钟）(" + _buffIdx + "/" + _buffIds.length + ")");
+                    + "（×" + mult + "，" + (ms / 60000) + "分钟）" + tag);
                 watchBuff(int(e.id));
             }
             catch (err:Error)
@@ -867,8 +934,9 @@ package
             var w:int = 340;
             var rowH:int = 20;
             var top:int = 28;
+            var helpH:int = HELP_LINES.length * 13 + 6;
             var logH:int = LOG_LINES * 13 + 4;
-            var h:int = top + LABELS.length * rowH + logH + 14;
+            var h:int = top + rowH + helpH + logH + 14;
             _panel = new Sprite();
             _panel.graphics.lineStyle(1, 0x3d7fd6, 0.9);
             _panel.graphics.beginFill(0x08111e, 0.92);
@@ -878,33 +946,41 @@ package
             _panel.graphics.moveTo(8, top - 4);
             _panel.graphics.lineTo(w - 8, top - 4);
 
-            _title = makeText("出战武魂属性（F7 关闭）", 13, 0x9fd0ff, true, "left", w - 20);
+            _title = makeText("角色攻击力（F7 关闭）", 13, 0x9fd0ff, true, "left", w - 20);
             _title.x = 10;
             _title.y = 5;
             _title.mouseEnabled = true;
             _panel.addChild(_title);
 
-            _status = makeText("F6 本地模拟加攻击 buff　F8 全量列表　F9 导出 txt", 10, 0x7f9fc0, false, "left", w - 20);
+            // 只保留攻击力一行
+            var lab:TextField = makeText("攻击力", 12, 0x9fb4cc, false, "left", 70);
+            lab.x = 14;
+            lab.y = top;
+            _panel.addChild(lab);
+            var val:TextField = makeText("-", 13, 0xffffff, true, "right", w - 100);
+            val.x = 88;
+            val.y = top;
+            _panel.addChild(val);
+            _values.push(val);
+
+            // 按键功能介绍
+            var help:TextField = makeText(HELP_LINES.join("\n"), 10, 0x7f9fc0, false, "left", w - 20);
+            help.x = 10;
+            help.y = top + rowH + 4;
+            help.height = helpH;
+            help.multiline = true;
+            help.wordWrap = false;
+            _panel.addChild(help);
+
+            _status = makeText("F4 一点点攻击力　F6 模拟加 buff　Shift+F6 请求服务端", 10, 0x7f9fc0, false, "left", w - 20);
             _status.x = 10;
-            _status.y = top + LABELS.length * rowH + 6;
+            _status.y = top + rowH + helpH + 6;
             _status.wordWrap = true;
             _status.multiline = true;
             _status.height = logH;
             _status.mouseEnabled = false;
             _panel.addChild(_status);
 
-            for (var i:int = 0; i < LABELS.length; i++)
-            {
-                var lab:TextField = makeText(LABELS[i], 12, 0x9fb4cc, false, "left", 70);
-                lab.x = 14;
-                lab.y = top + i * rowH;
-                _panel.addChild(lab);
-                var val:TextField = makeText("-", 12, 0xffffff, i == 1, "right", w - 100);
-                val.x = 88;
-                val.y = top + i * rowH;
-                _panel.addChild(val);
-                _values.push(val);
-            }
             _panel.addEventListener(MouseEvent.MOUSE_DOWN, onDragStart);
         }
 
@@ -952,102 +1028,28 @@ package
             {
                 stage.addChild(_panel);
             }
-            _title.text = "出战武魂属性（F7 关闭）";
+            _title.text = "角色攻击力（F7 关闭）";
             subscribe();
-            var d:Object = readSoul();
-            if (!d)
-            {
-                for (var j:int = 0; j < _values.length; j++)
-                {
-                    _values[j].text = j == 0 ? "等待角色数据…" : "-";
-                }
-                return;
-            }
-            _values[0].text = d.name + "　Lv." + d.level + "　出战位" + d.slot;
-            _values[1].text = String(d.combat);
-            for (var i:int = 0; i < 8; i++)
-            {
-                _values[i + 2].text = String(d.attrs[i]);
-            }
+            _values[0].text = readAttack();
         }
 
-        private function readSoul():Object
+        // 只读角色物理攻击力（F4/F6 本地加 buff 后会同步 me.physicsAttack）
+        private function readAttack():String
         {
             try
             {
-                var smc:* = def("data.soul.SoulModel");
-                var cac:* = def("data.soulAttrCalculater.SoulAttrCalculater");
                 var gdc:* = def("data.GameData");
-                if (!smc || !cac || !gdc)
-                {
-                    return null;
-                }
-                var me:* = gdc["me"];
+                var me:* = gdc ? gdc["me"] : null;
                 if (!me)
                 {
-                    return null;
+                    return "等待进入游戏…";
                 }
-                var model:* = smc["getInstance"]();
-                var slot:int = int(me["slotID"]);
-                var slotData:* = model["getSoul"](slot);
-                if (!slotData)
-                {
-                    return null;
-                }
-                var ball:* = slotData["ball"];
-                if (!ball)
-                {
-                    return null;
-                }
-                var calc:* = cac["getInstance"]();
-                calc["calcAttr"](ball);
-                var o:Object = { name: "未命名", level: int(ball["soulBallLv"]), slot: slot, combat: 0, attrs: [] };
-                try
-                {
-                    var xml:* = model["getAttrKeyBox"]()["getValue"](slotData["itemId"]);
-                    if (xml)
-                    {
-                        o.name = String(xml["name"]);
-                    }
-                }
-                catch (eName:Error)
-                {
-                }
-                if (o.name == "未命名")
-                {
-                    try
-                    {
-                        o.name = String(ball["name"]);
-                    }
-                    catch (eBall:Error)
-                    {
-                    }
-                }
-                try
-                {
-                    o.combat = int(calc["combat"]);
-                }
-                catch (eCombat:Error)
-                {
-                }
-                for (var i:int = 0; i < 8; i++)
-                {
-                    var v:int = 0;
-                    try
-                    {
-                        v = int(calc["getFinalAttr"](i));
-                    }
-                    catch (eAttr:Error)
-                    {
-                    }
-                    o.attrs.push(v);
-                }
-                return o;
+                return String(int(me["physicsAttack"]));
             }
-            catch (e:Error)
+            catch (err:Error)
             {
             }
-            return null;
+            return "-";
         }
 
         private function subscribe():void
