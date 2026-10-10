@@ -25,10 +25,12 @@ package
     public class Hook extends Sprite
     {
         // ===== 按键功能介绍（F7 面板内显示） =====
+        // 注意：伤害数字由服务端计算（客户端只上报命中，36872 下发伤害），
+        // 只有服务端加的 buff 才会真实改变伤害；本地模拟只影响面板/图标。
         private static const HELP_LINES:Array = [
-            "F4  本地加固定 buff111「一点点攻击力」(ADD,ATK,999999)",
-            "F6  本地模拟加攻击 buff（按分数轮换攻击类 buff）",
-            "Shift+F6  向服务端请求加攻击 buff (1321)",
+            "F4  加 buff111「一点点攻击力」：本地 + 发1321请求服务端（伤害看服务端是否认）",
+            "F6  本地模拟加攻击 buff（仅本地面板/图标，不改伤害）",
+            "Shift+F6  只请求服务端加攻击 buff（真实改伤害的唯一路径）",
             "F7  开关本面板　　F8  propBuff 全量列表",
             "F9  导出全量列表 txt　　面板可拖拽移动"
         ];
@@ -56,6 +58,10 @@ package
         private var _traceHooked:Boolean = false;
         private var _saw1322:Boolean = false;
         private var _saw1297:Boolean = false;
+        private var _saw1298:Boolean = false;
+        private var _awaitId:int = -1;
+        private var _awaitTries:int = 0;
+        private var _awaitPoll:int = -1;
         private var _sawUnknown:Array = [];
         private var _sentAt:int = -1;
         private var _lastSendId:int = -1;
@@ -182,6 +188,8 @@ package
             // 用该 buff 配置自带时长（111: time=600 秒）
             var ms:int = int(e.time) > 0 ? int(e.time) : 600000;
             localAddBuff(e, 1, ms, "");
+            // 伤害是服务端算的：本地加完再请求服务端也加这个 buff，伤害才会真实变
+            requestServerBuff(111);
         }
 
         // 按 id 在 propBuff 配置里找 buff（找不到返回 null）
@@ -341,7 +349,8 @@ package
             return o;
         }
 
-        // Shift+F6：向服务端请求加一个"加攻击" buff（PT_PLUG_IN_ADD_BUFF = 1321）
+        // Shift+F6：只请求服务端加一个"加攻击" buff（PT_PLUG_IN_ADD_BUFF = 1321）
+        // 不做本地模拟 → 容器里出现该 buff 就证明是服务端加的
         private function requestAttackBuff():void
         {
             hookTrace();
@@ -356,6 +365,15 @@ package
             }
             var e:Object = _buffIds[_buffIdx % _buffIds.length];
             _buffIdx++;
+            requestServerBuff(int(e.id));
+            setStatus("Shift+F6 请求服务端 buff " + e.id + "「" + e.name + "」(" + _buffIdx + "/" + _buffIds.length + ") 房间=" + inRoom());
+            watchBuff(int(e.id));
+        }
+
+        // 向服务端请求加 buff（1321）并轮询服务端是否真的加了（1322回包 / 1297推送 / 1298加buff推送）
+        private function requestServerBuff(buffId:int):void
+        {
+            hookTrace();
             try
             {
                 var send:* = def("net.protocol.fight.Send");
@@ -366,18 +384,64 @@ package
                 }
                 _saw1322 = false;
                 _saw1297 = false;
+                _saw1298 = false;
                 _sawUnknown = [];
-                _lastSendId = int(e.id);
+                _lastSendId = buffId;
                 _sentAt = getTimer();
                 hookReply();
-                send["plug_in_add_buff"](int(e.id));
-                setStatus("已发1321 buffId=" + e.id + "「" + e.name + "」(" + (_buffIdx) + "/" + _buffIds.length + ") 房间=" + inRoom());
-                watchBuff(int(e.id));
+                send["plug_in_add_buff"](buffId);
+                setStatus("已发1321 buffId=" + buffId + " 房间=" + inRoom() + "　等服务端回包…");
+                awaitServerReply(buffId);
             }
             catch (err:Error)
             {
                 setStatus("发送失败：" + err.message);
             }
+        }
+
+        // 轮询服务端是否接受（500ms × 10 次 = 5 秒）
+        private function awaitServerReply(buffId:int):void
+        {
+            if (_awaitPoll >= 0)
+            {
+                clearInterval(_awaitPoll);
+            }
+            _awaitId = buffId;
+            _awaitTries = 0;
+            _awaitPoll = setInterval(checkServerReply, 500);
+        }
+
+        private function checkServerReply():void
+        {
+            _awaitTries++;
+            if (_saw1322 || _saw1297 || _saw1298)
+            {
+                stopAwait();
+                var src:String = _saw1298 ? "1298加buff推送" : (_saw1322 ? "1322回包" : "1297推送");
+                setStatus("服务端已接受 buff " + _awaitId + "（" + src + "）→ 伤害由服务端计算，攻击力真实生效");
+                if (_shown)
+                {
+                    refresh();
+                }
+                return;
+            }
+            if (_awaitTries >= 10)
+            {
+                stopAwait();
+                setStatus("服务端无响应：1321 没回 1322/1297/1298（GM接口未开放？）→ 伤害不会变，仅本地面板属性已改"
+                    + " | 房间=" + inRoom()
+                    + (_sawUnknown.length > 0 ? " | 未注册协议=" + _sawUnknown.join("/") : ""));
+            }
+        }
+
+        private function stopAwait():void
+        {
+            if (_awaitPoll >= 0)
+            {
+                clearInterval(_awaitPoll);
+                _awaitPoll = -1;
+            }
+            _awaitId = -1;
         }
 
         private function inRoom():String
@@ -621,46 +685,55 @@ package
             }
         }
 
-        // 注册 1322 ST_PLUG_IN_ADD_BUFF 回包 + 1297 ST_ADD_BUFF 推送（游戏内均未注册）
+        // 包装协议回调：NetData.register 重复注册会抛错，且 g_msgDic 是公开静态字典，
+        // 这里直接替换字典项 —— 有游戏原回调时"我们先记录，再交给游戏"，不会打断游戏逻辑
+        private function hookProto(pid:int, fn:Function):String
+        {
+            var ret:String = "未执行";
+            try
+            {
+                var nd:* = def("signal.NetData");
+                var dic:* = nd ? nd["g_msgDic"] : null;
+                if (!dic)
+                {
+                    ret = "找不到signal.NetData";
+                }
+                else
+                {
+                    var orig:* = dic[pid];
+                    if (orig == null)
+                    {
+                        dic[pid] = fn;
+                        ret = "已注册";
+                    }
+                    else
+                    {
+                        dic[pid] = function(b:*):void
+                        {
+                            fn(b);
+                            orig(b);
+                        };
+                        ret = "已包装游戏回调";
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+                ret = "失败:" + err.message;
+            }
+            return ret;
+        }
+
+        // 挂 1322 ST_PLUG_IN_ADD_BUFF 回包 + 1297 ST_ADD_BUFF 推送 + 1298 ST_OBJ_ADD_BUFF（服务端加buff，游戏已注册→包装）
         private function hookReply():void
         {
             if (_replyHooked)
             {
                 return;
             }
-            var gw:* = null;
-            try
-            {
-                gw = def("net.Gateway");
-            }
-            catch (err0:Error)
-            {
-                gw = null;
-            }
-            if (!gw)
-            {
-                logLine("找不到 net.Gateway（未注册回包）");
-                return;
-            }
-            try
-            {
-                gw["register"](1322, onPlugInBuffReply);
-                logLine("已注册 1322 ST_PLUG_IN_ADD_BUFF 回包");
-            }
-            catch (err1:Error)
-            {
-                logLine("1322 注册失败: " + err1.message);
-            }
-            try
-            {
-                gw["register"](1297, onAddBuffPush);
-                _pushHooked = true;
-                logLine("已注册 1297 ST_ADD_BUFF 推送");
-            }
-            catch (err2:Error)
-            {
-                logLine("1297 注册失败: " + err2.message);
-            }
+            logLine("1322 " + hookProto(1322, onPlugInBuffReply)
+                + " | 1297 " + hookProto(1297, onAddBuffPush)
+                + " | 1298 " + hookProto(1298, onServerAddBuff));
             _replyHooked = true;
         }
 
@@ -800,6 +873,72 @@ package
             logLine("推 1297 (+" + dt + "ms) hex=[" + dumpBytes(b) + "] int=[" + dumpInts(b).join(",") + "]");
         }
 
+        // 1298 ST_OBJ_ADD_BUFF：服务端下发"给某角色加buff"（游戏自己也要处理，我们只旁听）
+        private function onServerAddBuff(b:*):void
+        {
+            var ids:Array = peekBuffPush(b);
+            var dt:int = _sentAt >= 0 ? (getTimer() - _sentAt) : -1;
+            var hit:Boolean = _awaitId >= 0 && ids.indexOf(_awaitId) >= 0;
+            if (hit)
+            {
+                _saw1298 = true;
+            }
+            logLine("推 1298 加buff ids=[" + ids.join(",") + "]" + (hit ? " ←含目标buff" : "") + " (+" + dt + "ms)");
+        }
+
+        // 只窥 1298 的 buffId 列表，读完复位 position，不影响游戏自己的解析
+        // 结构：int roleId, short count, { int buffId, int time, int n, n×int, int a, int b, int c }
+        private function peekBuffPush(b:*):Array
+        {
+            var out:Array = [];
+            var pos:int = -1;
+            try
+            {
+                pos = int(b["position"]);
+                b["readInt"]();
+                var n:int = int(b["readShort"]());
+                if (n > 0 && n < 64)
+                {
+                    for (var i:int = 0; i < n; i++)
+                    {
+                        out.push(int(b["readInt"]()));
+                        b["readInt"]();
+                        var k:int = int(b["readInt"]());
+                        if (k < 0)
+                        {
+                            k = 0;
+                        }
+                        if (k > 64)
+                        {
+                            k = 64;
+                        }
+                        for (var j:int = 0; j < k; j++)
+                        {
+                            b["readInt"]();
+                        }
+                        b["readInt"]();
+                        b["readInt"]();
+                        b["readInt"]();
+                    }
+                }
+                b["position"] = pos;
+            }
+            catch (err:Error)
+            {
+                try
+                {
+                    if (pos >= 0)
+                    {
+                        b["position"] = pos;
+                    }
+                }
+                catch (err2:Error)
+                {
+                }
+            }
+            return out;
+        }
+
         // 发送后轮询自身 buffContainer，确认 buff 是否真的挂上
         private function watchBuff(id:int):void
         {
@@ -844,7 +983,8 @@ package
             if (found)
             {
                 stopWatch();
-                setStatus("buff " + _watchId + " 已生效（服务端认可）");
+                setStatus("buff " + _watchId + " 已挂在角色buff栏"
+                    + (_saw1298 || _saw1322 || _saw1297 ? "（服务端有下发）" : "（仅本地可见，服务端未下发）"));
                 if (_shown)
                 {
                     refresh();
@@ -854,7 +994,11 @@ package
             if (_watchTries >= 12)
             {
                 stopWatch();
-                setStatus("buff " + _watchId + " 6秒未挂上 | 1322回包=" + (_saw1322 ? "有" : "无") + " 1297推送=" + (_saw1297 ? "有" : "无") + " | 未注册协议=" + (_sawUnknown.length > 0 ? _sawUnknown.join("/") : "无") + " | 房间=" + inRoom());
+                setStatus("buff " + _watchId + " 6秒未挂上 | 1322回包=" + (_saw1322 ? "有" : "无")
+                    + " 1297推送=" + (_saw1297 ? "有" : "无")
+                    + " 1298推送=" + (_saw1298 ? "有" : "无")
+                    + " | 未注册协议=" + (_sawUnknown.length > 0 ? _sawUnknown.join("/") : "无")
+                    + " | 房间=" + inRoom());
             }
         }
 
