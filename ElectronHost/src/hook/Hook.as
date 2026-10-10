@@ -55,6 +55,13 @@ package
 
         private static const PROP_TYPES:Object = { 5: 1, 15: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 33: 1 };
         private static const LOG_LINES:int = 7;
+
+        // ===== F6 本地模拟加 buff 可自定义项 =====
+        // 攻击倍率：100 = 最终攻击 = (当前攻击 + 配置ADD加成) × 100
+        private static const ATK_MULT:Number = 100;
+        // buff 持续时间（毫秒）：1800000 = 30 分钟；设为 0 则用 propBuff 配置里的 time
+        private static const BUFF_TIME_MS:int = 1800000;
+
         private var _t0:int = -1;
 
         public function Hook()
@@ -127,11 +134,133 @@ package
             }
             else if (e.keyCode == Keyboard.F6)
             {
-                requestAttackBuff();
+                if (e.shiftKey)
+                {
+                    requestAttackBuff();
+                }
+                else
+                {
+                    simulateAttackBuff();
+                }
             }
         }
 
-        // F6：向服务端请求加一个"加攻击" buff（PT_PLUG_IN_ADD_BUFF = 1321）
+        // F6：本地模拟调用 BuffControl.addBuff() 加一个"加攻击" buff（不走服务端，每按一次加一次）
+        private function simulateAttackBuff():void
+        {
+            if (!_buffScanned)
+            {
+                scanPropBuff();
+            }
+            if (_buffIds.length == 0)
+            {
+                setStatus("propBuff 未找到攻击类 buff（配置未加载？）");
+                return;
+            }
+            var e:Object = _buffIds[_buffIdx % _buffIds.length];
+            _buffIdx++;
+            try
+            {
+                var gdc:* = def("data.GameData");
+                var me:* = gdc ? gdc["me"] : null;
+                if (!me)
+                {
+                    setStatus("未取到 GameData.me（未进入游戏）");
+                    return;
+                }
+                var myId:int = int(gdc["g_id"]);
+                var base:int = int(me["physicsAttack"]);
+                var fx:Object = parseAtkEffect(String(e.values));
+                // ATK_MULT 为自定义倍率（替换配置里的 MUL 词条），ADD 加成先加上再乘倍率
+                var newAtk:int = int((base + fx.add) * ATK_MULT);
+                if (newAtk <= base)
+                {
+                    newAtk = base + int(ATK_MULT);
+                }
+                var delta:int = newAtk - base;
+                // BUFF_TIME_MS 自定义时长；为 0 时退回配置 time，再退回 30 秒
+                var ms:int = BUFF_TIME_MS > 0 ? BUFF_TIME_MS : (int(e.time) > 0 ? int(e.time) : 30000);
+                var bc:* = def("control.buff.BuffControl");
+                if (!bc)
+                {
+                    setStatus("找不到 control.buff.BuffControl");
+                    return;
+                }
+                // addBuff(buffId, roleId, effectPropertyID, effectValue, time, senderId, changeValue, skinId)
+                // effectPropertyID 7 = 物理攻击（PropertyUtils / BuffChangePropertyForever 的 case 3）
+                bc["getInstance"]()["addBuff"](int(e.id), myId, fx.propId, delta, ms, 0, 0, 0);
+                // BuffChangeProperty/Forever 只刷新 UI，属性靠服务端回包；这里补上属性同步，模拟服务端 push
+                me["physicsAttack"] = newAtk;
+                var rim:* = def("ui.profile.RoleInfoManager");
+                if (rim)
+                {
+                    rim["updateRole"](me);
+                }
+                setStatus("本地模拟加 buff " + e.id + "「" + e.name + "」攻击 " + base + "→" + newAtk
+                    + "（×" + ATK_MULT + "，" + (ms / 60000) + "分钟）(" + _buffIdx + "/" + _buffIds.length + ")");
+                watchBuff(int(e.id));
+            }
+            catch (err:Error)
+            {
+                setStatus("模拟加 buff 失败：" + err.message);
+            }
+        }
+
+        // 解析 buff 配置 values："ADD,ATK,100;MUL,ATK,0.1" 或纯数字 "100"
+        private function parseAtkEffect(raw:String):Object
+        {
+            var o:Object = { add: 0, mul: 0, propId: 7, ok: false };
+            if (!raw)
+            {
+                return o;
+            }
+            var segs:Array = raw.split(";");
+            for (var i:int = 0; i < segs.length; i++)
+            {
+                var p:Array = String(segs[i]).split(",");
+                if (p.length < 1 || String(p[0]).length == 0)
+                {
+                    continue;
+                }
+                if (isNaN(Number(p[0])))
+                {
+                    // 属性词条：OP,ATTR,value
+                    var op:String = String(p[0]).toUpperCase();
+                    var at:String = p.length > 1 ? String(p[1]).toUpperCase() : "";
+                    if (at.indexOf("ATK") < 0)
+                    {
+                        continue;
+                    }
+                    if (p.length < 3 || isNaN(Number(p[2])))
+                    {
+                        continue;
+                    }
+                    o.propId = at.indexOf("MAT") == 0 ? 6 : 7;
+                    if (op == "ADD")
+                    {
+                        o.add += int(Number(p[2]));
+                    }
+                    else if (op == "MUL")
+                    {
+                        o.mul += Number(p[2]);
+                    }
+                    o.ok = true;
+                }
+                else if (!o.ok)
+                {
+                    // 纯数字型 values（buffType 15/18-22 等走 parseToIntArray）
+                    o.add = int(Number(p[0]));
+                    o.ok = o.add != 0;
+                }
+            }
+            if (!o.ok && o.add == 0 && o.mul == 0)
+            {
+                o.add = 100;
+            }
+            return o;
+        }
+
+        // Shift+F6：向服务端请求加一个"加攻击" buff（PT_PLUG_IN_ADD_BUFF = 1321）
         private function requestAttackBuff():void
         {
             hookTrace();
@@ -187,10 +316,9 @@ package
             return "?";
         }
 
-        // 扫描 propBuff 配置，挑出"名字/描述含攻击"且为属性增益类型的 buff
+        // 扫描 propBuff 配置，挑出"名字/描述/values 含攻击"且为属性增益类型的 buff
         private function scanPropBuff():void
         {
-            _buffScanned = true;
             try
             {
                 var g:* = def("cfg.Global");
@@ -208,6 +336,7 @@ package
                 {
                     return;
                 }
+                _buffScanned = true;
                 for (var k:String in cfg)
                 {
                     var e:* = cfg[k];
@@ -222,14 +351,36 @@ package
                     }
                     var nm:String = String(e["name"] == undefined ? "" : e["name"]);
                     var ds:String = String(e["Desc"] == undefined ? "" : e["Desc"]);
-                    var hit:Boolean = nm.indexOf("攻击") >= 0 || ds.indexOf("攻击") >= 0;
+                    var vs:String = String(e["values"] == undefined ? "" : e["values"]);
+                    var atkInValues:Boolean = vs.toUpperCase().indexOf("ATK") >= 0;
+                    var hit:Boolean = nm.indexOf("攻击") >= 0 || ds.indexOf("攻击") >= 0 || atkInValues;
                     if (!hit)
                     {
                         continue;
                     }
-                    _buffIds.push({ id: int(e["id"] == undefined ? int(k) : e["id"]), name: nm });
+                    var sc:int = 0;
+                    if (atkInValues)
+                    {
+                        sc += 4;
+                    }
+                    if (nm.indexOf("攻击") >= 0)
+                    {
+                        sc += 2;
+                    }
+                    if (bt == 5)
+                    {
+                        sc += 1;
+                    }
+                    _buffIds.push({
+                        id: int(e["id"] == undefined ? int(k) : e["id"]),
+                        name: nm,
+                        type: bt,
+                        time: int(Number(e["time"] == undefined ? 0 : e["time"]) * 1000),
+                        values: vs,
+                        score: sc
+                    });
                 }
-                _buffIds.sortOn("id", Array.NUMERIC);
+                _buffIds.sortOn("score", Array.NUMERIC | Array.DESCENDING);
             }
             catch (err:Error)
             {
@@ -566,7 +717,7 @@ package
             _title.mouseEnabled = true;
             _panel.addChild(_title);
 
-            _status = makeText("F6 请求攻击 buff（1321 plug_in_add_buff）", 10, 0x7f9fc0, false, "left", w - 20);
+            _status = makeText("F6 本地模拟加攻击 buff（Shift+F6 发 1321）", 10, 0x7f9fc0, false, "left", w - 20);
             _status.x = 10;
             _status.y = top + LABELS.length * rowH + 6;
             _status.wordWrap = true;
