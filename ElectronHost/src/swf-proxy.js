@@ -34,6 +34,9 @@ const stats = { swfHit: 0, swfMiss: 0, pass: 0, err: 0, htmlRewrite: 0, hookHit:
 
 const HOOK_PATH = '/www_sjsj/myt/hook.swf';
 const HOOK_FILE = path.join(__dirname, 'hook', 'dist', 'hook.swf');
+// Hook.as 的日志落盘：POST /www_sjsj/myt/hook-log → 追加写入 hook-log.txt
+const HOOK_LOG_PATH = '/www_sjsj/myt/hook-log';
+const HOOK_LOG_FILE = path.join(__dirname, 'hook', 'dist', 'hook-log.txt');
 const GAME_HTML_RE = /\/game\.html$/i;
 const EMBED_RE = /resVersion\s*\+\s*"\/Loading_[^"]+\.swf"/;
 
@@ -284,6 +287,36 @@ function handleHook(req, res) {
   }
 }
 
+// Hook.as 把面板日志 POST 过来，追加写进 hook-log.txt，方便离线排查
+function handleHookLog(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'content-type': 'text/plain' });
+    res.end('POST only');
+    return;
+  }
+  const chunks = [];
+  req.on('data', function (c) { chunks.push(c); });
+  req.on('end', function () {
+    try {
+      const body = Buffer.concat(chunks);
+      if (body.length && body.length <= 65536) {
+        // Hook 启动时发 ###CLEAR### 标记 → 清空上一次运行的日志，再写入本次内容
+        if (body.slice(0, 11).toString('utf8') === '###CLEAR###') {
+          const nl = body.indexOf(10); // 第一个 \n
+          fs.writeFileSync(HOOK_LOG_FILE, nl >= 0 ? body.slice(nl + 1) : Buffer.alloc(0));
+        } else {
+          fs.appendFileSync(HOOK_LOG_FILE, body);
+        }
+      }
+      res.writeHead(204);
+      res.end();
+    } catch (e) {
+      try { res.writeHead(500); res.end(); } catch (e2) { /* ignore */ }
+    }
+  });
+  req.on('error', function () { /* ignore */ });
+}
+
 // --- game.html 改写（把主 SWF embed 换成本地 hook.swf） ------------------------
 
 function decodeBody(body, encoding) {
@@ -387,6 +420,11 @@ function handleRequest(req, res) {
 
   if (u.pathname === HOOK_PATH) {
     handleHook(req, res);
+    return;
+  }
+
+  if (u.pathname === HOOK_LOG_PATH) {
+    handleHookLog(req, res);
     return;
   }
 

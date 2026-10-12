@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "start-dev": "powershell -NoProfile -ExecutionPolicy Bypass -File start-dev.ps1",
     "smoke": "electron . --smoke",
     "login-smoke": "electron . --login-smoke",
     "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"

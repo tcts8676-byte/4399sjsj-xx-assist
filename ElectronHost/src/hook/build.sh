@@ -4,6 +4,12 @@ cd "$(dirname "$0")"
 
 MXMLC="${MXMLC:-$HOME/SDKs/flex416/bin/mxmlc}"
 PLAYERGLOBAL="${PLAYERGLOBAL:-$HOME/SDKs/playerglobal32_0.swc}"
+JRE8="$HOME/SDKs/jre8/jdk8u504-b01-jre/bin"
+
+# mxmlc 依赖 java，若 PATH 里没有则尝试本机 JRE8
+if ! command -v java >/dev/null 2>&1 && [ -x "$JRE8/java" ]; then
+  export PATH="$JRE8:$PATH"
+fi
 
 if [ ! -f "$MXMLC" ]; then
   echo "mxmlc not found: $MXMLC" >&2

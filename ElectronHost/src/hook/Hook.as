@@ -1,5 +1,7 @@
 package
 {
+    import flash.display.DisplayObject;
+    import flash.display.DisplayObjectContainer;
     import flash.display.Loader;
     import flash.display.Sprite;
     import flash.events.Event;
@@ -8,8 +10,8 @@ package
     import flash.events.MouseEvent;
     import flash.net.URLLoader;
     import flash.net.URLLoaderDataFormat;
-    import flash.net.FileReference;
     import flash.net.URLRequest;
+    import flash.net.URLRequestMethod;
     import flash.system.ApplicationDomain;
     import flash.system.LoaderContext;
     import flash.text.TextField;
@@ -24,121 +26,166 @@ package
     [SWF(width="1000", height="560", backgroundColor="#000000", frameRate="29")]
     public class Hook extends Sprite
     {
-        // ===== 按键功能介绍（F7 面板内显示） =====
-        // 注意：伤害数字由服务端计算（客户端只上报命中，36872 下发伤害），
-        // 只有服务端加的 buff 才会真实改变伤害；本地模拟只影响面板/图标。
+        // ===== F1 帮助面板文案 =====
         private static const HELP_LINES:Array = [
-            "F4  释放自带加攻技能：playThrow→服务端 selfBuffList 加 buff（真实伤害）",
-            "F6  本地模拟加攻击 buff（仅本地面板/图标，不改伤害）",
-            "Shift+F6  GM 1321 直加 buff（管理端口未开放则无响应）",
-            "F7  开关本面板　　F8  propBuff 全量列表",
-            "F9  导出全量列表 txt　　面板可拖拽移动"
+            "Ctrl+F1　城池征战　开关",
+            "Ctrl+F2　天命兽剧情副本　开关",
+            "F1　　　关闭本面板（可拖拽）",
+            "",
+            "顶部状态条：功能 / 进行中副本 / 次数 / 总数"
         ];
 
+        // ===== Ctrl+F1 城池征战 常量 =====
+        private static const ZC_PASS_ID:int = 117501;
+        private static const ZC_TICK_MS:int = 500;
+        private static const ZC_PREP_WAIT:int = 2500;
+        private static const ZC_SEARCH_TIMEOUT:int = 120000;
+        private static const ZC_CHALLENGE_TIMEOUT:int = 25000;
+        private static const ZC_FIGHT_TIMEOUT:int = 420000;
+        private static const ZC_REPAIR_WAIT:int = 8000;
+        private static const ZC_RETRY_WAIT:int = 5000;
+        private static const ZC_COOLDOWN_WAIT:int = 6000;      // 战斗结束后多等一会（加载动画）
+        private static const ZC_WALL_FIX_AT:int = 100;
+        private static const ZC_DONATE_FAIL_MAX:int = 3;
+        private static const ZC_MAINTAIN_UPGRADE_WAIT:int = 3500;
+        private static const ZC_MAINTAIN_DONATE_WAIT:int = 4000;
+        private static const ZC_SEARCH_ENSURE_CLICK:int = 5000; // 匹配5秒无果则点一次「继续寻找」
+        private static const ZC_HEARTBEAT_MS:int = 15000;
+        private static const ZC_SKILL_INTERVAL_MS:int = 300;    // 放技能间隔
+        private static const ZC_BUILDING_MAX:int = 25;
+        private static const ZC_GODCAMP_DAILY:int = 5000;
+        private static const ZC_DONATE_KEEP_FOOD:int = 200;     // 捐献后至少保留的肉块
+
+        // 征战状态机
+        private static const ZC_OFF:int = 0;
+        private static const ZC_PREP:int = 1;
+        private static const ZC_REPAIR:int = 2;
+        private static const ZC_SEARCH:int = 3;
+        private static const ZC_CHALLENGE:int = 4;
+        private static const ZC_FIGHT:int = 5;
+        private static const ZC_COOLDOWN:int = 6;
+        private static const ZC_RETRY:int = 7;
+        private static const ZC_MAINTAIN:int = 8;
+
+        // MAINTAIN 子步骤
+        private static const MT_UPGRADE:int = 0;
+        private static const MT_WAIT_UPGRADE:int = 1;
+        private static const MT_DONATE:int = 2;
+        private static const MT_WAIT_DONATE:int = 3;
+        private static const MT_FINAL:int = 4;
+
+        // ===== Ctrl+F2 天命兽 常量与状态 =====
+        private static const TM_OFF:int = 0;
+        private static const TM_PREP:int = 1;         // 准备（检查体力/能量）
+        private static const TM_MAP:int = 2;          // 打开天命兽地图
+        private static const TM_SELECT:int = 3;       // 选择下一个剧情副本
+        private static const TM_ENTER:int = 4;        // 进入副本（建房+进本）
+        private static const TM_LOADING:int = 5;      // 等待加载进场景
+        private static const TM_FIGHT:int = 6;        // 战斗中（蓄力I+等AI推关）
+        private static const TM_EVALUATE:int = 7;     // 评价面板（点击快进）
+        private static const TM_REWARD:int = 8;       // 抽牌奖励（选卡+确定）
+        private static const TM_EXIT:int = 9;         // 退出副本
+        private static const TM_GP:int = 10;          // 能量满→GP升级武魂
+        private static const TM_RETRY:int = 11;
+        private static const TM_CLOSE_POPUP:int = 12; // 关闭弹出的解放对话框
+
+        private static const TM_TICK_MS:int = 500;
+        private static const TM_PREP_WAIT:int = 2000;
+        private static const TM_MAP_WAIT:int = 4000;
+        private static const TM_SELECT_WAIT:int = 2000;
+        private static const TM_ENTER_WAIT:int = 8000;
+        private static const TM_LOADING_TIMEOUT:int = 45000;
+        private static const TM_FIGHT_TIMEOUT:int = 300000;  // 单副本5分钟
+        private static const TM_EVALUATE_WAIT:int = 12000;
+        private static const TM_REWARD_WAIT:int = 15000;
+        private static const TM_EXIT_WAIT:int = 6000;
+        private static const TM_GP_WAIT:int = 5000;
+        private static const TM_RETRY_WAIT:int = 5000;
+        private static const TM_I_HOLD_MS:int = 3100;        // I技能蓄力3秒+
+        private static const TM_I_GAP_MS:int = 1500;         // 蓄力间隔
+        private static const TM_AI_DELAY:int = 3000;         // 进本后发AI的延迟
+        private static const TM_POPUP_CHECK_MS:int = 800;    // 弹窗检查间隔
+        private static const TM_VIT_MIN:int = 10;            // 低于此体力先吃果
+        private static const TM_SOUL_MAX:int = 100;
+
+        // ===== 基础设施 =====
         private var _net:URLLoader;
         private var _game:Loader;
         private var _panel:Sprite;
         private var _title:TextField;
-        private var _values:Array = [];
         private var _shown:Boolean = false;
-        private var _subscribed:Boolean = false;
         private var _pollId:int = -1;
         private var _dragging:Boolean = false;
         private var _dragX:Number = 0;
         private var _dragY:Number = 0;
-        private var _status:TextField;
-        private var _logLines:Array = [];
-        private var _buffIds:Array = [];
-        private var _buffIdx:int = 0;
-        private var _watchId:int = -1;
-        private var _watchTries:int = 0;
-        private var _watchPoll:int = -1;
-        private var _buffScanned:Boolean = false;
-        private var _replyHooked:Boolean = false;
-        private var _traceHooked:Boolean = false;
-        private var _saw1322:Boolean = false;
-        private var _saw1297:Boolean = false;
-        private var _saw1298:Boolean = false;
-        private var _awaitId:int = -1;
-        private var _awaitTries:int = 0;
-        private var _awaitPoll:int = -1;
-        private var _sawUnknown:Array = [];
-        private var _sentAt:int = -1;
-        private var _lastSendId:int = -1;
-        private var _pushHooked:Boolean = false;
-        private var _throwHooked:Boolean = false;
-        private var _sawThrow:Boolean = false;
-        private var _allHooked:Boolean = false;
-        private var _spyCount:int = 0;
-        private var _allBuffs:Array = [];
-        private var _listPanel:Sprite;
-        private var _listText:TextField;
-        private var _listTitle:TextField;
-        private var _listShown:Boolean = false;
-
-        private static const PROP_TYPES:Object = { 5: 1, 15: 1, 18: 1, 19: 1, 20: 1, 21: 1, 22: 1, 33: 1 };
-        private static const LOG_LINES:int = 7;
-
-        // ===== F6 本地模拟加 buff 可自定义项 =====
-        // 攻击倍率：100 = 最终攻击 = (当前攻击 + 配置ADD加成) × 100
-        private static const ATK_MULT:Number = 100;
-        // buff 持续时间（毫秒）：1800000 = 30 分钟；设为 0 则用 propBuff 配置里的 time
-        private static const BUFF_TIME_MS:int = 1800000;
-
-        // ===== F4：自带加攻 buff 的技能 [skillId, buffId] =====
-        // 离线从 cfg.data propSkill 的 selfBuffList（"buffId,概率;..."）提取，按加成强度降序。
-        // selfBuffList 客户端代码从不读取，只有服务端执行：客户端 playThrow 请求释放技能 →
-        // 服务端按配置加 buff → 1297/1298 推回 → 伤害由服务端真实计算。
-        private static const ATK_BUFF_SKILLS:Array = [
-            [20990510,209905103], [212805012,21280502],
-            [212805022,21280502], [212805032,21280502],
-            [212805042,21280502], [212805052,21280502],
-            [212805062,21280502], [212805072,21280502],
-            [212805082,21280502], [212805092,21280502],
-            [212805102,21280502], [20710310,20710310],
-            [20970110,20970110], [21670400,21670403],
-            [21670401,21670403], [21670402,21670403],
-            [21670403,21670403], [21670404,21670403],
-            [21670405,21670403], [21670406,21670403],
-            [21690400,21690404], [21690401,21690404],
-            [21690402,21690404], [21690403,21690404],
-            [21690404,21690404], [21690405,21690404],
-            [21690406,21690404], [21730400,217304012],
-            [21730401,217304012], [21730402,217304012],
-            [21730403,217304012], [21730404,217304012],
-            [21730405,217304012], [21730406,217304012],
-            [20710309,20710309], [20970109,20970109],
-            [21750400,21750401], [21750401,21750401],
-            [21750402,21750401], [21750403,21750401],
-            [21750404,21750401], [21750405,21750401],
-            [21750406,21750401], [217504002,21750401],
-            [217504012,21750401], [217504022,21750401],
-            [217504032,21750401], [217504042,21750401],
-            [217504052,21750401], [217504062,21750401],
-            [20710308,20710308], [20970108,20970108],
-            [20710307,20710307], [20970107,20970107],
-            [20710306,20710306], [20970106,20970106],
-            [21530405,215304052], [21710400,21710400],
-            [21710401,21710400], [21710402,21710400],
-            [21710403,21710400], [21710404,21710400],
-            [21710405,21710400], [21710406,21710400],
-            [20560406,205602062], [25300103,25300103],
-            [25300102,25300102], [20280306,20280306],
-            [25300100,25300101], [25300101,25300101],
-            [30010210,30010210], [30010209,30010209],
-            [30010208,30010208], [30010207,30010207],
-            [30010206,30010206], [30010205,30010205],
-            [30010204,30010204], [30010203,30010203],
-            [10790206,10790206], [20360106,10790206],
-            [20360206,10790206], [20360306,10790206],
-            [20360406,10790206], [20360506,10790206],
-            [30010202,30010202], [203601062,10790206],
-            [203601063,10790206], [203604062,10790206],
-            [203605062,10790206], [203605063,10790206],
-            [203605064,10790206], [30010201,30010201]
-        ];
-
+        private var _hud:Sprite;
+        private var _hudText:TextField;
+        private var _hudPollId:int = -1;
         private var _t0:int = -1;
+        private var _f1Held:Boolean = false;
+        private var _ctrlF1Held:Boolean = false;
+        private var _ctrlF2Held:Boolean = false;
+
+        // ===== Ctrl+F2 天命兽剧情副本 状态 =====
+        private var _tmOn:Boolean = false;
+        private var _tmState:int = TM_OFF;
+        private var _tmSince:int = 0;
+        private var _tmTickId:int = -1;
+        private var _tmMsg:String = "未运行（Ctrl+F2 开启）";
+        private var _tmHooked:Boolean = false;
+        private var _tmRounds:int = 0;           // 完成的剧情副本次数
+        private var _tmDungeonIdx:int = 0;       // 当前刷到第几个剧情副本
+        private var _tmDungeonList:Array = [];   // 剧情副本id列表
+        private var _tmDungeonInfoList:Array = []; // 剧情副本详细信息（id+名称+区域）
+        private var _tmDungeonNames:Array = [];  // 剧情副本名称（与列表同下标，未知为空）
+        private var _tmStage:int = 0;            // 当前关卡(1-3)
+        private var _tmLastInRoom:Boolean = false;
+        private var _tmLastSkill:int = 0;
+        private var _tmChargeStart:int = 0;      // I技能蓄力开始时间
+        private var _tmCharging:Boolean = false;
+        private var _tmChargeCount:int = 0;      // 已完成蓄力次数
+        private var _tmAiSent:Boolean = false;
+        private var _tmRewardHandled:Boolean = false;
+        private var _tmEvalHandled:Boolean = false;
+        private var _tmGpBusy:Boolean = false;
+        private var _tmGpSlot:int = 0;
+        private var _tmVitUsedAt:int = 0;
+        private var _tmHeartbeat:int = 0;
+        private var _tmEnterAttempts:int = 0;
+        private var _tmDiscoverTried:Boolean = false;
+        private var _tmPortalId:int = -1;       // 当前已显示的传送门id（28724回包）
+        private var _tmPortalAt:int = 0;        // 传送门出现时间
+        private var _tmStageEnterAt:int = 0;    // 当前关卡进入时间
+        private var _tmEnterFails:int = 0;      // 当前进本失败次数（超时/被拒）
+        private var _tmDungeonClears:int = 0;   // 当前副本已刷次数
+        private var _tmReviveClicked:Boolean = false; // 本死亡已点过复活按钮
+        private var _tmReviveAt:int = 0;        // 最近一次点复活的时间
+        private static const TM_CLEARS_PER_DUNGEON:int = 10; // 每副本刷10次再换下一个
+
+        // ===== Ctrl+F1 城池征战 状态 =====
+        private var _zcOn:Boolean = false;
+        private var _zcState:int = ZC_OFF;
+        private var _zcSince:int = 0;
+        private var _zcTickId:int = -1;
+        private var _zcMsg:String = "未运行（Ctrl+F1 开启）";
+        private var _zcRounds:int = 0;
+        private var _zcHooked:Boolean = false;
+        private var _zcMatchPid:int = 0;
+        private var _zcGotMatch:Boolean = false;
+        private var _zcDonateRet:int = -9999;
+        private var _zcDonateFails:int = 0;
+        private var _zcEnteredRoom:Boolean = false;
+        private var _zcMaintainStep:int = MT_UPGRADE;
+        private var _zcUpgradeRet:int = -9999;
+        private var _zcGodCampRet:int = -9999;
+        private var _zcLastHeartbeat:int = 0;
+        private var _zcSkillLast:int = 0;
+        private var _zcSearchEnsureDone:Boolean = false;
+        private var _zcChallengeRetried:Boolean = false;
+        private var _zcLastInRoom:Boolean = false;
+        private var _zcRoomEnterAt:int = 0;
+        private var _zcRoomExitAt:int = 0;
+        private var _zcEvaluateAuto:Boolean = false;
 
         public function Hook()
         {
@@ -151,8 +198,10 @@ package
             removeEventListener(Event.ADDED_TO_STAGE, onAdded);
             _t0 = getTimer();
             stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown);
+            stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp);
             stage.addEventListener(MouseEvent.MOUSE_MOVE, onDragMove);
             stage.addEventListener(MouseEvent.MOUSE_UP, onDragEnd);
+            postLog("###CLEAR###\n===== Hook 启动 =====\n");
             boot();
         }
 
@@ -191,7 +240,6 @@ package
             _game.contentLoaderInfo.removeEventListener(Event.COMPLETE, onGameReady);
             _game.contentLoaderInfo.removeEventListener(IOErrorEvent.IO_ERROR, onGameFail);
             stage.addChild(_game.content);
-            hookTrace();
         }
 
         private function onGameFail(e:Event):void
@@ -202,190 +250,639 @@ package
             addChild(tf);
         }
 
+        // ===== 按键 =====
         private function onKeyDown(e:KeyboardEvent):void
         {
-            if (e.keyCode == Keyboard.F4)
+            if (e.keyCode == Keyboard.F1)
             {
-                castAtkBuffSkill();
-            }
-            else if (e.keyCode == Keyboard.F7)
-            {
-                togglePanel();
-            }
-            else if (e.keyCode == Keyboard.F8)
-            {
-                toggleBuffList();
-            }
-            else if (e.keyCode == Keyboard.F9)
-            {
-                saveBuffList();
-            }
-            else if (e.keyCode == Keyboard.F6)
-            {
-                if (e.shiftKey)
+                if (e.ctrlKey)
                 {
-                    requestAttackBuff();
+                    if (!_ctrlF1Held)
+                    {
+                        _ctrlF1Held = true;
+                        toggleCampaign();
+                    }
                 }
                 else
                 {
-                    simulateAttackBuff();
+                    if (!_f1Held)
+                    {
+                        _f1Held = true;
+                        toggleHelp();
+                    }
+                }
+            }
+            else if (e.keyCode == Keyboard.F2)
+            {
+                if (e.ctrlKey)
+                {
+                    if (!_ctrlF2Held)
+                    {
+                        _ctrlF2Held = true;
+                        toggleTM();
+                    }
                 }
             }
         }
 
-        // F4：释放"自带加攻 buff"的技能 —— 走真实客户端技能路径
-        // 链路：actSkill().act() → GAME_PLAY_THROW → Send.playThrow 请求服务端释放技能
-        //       → 服务端按技能 selfBuffList（buffId,概率）加 buff → 1297/1298 推回 → 伤害真实变化
-        // 候选技能按加成强度降序，取第一个"当前已学会"的；buff 文案从 propBuff 配置实时读
-        private function castAtkBuffSkill():void
+        private function onKeyUp(e:KeyboardEvent):void
         {
-            hookTrace();
-            hookReply();
-            try
+            if (e.keyCode == Keyboard.F1)
             {
-                var gdc:* = def("data.GameData");
-                var list:* = gdc ? gdc["g_skillList"] : null;
-                var smac:* = def("control.player.me.SkillMeActControl");
-                if (!list || !smac)
-                {
-                    setStatus("技能数据未加载（需先载入游戏）");
-                    return;
-                }
-                var failed:Array = [];
-                for (var i:int = 0; i < ATK_BUFF_SKILLS.length; i++)
-                {
-                    var sid:int = int(ATK_BUFF_SKILLS[i][0]);
-                    var bid:int = int(ATK_BUFF_SKILLS[i][1]);
-                    var sk:* = list["getSkill"](sid);
-                    if (!sk)
-                    {
-                        continue;
-                    }
-                    // 以这次释放为基准复位观察状态（1298 命中判断走 _awaitId）
-                    stopAwait();
-                    _saw1322 = false;
-                    _saw1297 = false;
-                    _saw1298 = false;
-                    _sawUnknown = [];
-                    _sawThrow = false;
-                    _spyCount = 0;
-                    _awaitId = bid;
-                    _sentAt = getTimer();
-                    hookThrow();
-                    // 游戏按键路径同款入口：actSkill 内部 act() 一次 → 释放态 start()
-                    // → MessageControl.sendSkillCMD → Send.playThrow(1282) 发给服务端
-                    // 注意不能用 castSkillFromServer：它对 castByServer=false 的技能会 act 两次
-                    var ok:Boolean = false;
-                    try
-                    {
-                        var sac:* = def("control.skill.SkillActControl");
-                        var act:* = sac ? sac["getInstance"]()["actSkill"](sk, gdc["me"]) : null;
-                        ok = (act != null);
-                    }
-                    catch (e0:Error)
-                    {
-                    }
-                    var b:Object = findBuffById(bid);
-                    var bdesc:String = b ? "「" + b.name + "」[" + b.values + "]" : " buff" + bid;
-                    if (!ok)
-                    {
-                        // 被 actSkill 前置拦截（受击中/形态不满足等）→ 换下一个已学会的候选
-                        failed.push(sid + "「" + sk["name"] + "」");
-                        continue;
-                    }
-                    setStatus("F4 释放技能 " + sid + "「" + sk["name"] + "」→ 服务端应按 selfBuffList 加 buff" + bid + bdesc
-                        + "　房间=" + inRoom() + "（轮询 buff 栏 6 秒 / 旁听全部回包与出招包）");
-                    watchBuff(bid);
-                    return;
-                }
-                if (failed.length > 0)
-                {
-                    setStatus("F4 已学会的候选技能全被 actSkill 拦截：" + failed.join("、") + "（受击/形态/前置）→ 回退本地模拟");
-                    addFixedAttackBuff();
-                    return;
-                }
-                setStatus("当前武魂未学会候选的 " + ATK_BUFF_SKILLS.length + " 个加攻技能，回退为本地模拟 buff111");
-                addFixedAttackBuff();
+                _f1Held = false;
+                _ctrlF1Held = false;
             }
-            catch (err:Error)
+            else if (e.keyCode == Keyboard.F2)
             {
-                setStatus("F4 释放技能失败：" + err.message);
+                _ctrlF2Held = false;
             }
         }
 
-        // F4 回退：本地模拟加固定 buff 111「一点点攻击力」(values=ADD,ATK,999999, buffType=5)
-        private function addFixedAttackBuff():void
+        // ===== Ctrl+F1 城池征战 =====
+        private function toggleCampaign():void
         {
-            var e:Object = findBuffById(111);
-            if (!e)
+            if (_zcOn)
             {
-                // 配置未加载时用离线 propBuff 表查到的 111 数据兜底
-                e = { id: 111, name: "一点点攻击力", time: 600000, values: "ADD,ATK,999999" };
-            }
-            // 用该 buff 配置自带时长（111: time=600 秒）
-            var ms:int = int(e.time) > 0 ? int(e.time) : 600000;
-            localAddBuff(e, 1, ms, "");
-            // 伤害是服务端算的：本地加完再请求服务端也加这个 buff，伤害才会真实变
-            requestServerBuff(111);
-        }
-
-        // 按 id 在 propBuff 配置里找 buff（找不到返回 null）
-        private function findBuffById(buffId:int):Object
-        {
-            try
-            {
-                var cfg:* = getBuffCfg();
-                if (!cfg)
+                _zcOn = false;
+                if (_zcTickId >= 0)
                 {
-                    return null;
+                    clearInterval(_zcTickId);
+                    _zcTickId = -1;
                 }
-                for (var k:String in cfg)
-                {
-                    var e:* = cfg[k];
-                    if (!e)
-                    {
-                        continue;
-                    }
-                    var id:int = int(e["id"] == undefined ? int(k) : e["id"]);
-                    if (id == buffId)
-                    {
-                        return {
-                            id: id,
-                            name: String(e["name"] == undefined ? "" : e["name"]),
-                            time: int(Number(e["time"] == undefined ? 0 : e["time"]) * 1000),
-                            values: String(e["values"] == undefined ? "" : e["values"])
-                        };
-                    }
-                }
-            }
-            catch (err:Error)
-            {
-            }
-            return null;
-        }
-
-        // F6：本地模拟加一个"加攻击" buff（不走服务端，每按一次加一次）
-        private function simulateAttackBuff():void
-        {
-            if (!_buffScanned)
-            {
-                scanPropBuff();
-            }
-            if (_buffIds.length == 0)
-            {
-                setStatus("propBuff 未找到攻击类 buff（配置未加载？）");
+                zcCloseAttackPanel();
+                zcSetState(ZC_OFF);
+                _zcMsg = "已停止（可随时 Ctrl+F1 再开）";
+                logLine("城池征战已停止（完成 " + _zcRounds + " 轮）");
+                hudUpdate();
                 return;
             }
-            var e:Object = _buffIds[_buffIdx % _buffIds.length];
-            _buffIdx++;
-            // BUFF_TIME_MS 自定义时长；为 0 时退回配置 time，再退回 30 秒
-            var ms:int = BUFF_TIME_MS > 0 ? BUFF_TIME_MS : (int(e.time) > 0 ? int(e.time) : 30000);
-            localAddBuff(e, ATK_MULT, ms, "(" + _buffIdx + "/" + _buffIds.length + ")");
+            zcInstallHooks();
+            _zcOn = true;
+            _zcRounds = 0;
+            _zcDonateFails = 0;
+            _zcGotMatch = false;
+            _zcEnteredRoom = false;
+            _zcSearchEnsureDone = false;
+            _zcChallengeRetried = false;
+            _zcEvaluateAuto = false;
+            _zcLastHeartbeat = getTimer();
+            logLine("城池征战启动：先刷新城池数据…");
+            zcRequestData();
+            zcSetState(ZC_PREP);
+            if (_zcTickId < 0)
+            {
+                _zcTickId = setInterval(zcTick, ZC_TICK_MS);
+            }
+            hudUpdate();
         }
 
-        // 本地模拟调用 BuffControl.addBuff() 加攻击 buff（不走服务端）
-        // mult=1 用配置原值（F4）；mult=ATK_MULT 用自定义倍率（F6）；ms 为持续毫秒；tag 附加到状态消息
-        private function localAddBuff(e:Object, mult:Number, ms:int, tag:String):void
+        private function zcSetState(s:int):void
+        {
+            if (_zcState != s)
+            {
+                logLine("【状态】" + zcStateNameByInt(_zcState) + " → " + zcStateNameByInt(s));
+            }
+            _zcState = s;
+            _zcSince = getTimer();
+            _zcGotMatch = false;
+            _zcEnteredRoom = false;
+            _zcSearchEnsureDone = false;
+            _zcChallengeRetried = false;
+            if (s == ZC_MAINTAIN)
+            {
+                _zcMaintainStep = MT_UPGRADE;
+            }
+            if (s == ZC_OFF)
+            {
+                _zcMsg = "未运行（Ctrl+F1 开启）";
+            }
+        }
+
+        private function zcStateNameByInt(s:int):String
+        {
+            switch (s)
+            {
+                case ZC_PREP: return "刷新数据";
+                case ZC_REPAIR: return "修墙";
+                case ZC_SEARCH: return "匹配";
+                case ZC_CHALLENGE: return "进本";
+                case ZC_FIGHT: return "战斗";
+                case ZC_COOLDOWN: return "冷却";
+                case ZC_RETRY: return "重试等待";
+                case ZC_MAINTAIN: return "仓库维护";
+            }
+            return "未运行";
+        }
+
+        private function zcStateName():String
+        {
+            return zcStateNameByInt(_zcState);
+        }
+
+        private function zcTick():void
+        {
+            if (!_zcOn)
+            {
+                return;
+            }
+            var now:int = getTimer();
+            var inRoom:Boolean = zcIsInRoom();
+
+            // 房间进出沿检测（详细日志）
+            if (inRoom != _zcLastInRoom)
+            {
+                if (inRoom)
+                {
+                    _zcRoomEnterAt = now;
+                    logLine("◈ 检测到进入房间 isInRoom=true（" + (now - _t0) / 1000 + "s）");
+                }
+                else
+                {
+                    _zcRoomExitAt = now;
+                    logLine("◈ 检测到离开房间 isInRoom=false（距进房 "
+                        + (_zcRoomEnterAt > 0 ? (now - _zcRoomEnterAt) / 1000 : -1) + "s）");
+                }
+                _zcLastInRoom = inRoom;
+            }
+
+            // 手动/意外进了别的战斗：等打完
+            if ((_zcState == ZC_PREP || _zcState == ZC_COOLDOWN || _zcState == ZC_RETRY
+                || _zcState == ZC_MAINTAIN) && inRoom)
+            {
+                _zcMsg = "等待当前战斗结束…";
+                zcAutoConfirmEvaluate();
+                return;
+            }
+
+            // 心跳日志（SEARCH/CHALLENGE/FIGHT 每15秒）
+            if (now - _zcLastHeartbeat > ZC_HEARTBEAT_MS)
+            {
+                _zcLastHeartbeat = now;
+                var wareHb:Object = zcWare();
+                logLine("♥ 心跳[" + zcStateName() + "] inRoom=" + inRoom
+                    + " 仓库=" + wareHb.used + "/" + wareHb.cap
+                    + " 耐久=" + zcWallDuration() + "% 轮数=" + _zcRounds);
+            }
+
+            switch (_zcState)
+            {
+                case ZC_PREP:
+                    if (now - _zcSince < ZC_PREP_WAIT)
+                    {
+                        _zcMsg = "刷新城池数据…";
+                        return;
+                    }
+                    var stopp:String = zcCheckStop();
+                    if (stopp)
+                    {
+                        zcStop(stopp);
+                        return;
+                    }
+                    // 仓库满 → 优先升级/捐献腾地方，而不是直接停
+                    var ware:Object = zcWare();
+                    if (ware.full)
+                    {
+                        logLine("仓库已满（" + ware.used + "/" + ware.cap + "）→ 进入维护（升级/捐献）");
+                        zcSetState(ZC_MAINTAIN);
+                        return;
+                    }
+                    if (zcWallDuration() < ZC_WALL_FIX_AT && _zcDonateFails < ZC_DONATE_FAIL_MAX)
+                    {
+                        if (zcStartRepair())
+                        {
+                            zcSetState(ZC_REPAIR);
+                            return;
+                        }
+                    }
+                    if (zcStartSearch())
+                    {
+                        zcSetState(ZC_SEARCH);
+                        logLine("已打开征战界面（耐久 " + zcWallDuration()
+                            + "%，肉块 " + zcAttackFood() + "，仓库 " + ware.used + "/" + ware.cap + "）");
+                    }
+                    else
+                    {
+                        zcStop("打开征战界面失败（openMainPanel 未弹出面板）");
+                    }
+                    break;
+
+                case ZC_MAINTAIN:
+                    zcMaintainTick(now);
+                    break;
+
+                case ZC_REPAIR:
+                    if (_zcDonateRet != -9999)
+                    {
+                        var ret:int = _zcDonateRet;
+                        _zcDonateRet = -9999;
+                        if (ret == 1)
+                        {
+                            _zcDonateFails = 0;
+                            logLine("✓ 城墙维修成功（回包=1），复查耐久…");
+                        }
+                        else
+                        {
+                            _zcDonateFails++;
+                            logLine("✗ 城墙维修失败，回包=" + ret
+                                + (_zcDonateFails >= ZC_DONATE_FAIL_MAX ? "（已达上限，不再自动维修）" : ""));
+                        }
+                        zcSetState(ZC_PREP);
+                        return;
+                    }
+                    if (now - _zcSince > ZC_REPAIR_WAIT)
+                    {
+                        _zcDonateFails++;
+                        logLine("✗ 维修城墙无回包（等待超时），失败 " + _zcDonateFails + " 次");
+                        zcSetState(ZC_PREP);
+                    }
+                    break;
+
+                case ZC_SEARCH:
+                    // 自动确认结算面板（防止残留）
+                    zcAutoConfirmEvaluate();
+                    // 进本按钮兜底：匹配5秒无果且面板在，点一次「继续寻找」
+                    if (!_zcSearchEnsureDone && !_zcGotMatch
+                        && now - _zcSince > ZC_SEARCH_ENSURE_CLICK)
+                    {
+                        _zcSearchEnsureDone = true;
+                        if (zcClickAttackBtn("fla_btnContinue"))
+                        {
+                            logLine("匹配5秒无30509回包 → 已兜底点击「继续寻找」");
+                        }
+                        else
+                        {
+                            var pChk:* = zcFindAttackPanel();
+                            logLine("匹配5秒无回包且找不到继续寻找按钮（面板" +
+                                (pChk ? "在但按钮不可点" : "不在）") + "）");
+                        }
+                    }
+                    if (_zcGotMatch)
+                    {
+                        var myId:int = zcMyId();
+                        if (_zcMatchPid != myId)
+                        {
+                            zcDoChallenge();
+                            logLine("✓ 匹配成功（城主id=" + _zcMatchPid + "，我的id=" + myId + "）→ 自动挑战");
+                        }
+                        else
+                        {
+                            logLine("✓ 匹配到自己的城池（id=" + _zcMatchPid + "），游戏自动进本");
+                        }
+                        zcSetState(ZC_CHALLENGE);
+                        return;
+                    }
+                    if (now - _zcSince > ZC_SEARCH_TIMEOUT)
+                    {
+                        logLine("✗ 匹配超时（" + (ZC_SEARCH_TIMEOUT / 1000) + "秒）→ 关面板重试");
+                        zcCloseAttackPanel();
+                        zcSetState(ZC_RETRY);
+                    }
+                    break;
+
+                case ZC_CHALLENGE:
+                    zcAutoConfirmEvaluate();
+                    if (inRoom)
+                    {
+                        zcSetState(ZC_FIGHT);
+                        _zcEnteredRoom = true;
+                        _zcSince = now;
+                        logLine("✓ 已进入征战副本 " + ZC_PASS_ID + "，开始自动战斗（自动放技能）");
+                        return;
+                    }
+                    if (now - _zcSince > ZC_CHALLENGE_TIMEOUT)
+                    {
+                        if (!_zcChallengeRetried)
+                        {
+                            _zcChallengeRetried = true;
+                            logLine("✗ 进本超时（" + (ZC_CHALLENGE_TIMEOUT / 1000)
+                                + "秒）→ 再发一次挑战请求");
+                            zcDoChallenge();
+                            _zcSince = now;
+                        }
+                        else
+                        {
+                            logLine("✗ 进本二次超时 → 关面板重试");
+                            zcCloseAttackPanel();
+                            zcSetState(ZC_RETRY);
+                        }
+                    }
+                    break;
+
+                case ZC_FIGHT:
+                    // 自动确认「获得战斗奖励」面板
+                    if (zcAutoConfirmEvaluate())
+                    {
+                        if (!_zcEvaluateAuto)
+                        {
+                            _zcEvaluateAuto = true;
+                            logLine("✓ 已自动点击结算确认按钮");
+                        }
+                    }
+                    // 自动放技能
+                    if (now - _zcSkillLast >= ZC_SKILL_INTERVAL_MS)
+                    {
+                        _zcSkillLast = now;
+                        zcCastSkills();
+                    }
+                    if (!inRoom)
+                    {
+                        _zcRounds++;
+                        _zcEvaluateAuto = false;
+                        var ware2:Object = zcWare();
+                        logLine("══ 第 " + _zcRounds + " 轮结束　仓库 " + ware2.used + "/" + ware2.cap
+                            + (ware2.full ? "（已满→将维护）" : "") + " ══");
+                        zcSetState(ZC_COOLDOWN);
+                        return;
+                    }
+                    if (now - _zcSince > ZC_FIGHT_TIMEOUT)
+                    {
+                        logLine("✗ 战斗超时（" + (ZC_FIGHT_TIMEOUT / 60000) + "分钟）→ 强制离开副本");
+                        zcLeaveInstance();
+                        zcSetState(ZC_COOLDOWN);
+                    }
+                    break;
+
+                case ZC_COOLDOWN:
+                    zcAutoConfirmEvaluate();
+                    if (inRoom)
+                    {
+                        return;
+                    }
+                    // 等加载动画/结算完全退出再开下一轮
+                    if (now - _zcSince >= ZC_COOLDOWN_WAIT)
+                    {
+                        logLine("冷却结束，刷新数据准备下一轮");
+                        zcRequestData();
+                        zcSetState(ZC_PREP);
+                    }
+                    else
+                    {
+                        _zcMsg = "等待结算/加载完成…（" + (ZC_COOLDOWN_WAIT - (now - _zcSince)) / 1000 + "s）";
+                    }
+                    break;
+
+                case ZC_RETRY:
+                    if (now - _zcSince >= ZC_RETRY_WAIT)
+                    {
+                        logLine("重试等待结束，刷新数据");
+                        zcRequestData();
+                        zcSetState(ZC_PREP);
+                    }
+                    break;
+            }
+        }
+
+        // ===== 仓库维护：升级建筑 → 捐献神军营 =====
+        private function zcMaintainTick(now:int):void
+        {
+            var ware:Object;
+            switch (_zcMaintainStep)
+            {
+                case MT_UPGRADE:
+                    logLine("── 维护步骤1/4：尝试升级建筑 ──");
+                    logLine(zcTryUpgradeBuildings());
+                    _zcMaintainStep = MT_WAIT_UPGRADE;
+                    _zcSince = now;
+                    break;
+                case MT_WAIT_UPGRADE:
+                    if (now - _zcSince < ZC_MAINTAIN_UPGRADE_WAIT)
+                    {
+                        _zcMsg = "等待升级回包…";
+                        return;
+                    }
+                    ware = zcWare();
+                    logLine("升级后仓库 " + ware.used + "/" + ware.cap + (ware.full ? "（仍满）" : "（已腾出空间✓）"));
+                    if (!ware.full)
+                    {
+                        logLine("维护完成，继续征战");
+                        zcSetState(ZC_PREP);
+                        return;
+                    }
+                    _zcMaintainStep = MT_DONATE;
+                    break;
+                case MT_DONATE:
+                    logLine("── 维护步骤2/4：尝试神军营捐献 ──");
+                    logLine(zcTryGodCampDonate());
+                    _zcMaintainStep = MT_WAIT_DONATE;
+                    _zcSince = now;
+                    break;
+                case MT_WAIT_DONATE:
+                    if (now - _zcSince < ZC_MAINTAIN_DONATE_WAIT)
+                    {
+                        _zcMsg = "等待捐献回包…";
+                        return;
+                    }
+                    ware = zcWare();
+                    logLine("捐献后仓库 " + ware.used + "/" + ware.cap + (ware.full ? "（仍满）" : "（已腾出空间✓）"));
+                    if (!ware.full)
+                    {
+                        logLine("维护完成，继续征战");
+                        zcSetState(ZC_PREP);
+                        return;
+                    }
+                    _zcMaintainStep = MT_FINAL;
+                    break;
+                case MT_FINAL:
+                    logLine("✗ 仓库仍满：升级与捐献都无法腾出空间 → 停止征战");
+                    zcStop("仓库已满且无法通过升级/捐献腾出空间，请手动处理");
+                    break;
+            }
+        }
+
+        // 优先主城(1)/仓库(4)；都到25级后升产粮(3)/采石(2)
+        private function zcTryUpgradeBuildings():String
+        {
+            try
+            {
+                var kdcI:* = zcKdc();
+                var km:* = def("func.kingdom.KingdomModule");
+                if (!kdcI || !km)
+                {
+                    return "升级模块未加载";
+                }
+                var order:Array = [1, 4];
+                var lvHome:int = int(kdcI["getBuildingLevel"](1));
+                var lvStore:int = int(kdcI["getBuildingLevel"](4));
+                if (lvHome >= ZC_BUILDING_MAX && lvStore >= ZC_BUILDING_MAX)
+                {
+                    order = [3, 2];
+                    logLine("主城/仓库已满" + ZC_BUILDING_MAX + "级，改为升产粮坊(3)/采石场(2)"
+                        + "（当前 产粮=" + int(kdcI["getBuildingLevel"](3))
+                        + " 采石=" + int(kdcI["getBuildingLevel"](2)) + "）");
+                }
+                else
+                {
+                    logLine("升级优先级：主城(Lv" + lvHome + ")/仓库(Lv" + lvStore + ")");
+                }
+                var names:Object = { 1: "主城", 2: "采石场", 3: "产粮坊", 4: "仓库" };
+                var results:Array = [];
+                for (var i:int = 0; i < order.length; i++)
+                {
+                    var bid:int = int(order[i]);
+                    var lv:int = int(kdcI["getBuildingLevel"](bid));
+                    if (lv >= ZC_BUILDING_MAX)
+                    {
+                        results.push(names[bid] + "已满" + ZC_BUILDING_MAX + "级");
+                        continue;
+                    }
+                    var code:int = int(kdcI["checkCanLevelUp"](bid));
+                    if (code == 0)
+                    {
+                        var ok:Boolean = Boolean(km["getInstance"]()["requestLevelUp"](bid));
+                        results.push(names[bid] + " Lv" + lv + "→" + (lv + 1) + (ok ? " 已发升级" : " 发送失败"));
+                    }
+                    else
+                    {
+                        results.push(names[bid] + " Lv" + lv + " 不可升级(code=" + code + ")");
+                    }
+                }
+                return "升级结果：" + results.join("；");
+            }
+            catch (err:Error)
+            {
+                return "升级异常：" + err.message;
+            }
+            return "升级异常：未知";
+        }
+
+        // 捐献多余石料/肉块给神军营（1贡献=1石/肉，神军石1=2000贡献，日上限5000）
+        private function zcTryGodCampDonate():String
+        {
+            try
+            {
+                var gc:* = def("func.barracks.godCamp.GodCampControl");
+                var gs:* = def("func.barracks.protocal.GodCampSend");
+                var kdcI:* = zcKdc();
+                if (!gc || !gs || !kdcI)
+                {
+                    return "神军营模块未加载（未加入军营则无法捐献）";
+                }
+                var funcData:* = gc["getInstance"]()["godCampFuncData"];
+                if (!funcData)
+                {
+                    return "未查询到军营数据（可能未加入神军营）";
+                }
+                var member:* = funcData["myMemberData"];
+                if (!member)
+                {
+                    return "军营成员数据未加载";
+                }
+                var donateToday:int = int(member["donateToday"]);
+                var remain:int = ZC_GODCAMP_DAILY - donateToday;
+                if (remain <= 0)
+                {
+                    return "今日贡献已达上限（" + donateToday + "/" + ZC_GODCAMP_DAILY + "）";
+                }
+                var stone:int = int(kdcI["getRealResNumByType"](33));
+                var food:int = int(kdcI["getRealResNumByType"](34));
+                var god:int = int(kdcI["getRealResNumByType"](36));
+                var ware:Object = zcWare();
+                var freeNeeded:int = int(ware.used) - int(ware.cap) + 600;
+                if (freeNeeded < 100)
+                {
+                    freeNeeded = 100;
+                }
+                // 保留最低肉块（征战还要用）
+                var foodAvail:int = food - ZC_DONATE_KEEP_FOOD;
+                if (foodAvail < 0)
+                {
+                    foodAvail = 0;
+                }
+                var n33:int = Math.min(stone, freeNeeded, remain);
+                var n34:int = Math.min(foodAvail, freeNeeded - n33, remain - n33);
+                if (n33 < 1 && n34 < 1)
+                {
+                    return "无可捐献（石=" + stone + " 肉=" + food + " 剩余贡献额度=" + remain + "）";
+                }
+                gs["request_barracks_donate"](n33, n34, 0);
+                return "已发捐献：石料" + n33 + " 肉块" + n34
+                    + "（今日贡献 " + donateToday + " + " + (n33 + n34) + "，额度余 " + (remain - n33 - n34) + "）";
+            }
+            catch (err:Error)
+            {
+                return "捐献异常：" + err.message;
+            }
+            return "捐献异常：未知";
+        }
+
+        // ===== 战斗内自动放技能（模拟按键，走游戏全部校验）=====
+        private function zcCastSkills():void
+        {
+            try
+            {
+                var kc:* = def("control.KeyControl");
+                if (!kc)
+                {
+                    return;
+                }
+                var keys:Array = [
+                    int(kc["gAttack_Code"]),
+                    int(kc["gAttack_1Code"]),
+                    int(kc["gAttack_2Code"]),
+                    int(kc["gAttack_3Code"]),
+                    int(kc["gAttack_4Code"]),
+                    int(kc["gAttack_5Code"]),
+                    int(kc["gAttack_6Code"])
+                ];
+                var casted:int = 0;
+                for (var i:int = 0; i < keys.length; i++)
+                {
+                    var k:int = int(keys[i]);
+                    if (k > 0)
+                    {
+                        kc["doKeyDown"](k);
+                        kc["doKeyUp"](k);
+                        casted++;
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        // ===== 自动确认「获得战斗奖励」结算面板 =====
+        private function zcAutoConfirmEvaluate():Boolean
+        {
+            try
+            {
+                var cls:* = def("func.kingdom.kingdomAttack.KingdomAttackEvaluate");
+                if (!cls || !stage)
+                {
+                    return false;
+                }
+                var p:* = zcFindChild(stage, cls);
+                if (!p)
+                {
+                    return false;
+                }
+                // 优先找确认按钮 fla_btnClose 派发点击（等效 onConfirmClick → leaveInstance）
+                var btn:* = zcFindChildByName(p as DisplayObjectContainer, "fla_btnClose");
+                if (btn)
+                {
+                    btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                    return true;
+                }
+                // 兜底：windowClose + 自己发 leaveInstance
+                logLine("结算面板在但找不到确认按钮 → windowClose+leaveInstance 兜底");
+                try
+                {
+                    p["windowClose"]();
+                }
+                catch (e1:Error)
+                {
+                }
+                zcLeaveInstance();
+                return true;
+            }
+            catch (err:Error)
+            {
+            }
+            return false;
+        }
+
+        // ===== 停止条件（仓库满不再直接停，改走维护）=====
+        private function zcCheckStop():String
         {
             try
             {
@@ -393,230 +890,78 @@ package
                 var me:* = gdc ? gdc["me"] : null;
                 if (!me)
                 {
-                    setStatus("未取到 GameData.me（未进入游戏）");
-                    return;
+                    return "未进入游戏";
                 }
-                var myId:int = int(gdc["g_id"]);
-                var base:int = int(me["physicsAttack"]);
-                var fx:Object = parseAtkEffect(String(e.values));
-                // ADD 加成先加上再乘倍率（F4 时 mult=1，即配置原值）
-                var newAtk:int = int((base + fx.add) * mult);
-                if (newAtk <= base)
+                if (int(me["country"]) == 0)
                 {
-                    newAtk = fx.add > 0 ? base + fx.add : base + int(mult > 1 ? mult : 100);
+                    return "未加入国家（请先点主城选择国家）";
                 }
-                var delta:int = newAtk - base;
-                var bc:* = def("control.buff.BuffControl");
-                if (!bc)
+                try
                 {
-                    setStatus("找不到 control.buff.BuffControl");
-                    return;
+                    var sm:* = def("data.soul.SoulModel");
+                    var sid:int = int(sm["getInstance"]()["getCurSoulId"]());
+                    var soul:* = sm["getInstance"]()["getSoul"](sid);
+                    if (soul && soul["ball"]
+                        && (Boolean(soul["ball"]["stagePayOver"]) || Boolean(soul["ball"]["veteranOver"])))
+                    {
+                        return "出战武魂已过期，请续期后再征战";
+                    }
                 }
-                // addBuff(buffId, roleId, effectPropertyID, effectValue, time, senderId, changeValue, skinId)
-                // effectPropertyID 7 = 物理攻击（PropertyUtils / BuffChangePropertyForever 的 case 3）
-                bc["getInstance"]()["addBuff"](int(e.id), myId, fx.propId, delta, ms, 0, 0, 0);
-                // BuffChangeProperty/Forever 只刷新 UI，属性靠服务端回包；这里补上属性同步，模拟服务端 push
-                me["physicsAttack"] = newAtk;
-                var rim:* = def("ui.profile.RoleInfoManager");
-                if (rim)
+                catch (e1:Error)
                 {
-                    rim["updateRole"](me);
                 }
-                setStatus("本地模拟加 buff " + e.id + "「" + e.name + "」攻击 " + base + "→" + newAtk
-                    + "（×" + mult + "，" + (ms / 60000) + "分钟）" + tag);
-                watchBuff(int(e.id));
+                var kdcI:* = zcKdc();
+                if (!kdcI)
+                {
+                    return "城池数据未加载（请先进一次城池）";
+                }
+                var food:int = int(kdcI["getRealResNumByType"](34));
+                var need:int = zcAttackFood();
+                if (food < need)
+                {
+                    return "征战所需肉块不足（" + food + "/" + need + "），请自行补充后再开";
+                }
             }
             catch (err:Error)
             {
-                setStatus("模拟加 buff 失败：" + err.message);
+                return "检查失败：" + err.message;
             }
+            return null;
         }
 
-        // 解析 buff 配置 values："ADD,ATK,100;MUL,ATK,0.1" 或纯数字 "100"
-        private function parseAtkEffect(raw:String):Object
+        // ===== 数据辅助 =====
+        private function zcWare():Object
         {
-            var o:Object = { add: 0, mul: 0, propId: 7, ok: false };
-            if (!raw)
+            var o:Object = { used: 0, cap: 0, full: false, ok: false };
+            try
             {
-                return o;
+                var kdcI:* = zcKdc();
+                if (!kdcI)
+                {
+                    return o;
+                }
+                var stone:int = int(kdcI["getRealResNumByType"](33));
+                var food:int = int(kdcI["getRealResNumByType"](34));
+                var bar:int = int(kdcI["getRealResNumByType"](36));
+                var store:* = kdcI["getBuildingData"](4);
+                var cap:int = store ? int(store["currentStorage"]) : 0;
+                o.used = stone + food + bar;
+                o.cap = cap;
+                o.full = cap > 0 && int(o.used) >= cap;
+                o.ok = cap > 0;
             }
-            var segs:Array = raw.split(";");
-            for (var i:int = 0; i < segs.length; i++)
+            catch (err:Error)
             {
-                var p:Array = String(segs[i]).split(",");
-                if (p.length < 1 || String(p[0]).length == 0)
-                {
-                    continue;
-                }
-                if (isNaN(Number(p[0])))
-                {
-                    // 属性词条：OP,ATTR,value
-                    var op:String = String(p[0]).toUpperCase();
-                    var at:String = p.length > 1 ? String(p[1]).toUpperCase() : "";
-                    if (at.indexOf("ATK") < 0)
-                    {
-                        continue;
-                    }
-                    if (p.length < 3 || isNaN(Number(p[2])))
-                    {
-                        continue;
-                    }
-                    o.propId = at.indexOf("MAT") == 0 ? 6 : 7;
-                    if (op == "ADD")
-                    {
-                        o.add += int(Number(p[2]));
-                    }
-                    else if (op == "MUL")
-                    {
-                        o.mul += Number(p[2]);
-                    }
-                    o.ok = true;
-                }
-                else if (!o.ok)
-                {
-                    // 纯数字型 values（buffType 15/18-22 等走 parseToIntArray）
-                    o.add = int(Number(p[0]));
-                    o.ok = o.add != 0;
-                }
-            }
-            if (!o.ok && o.add == 0 && o.mul == 0)
-            {
-                o.add = 100;
             }
             return o;
         }
 
-        // Shift+F6：只请求服务端加一个"加攻击" buff（PT_PLUG_IN_ADD_BUFF = 1321）
-        // 不做本地模拟 → 容器里出现该 buff 就证明是服务端加的
-        private function requestAttackBuff():void
-        {
-            hookTrace();
-            if (!_buffScanned)
-            {
-                scanPropBuff();
-            }
-            if (_buffIds.length == 0)
-            {
-                setStatus("propBuff 未找到攻击类 buff（配置未加载？）");
-                return;
-            }
-            var e:Object = _buffIds[_buffIdx % _buffIds.length];
-            _buffIdx++;
-            requestServerBuff(int(e.id));
-            setStatus("Shift+F6 请求服务端 buff " + e.id + "「" + e.name + "」(" + _buffIdx + "/" + _buffIds.length + ") 房间=" + inRoom());
-            watchBuff(int(e.id));
-        }
-
-        // 向服务端请求加 buff（1321）并轮询服务端是否真的加了（1322回包 / 1297推送 / 1298加buff推送）
-        private function requestServerBuff(buffId:int):void
-        {
-            hookTrace();
-            try
-            {
-                var send:* = def("net.protocol.fight.Send");
-                if (!send)
-                {
-                    setStatus("找不到 net.protocol.fight.Send");
-                    return;
-                }
-                _saw1322 = false;
-                _saw1297 = false;
-                _saw1298 = false;
-                _sawUnknown = [];
-                _sawThrow = false;
-                _spyCount = 0;
-                _lastSendId = buffId;
-                _sentAt = getTimer();
-                hookReply();
-                hookThrow();
-                send["plug_in_add_buff"](buffId);
-                setStatus("已发1321 buffId=" + buffId + " 房间=" + inRoom() + "　等服务端回包…");
-                awaitServerReply(buffId);
-            }
-            catch (err:Error)
-            {
-                setStatus("发送失败：" + err.message);
-            }
-        }
-
-        // 轮询服务端是否接受（500ms × 10 次 = 5 秒）
-        private function awaitServerReply(buffId:int):void
-        {
-            if (_awaitPoll >= 0)
-            {
-                clearInterval(_awaitPoll);
-            }
-            _awaitId = buffId;
-            _awaitTries = 0;
-            _awaitPoll = setInterval(checkServerReply, 500);
-        }
-
-        private function checkServerReply():void
-        {
-            _awaitTries++;
-            if (_saw1322 || _saw1297 || _saw1298)
-            {
-                stopAwait();
-                var src:String = _saw1298 ? "1298加buff推送" : (_saw1322 ? "1322回包" : "1297推送");
-                setStatus("服务端已接受 buff " + _awaitId + "（" + src + "）→ 伤害由服务端计算，攻击力真实生效");
-                if (_shown)
-                {
-                    refresh();
-                }
-                return;
-            }
-            if (_awaitTries >= 10)
-            {
-                stopAwait();
-                setStatus("服务端无响应：1321 没回 1322/1297/1298（GM接口未开放？）→ 伤害不会变，仅本地面板属性已改"
-                    + " | 房间=" + inRoom()
-                    + (_sawUnknown.length > 0 ? " | 未注册协议=" + _sawUnknown.join("/") : ""));
-            }
-        }
-
-        private function stopAwait():void
-        {
-            if (_awaitPoll >= 0)
-            {
-                clearInterval(_awaitPoll);
-                _awaitPoll = -1;
-            }
-            _awaitId = -1;
-        }
-
-        private function inRoom():String
+        private function zcKdc():*
         {
             try
             {
-                var rc:* = def("control.room.RoomControl");
-                if (!rc)
-                {
-                    return "?";
-                }
-                return rc["getInstance"]()["isInRoom"] ? "是" : "否";
-            }
-            catch (err:Error)
-            {
-            }
-            return "?";
-        }
-
-        // 取 propBuff 配置表（资源未加载时返回 null）
-        private function getBuffCfg():*
-        {
-            try
-            {
-                var g:* = def("cfg.Global");
-                if (!g)
-                {
-                    return null;
-                }
-                var rm:* = g["g_ResourcesManager"];
-                if (!rm)
-                {
-                    return null;
-                }
-                return rm["getResXMLObject"]("propBuff");
+                var kdc:* = def("func.kingdom.data.KingdomDataControl");
+                return kdc ? kdc["getInstance"]() : null;
             }
             catch (err:Error)
             {
@@ -624,209 +969,2344 @@ package
             return null;
         }
 
-        // F8：全量扫描 propBuff，所有 buff 进 _allBuffs
-        private function scanAllBuffs():void
-        {
-            var cfg:* = getBuffCfg();
-            if (!cfg)
-            {
-                setStatus("propBuff 配置未加载（需先载入游戏）");
-                return;
-            }
-            _allBuffs = [];
-            for (var k:String in cfg)
-            {
-                var e:* = cfg[k];
-                if (!e)
-                {
-                    continue;
-                }
-                _allBuffs.push({
-                    id: int(e["id"] == undefined ? int(k) : e["id"]),
-                    type: int(e["buffType"]),
-                    name: String(e["name"] == undefined ? "" : e["name"]),
-                    desc: String(e["Desc"] == undefined ? "" : e["Desc"]),
-                    time: int(Number(e["time"] == undefined ? 0 : e["time"]) * 1000),
-                    values: String(e["values"] == undefined ? "" : e["values"])
-                });
-            }
-            _allBuffs.sortOn("id", Array.NUMERIC);
-        }
-
-        // 扫描 propBuff 配置，挑出"名字/描述/values 含攻击"且为属性增益类型的 buff
-        private function scanPropBuff():void
+        private function zcWall():*
         {
             try
             {
-                var cfg:* = getBuffCfg();
-                if (!cfg)
+                var kdcI:* = zcKdc();
+                return kdcI ? kdcI["getBuildingData"](6) : null;
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        private function zcWallDuration():int
+        {
+            var w:* = zcWall();
+            return w ? int(w["duration"]) : -1;
+        }
+
+        private function zcAttackFood():int
+        {
+            var w:* = zcWall();
+            return w ? int(int(w["level"]) * 20) : 0;
+        }
+
+        private function zcMyId():int
+        {
+            try
+            {
+                var gdc:* = def("data.GameData");
+                return gdc ? int(gdc["g_id"]) : 0;
+            }
+            catch (err:Error)
+            {
+            }
+            return 0;
+        }
+
+        private function zcIsInRoom():Boolean
+        {
+            try
+            {
+                var rc:* = def("control.room.RoomControl");
+                return rc ? Boolean(rc["getInstance"]()["isInRoom"]) : false;
+            }
+            catch (err:Error)
+            {
+            }
+            return false;
+        }
+
+        private function zcRequestData():void
+        {
+            try
+            {
+                var ks:* = def("net.protocol.kingdom.KingdomSend");
+                if (ks)
+                {
+                    ks["requestAllData"](zcMyId());
+                    logLine("已请求城池全量数据(30466)");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("请求城池数据失败：" + err.message);
+            }
+        }
+
+        // 等同点城池底部「征战」；先关一遍面板重置 m_isInLife，否则第二轮不会自动 startSearch
+        private function zcStartSearch():Boolean
+        {
+            try
+            {
+                var hadPanel:Boolean = zcFindAttackPanel() != null;
+                zcCloseAttackPanel();
+                if (hadPanel)
+                {
+                    logLine("开战前面板已存在 → 先 windowClose 重置 m_isInLife");
+                }
+                var kac:* = def("func.kingdom.kingdomAttack.KingdomAttackControl");
+                if (!kac)
+                {
+                    return false;
+                }
+                kac["getInstance"]()["openMainPanel"]();
+                return true;
+            }
+            catch (err:Error)
+            {
+                logLine("打开征战界面异常：" + err.message);
+                return false;
+            }
+            return false;
+        }
+
+        private function zcDoChallenge():void
+        {
+            try
+            {
+                var rc:* = def("control.room.RoomControl");
+                if (rc)
+                {
+                    rc["getInstance"]()["requestAccessToOnePass"](ZC_PASS_ID);
+                    logLine("已发 requestAccessToOnePass(" + ZC_PASS_ID + ")");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("发起挑战失败：" + err.message);
+            }
+        }
+
+        private function zcLeaveInstance():void
+        {
+            try
+            {
+                var send:* = def("net.protocol.map.Send");
+                if (send)
+                {
+                    send["leaveInstance"]();
+                    logLine("已发 leaveInstance 离开副本");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("离开副本失败：" + err.message);
+            }
+        }
+
+        private function zcStartRepair():Boolean
+        {
+            try
+            {
+                var wall:* = zcWall();
+                var kdcI:* = zcKdc();
+                if (!wall || !kdcI)
+                {
+                    return false;
+                }
+                var dur:int = int(wall["duration"]);
+                var stone:int = int(kdcI["getRealResNumByType"](33));
+                if (stone < 10)
+                {
+                    logLine("城墙耐久 " + dur + "% 需维修，但石料不足（" + stone + "），跳过");
+                    return false;
+                }
+                var per10:int = 0;
+                try
+                {
+                    var kwc:* = def("func.kingdom.data.KingdomWallConfigData");
+                    var item:* = kwc["getInstance"]()["getItem"](int(wall["level"]));
+                    per10 = item ? int(item["durationPer10"]) : 0;
+                }
+                catch (e1:Error)
+                {
+                }
+                if (per10 <= 0)
+                {
+                    per10 = 5;
+                }
+                var need:int = Math.ceil((100 - dur) / per10) * 10;
+                var donateNum:int = need;
+                if (donateNum > stone)
+                {
+                    donateNum = int(stone / 10) * 10;
+                }
+                if (donateNum < 10)
+                {
+                    return false;
+                }
+                var ks:* = def("net.protocol.kingdom.KingdomSend");
+                if (!ks)
+                {
+                    return false;
+                }
+                _zcDonateRet = -9999;
+                ks["requestUnifyDonate"](donateNum);
+                logLine("自动维修城墙：耐久 " + dur + "% → 捐赠石料 " + donateNum
+                    + "（约 +" + int(donateNum / 10 * per10) + "%）");
+                return true;
+            }
+            catch (err:Error)
+            {
+                logLine("维修城墙异常：" + err.message);
+                return false;
+            }
+            return false;
+        }
+
+        private function zcStop(msg:String):void
+        {
+            _zcOn = false;
+            if (_zcTickId >= 0)
+            {
+                clearInterval(_zcTickId);
+                _zcTickId = -1;
+            }
+            zcCloseAttackPanel();
+            zcSetState(ZC_OFF);
+            _zcMsg = "已停止：" + msg;
+            logLine("城池征战停止：" + msg);
+        }
+
+        // ===== Ctrl+F2 天命兽剧情副本 =====
+        // 流程：PREP(体力/能量维护) → MAP(开天命兽图) → SELECT(取下一个剧情id)
+        //       → ENTER(requestAccessToOnePass+进本) → LOADING → FIGHT(蓄力I/CD跑位/走向传送门)
+        //       → EVALUATE(点快进) → REWARD(抽牌+确定) → EXIT(leaveInstance) → 循环
+        // 能量满(nowExp>=maxExp) → GP升备选武魂；体力不足 → 吃活力果
+        private function toggleTM():void
+        {
+            if (_tmOn)
+            {
+                _tmOn = false;
+                if (_tmTickId >= 0)
+                {
+                    clearInterval(_tmTickId);
+                    _tmTickId = -1;
+                }
+                tmReleaseMove();
+                tmSetState(TM_OFF);
+                _tmMsg = "已停止（Ctrl+F2 再开）";
+                logLine("天命兽剧情已停止（完成 " + _tmRounds + " 次）");
+                hudUpdate();
+                return;
+            }
+            // 与城池征战互斥
+            if (_zcOn)
+            {
+                logLine("城池征战运行中，先 Ctrl+F1 关闭再开天命兽");
+                return;
+            }
+            tmInstallHooks();
+            _tmOn = true;
+            _tmRounds = 0;
+            _tmDungeonIdx = 0;
+            _tmDungeonList = [];
+            _tmDungeonInfoList = [];
+            _tmDungeonNames = [];
+            _tmDungeonClears = 0;
+            _tmReviveClicked = false;
+            _tmStage = 0;
+            _tmChargeCount = 0;
+            _tmCharging = false;
+            _tmAiSent = false;
+            _tmRewardHandled = false;
+            _tmEvalHandled = false;
+            _tmGpBusy = false;
+            _tmDiscoverTried = false;
+            _tmHeartbeat = getTimer();
+            _tmLastInRoom = zcIsInRoom();
+            logLine("天命兽剧情启动：先检查体力/能量…");
+            tmSetState(TM_PREP);
+            if (_tmTickId < 0)
+            {
+                _tmTickId = setInterval(tmTick, TM_TICK_MS);
+            }
+            hudUpdate();
+        }
+
+        private function tmStop(msg:String):void
+        {
+            _tmOn = false;
+            if (_tmTickId >= 0)
+            {
+                clearInterval(_tmTickId);
+                _tmTickId = -1;
+            }
+            tmReleaseMove();
+            tmSetState(TM_OFF);
+            _tmMsg = "已停止：" + msg;
+            logLine("天命兽剧情停止：" + msg);
+        }
+
+        private function tmSetState(s:int):void
+        {
+            if (_tmState != s)
+            {
+                logLine("【天命】" + tmStateNameByInt(_tmState) + " → " + tmStateNameByInt(s));
+            }
+            _tmState = s;
+            _tmSince = getTimer();
+            if (s == TM_FIGHT)
+            {
+                _tmStage = 1;
+                _tmAiSent = false;
+                _tmCharging = false;
+                _tmChargeCount = 0;
+                _tmEvalHandled = false;
+                _tmRewardHandled = false;
+                _tmPortalId = -1;
+                _tmStageEnterAt = getTimer();
+            }
+            if (s == TM_OFF)
+            {
+                _tmMsg = "未运行（Ctrl+F2 开启）";
+            }
+        }
+
+        private function tmStateNameByInt(s:int):String
+        {
+            switch (s)
+            {
+                case TM_PREP: return "准备";
+                case TM_MAP: return "开地图";
+                case TM_SELECT: return "选副本";
+                case TM_ENTER: return "进本";
+                case TM_LOADING: return "加载";
+                case TM_FIGHT: return "战斗";
+                case TM_EVALUATE: return "评价";
+                case TM_REWARD: return "抽牌";
+                case TM_EXIT: return "退出";
+                case TM_GP: return "GP升级";
+                case TM_RETRY: return "重试";
+                case TM_CLOSE_POPUP: return "关弹窗";
+            }
+            return "未运行";
+        }
+
+        private function tmTick():void
+        {
+            // 无论 TM 是否开启，都周期性关闭断线重连等 BasicPrompt 弹窗
+            if (tmConfirmBasicPrompt())
+            {
+                logLine("已自动关闭 BasicPrompt 弹窗（断线重连/系统提示）");
+            }
+            if (!_tmOn)
+            {
+                return;
+            }
+            var now:int = getTimer();
+            var inRoom:Boolean = zcIsInRoom();
+
+            // 房间沿检测
+            if (inRoom != _tmLastInRoom)
+            {
+                logLine("◈ 天命 isInRoom=" + inRoom + (inRoom ? "（进房）" : "（离房）"));
+                _tmLastInRoom = inRoom;
+            }
+
+            // 任何状态下检测并关闭解放/魂力弹窗
+            if (_tmState != TM_CLOSE_POPUP && _tmState != TM_GP)
+            {
+                if (tmCloseSoulPopups())
+                {
+                    logLine("检测到武魂解放弹窗 → 已关闭");
+                }
+            }
+
+            // 死亡复活面板（PanelSOS）处理：有复活币直接复活，无币判本场失败
+            if (inRoom && tmHandleDeath(now))
+            {
+                return;
+            }
+
+            // 心跳
+            if (now - _tmHeartbeat > 15000)
+            {
+                _tmHeartbeat = now;
+                logLine("♥ 天命心跳[" + tmStateNameByInt(_tmState) + "] inRoom=" + inRoom
+                    + " 体力=" + tmVit() + "/" + tmMaxVit()
+                    + " 能量=" + tmEnergy() + "/" + tmMaxEnergy()
+                    + " 副本#" + (_tmDungeonIdx + 1) + "/" + Math.max(_tmDungeonList.length, 1)
+                    + " 本副本=" + _tmDungeonClears + "/" + TM_CLEARS_PER_DUNGEON
+                    + " 关卡=" + _tmStage + " 完成=" + _tmRounds);
+            }
+
+            switch (_tmState)
+            {
+                case TM_PREP:
+                    tmPrepTick(now, inRoom);
+                    break;
+                case TM_MAP:
+                    tmMapTick(now);
+                    break;
+                case TM_SELECT:
+                    tmSelectTick(now);
+                    break;
+                case TM_ENTER:
+                    tmEnterTick(now, inRoom);
+                    break;
+                case TM_LOADING:
+                    tmLoadingTick(now, inRoom);
+                    break;
+                case TM_FIGHT:
+                    tmFightTick(now, inRoom);
+                    break;
+                case TM_EVALUATE:
+                    tmEvaluateTick(now, inRoom);
+                    break;
+                case TM_REWARD:
+                    tmRewardTick(now, inRoom);
+                    break;
+                case TM_EXIT:
+                    tmExitTick(now, inRoom);
+                    break;
+                case TM_GP:
+                    tmGpTick(now, inRoom);
+                    break;
+                case TM_RETRY:
+                    if (now - _tmSince >= TM_RETRY_WAIT)
+                    {
+                        logLine("天命重试等待结束");
+                        tmSetState(TM_PREP);
+                    }
+                    break;
+            }
+        }
+
+        // ===== PREP：体力/能量维护后进入地图 =====
+        private function tmPrepTick(now:int, inRoom:Boolean):void
+        {
+            if (inRoom)
+            {
+                _tmMsg = "等待离开房间…";
+                return;
+            }
+            if (now - _tmSince < TM_PREP_WAIT)
+            {
+                _tmMsg = "检查体力/能量…";
+                return;
+            }
+            // 能量满 → GP升级（优先，升级完回来继续）
+            if (tmEnergy() >= tmMaxEnergy() && tmMaxEnergy() > 0)
+            {
+                logLine("能量已满（" + tmEnergy() + "/" + tmMaxEnergy() + "）→ GP升级备选武魂");
+                tmSetState(TM_GP);
+                return;
+            }
+            // 体力不足 → 吃活力果
+            if (tmVit() < TM_VIT_MIN && now - _tmVitUsedAt > 8000)
+            {
+                if (tmUseVitalityFruit())
+                {
+                    _tmVitUsedAt = now;
+                    _tmMsg = "已使用活力果，等待恢复…";
+                    return;
+                }
+                else if (tmVit() <= 0)
+                {
+                    tmStop("体力为0且找不到活力果，请手动补充");
+                    return;
+                }
+            }
+            // 打开天命兽地图
+            if (tmOpenBeastMap())
+            {
+                logLine("已请求打开天命兽地图");
+                tmSetState(TM_MAP);
+            }
+            else
+            {
+                logLine("打开天命兽地图失败 → 重试");
+                tmSetState(TM_RETRY);
+            }
+        }
+
+        // ===== MAP：等地图数据加载，发现剧情副本列表 =====
+        private function tmMapTick(now:int):void
+        {
+            if (now - _tmSince < TM_MAP_WAIT)
+            {
+                _tmMsg = "等待天命兽地图数据…";
+                return;
+            }
+            if (!_tmDiscoverTried || _tmDungeonList.length == 0)
+            {
+                _tmDiscoverTried = true;
+                tmDiscoverDungeons();
+            }
+            if (_tmDungeonList.length > 0)
+            {
+                logLine("发现 " + _tmDungeonList.length + " 个剧情副本：" + _tmDungeonList.join(","));
+                if (_tmDungeonIdx >= _tmDungeonList.length)
+                {
+                    _tmDungeonIdx = 0;
+                }
+                tmSetState(TM_SELECT);
+            }
+            else
+            {
+                logLine("未能从地图数据发现剧情副本，尝试直接进入兜底列表");
+                // 兜底：常见天命兽剧情id模式（100001,100011...或按图点）
+                if (_tmDungeonList.length == 0)
+                {
+                    _tmDungeonList = tmFallbackDungeonList();
+                }
+                if (_tmDungeonList.length > 0)
+                {
+                    logLine("兜底副本列表：" + _tmDungeonList.join(","));
+                    tmSetState(TM_SELECT);
+                }
+                else
+                {
+                    tmStop("无法获取天命兽剧情副本列表");
+                }
+            }
+        }
+
+        // ===== SELECT：取出下一个待刷的剧情副本id =====
+        private function tmSelectTick(now:int):void
+        {
+            if (now - _tmSince < TM_SELECT_WAIT)
+            {
+                _tmMsg = "选择剧情副本 " + (_tmDungeonIdx + 1) + "/" + _tmDungeonList.length;
+                return;
+            }
+            if (_tmDungeonList.length == 0)
+            {
+                tmStop("副本列表为空");
+                return;
+            }
+            // 轮完一圈，重置索引继续循环
+            if (_tmDungeonIdx >= _tmDungeonList.length)
+            {
+                _tmDungeonIdx = 0;
+                logLine("══ 所有剧情副本已刷完一轮，重新开始 ══");
+            }
+            var passId:int = int(_tmDungeonList[_tmDungeonIdx]);
+            logLine("准备进入剧情副本 #" + (_tmDungeonIdx + 1) + "/" + _tmDungeonList.length
+                + " id=" + passId);
+            // 取消体验剧情（勾选框=看剧情；我们要 unchecked → catchLookBattleStory=1）
+            tmUncheckStory();
+            _tmEnterAttempts = 0;
+            // _tmEnterFails 不在此重置——只有成功进本或换副本时才清零，
+            // 这样同一副本反复超时/被拒时能累计到 2 次后跳过
+            tmSetState(TM_ENTER);
+        }
+
+        // ===== ENTER：建房并进本 =====
+        private function tmEnterTick(now:int, inRoom:Boolean):void
+        {
+            if (inRoom)
+            {
+                logLine("✓ 已进入房间/副本场景");
+                _tmEnterFails = 0;
+                tmSetState(TM_LOADING);
+                return;
+            }
+            if (now - _tmSince < 300)
+            {
+                return;
+            }
+            var passId:int = int(_tmDungeonList[_tmDungeonIdx]);
+            if (_tmEnterAttempts == 0)
+            {
+                _tmEnterAttempts = 1;
+                // 先建房（requestAccessToOnePass 内部 requestCreatRoom）
+                try
+                {
+                    var rc:* = def("control.room.RoomControl");
+                    if (rc)
+                    {
+                        rc["getInstance"]()["requestAccessToOnePass"](passId);
+                        logLine("已发 requestAccessToOnePass(" + passId + ")");
+                    }
+                }
+                catch (err:Error)
+                {
+                    logLine("requestAccessToOnePass 异常：" + err.message);
+                }
+            }
+            else if (_tmEnterAttempts == 1 && now - _tmSince > 2500)
+            {
+                // 2.5秒后尝试直接进本（有些模式建房后需再 requestEnterPass）
+                _tmEnterAttempts = 2;
+                try
+                {
+                    var rc2:* = def("control.room.RoomControl");
+                    if (rc2)
+                    {
+                        rc2["getInstance"]()["requestEnterPass"](passId);
+                        logLine("已发 requestEnterPass(" + passId + ")");
+                    }
+                }
+                catch (err2:Error)
+                {
+                    logLine("requestEnterPass 异常：" + err2.message);
+                }
+            }
+            // 期间可能弹出系统提示（天命兽等级不够等）→ 点确定继续 requestCreatRoom
+            if (now - _tmSince > 3500 && tmConfirmBasicPrompt())
+            {
+                logLine("✓ 已点掉系统提示弹窗（确定继续）→ 等待进本");
+                _tmSince = now;
+                return;
+            }
+            if (now - _tmSince > TM_ENTER_WAIT)
+            {
+                _tmEnterFails++;
+                if (_tmEnterFails >= 2)
+                {
+                    // 服务器持续拒绝（天命兽等级不够等）→ 跳过此副本
+                    logLine("✗ 进本被拒（" + _tmEnterFails + "次）→ 跳过副本 #" + (_tmDungeonIdx + 1));
+                    tmCloseSoulPopups();
+                    _tmEnterFails = 0;
+                    _tmDungeonClears = 0;
+                    _tmDungeonIdx++;
+                    if (_tmDungeonIdx >= _tmDungeonList.length)
+                    {
+                        _tmDungeonIdx = 0;
+                        logLine("══ 所有剧情副本已尝试一轮（部分跳过），重新开始 ══");
+                    }
+                    tmSetState(TM_PREP);
+                }
+                else
+                {
+                    logLine("✗ 进本超时（attempts=" + _tmEnterAttempts + "）→ 关弹窗重试");
+                    tmCloseSoulPopups();
+                    tmSetState(TM_RETRY);
+                }
+            }
+        }
+
+        // ===== LOADING：等场景加载完成（isInRoom=true 且加载UI消失）=====
+        private function tmLoadingTick(now:int, inRoom:Boolean):void
+        {
+            if (!inRoom)
+            {
+                // 还没进房间就掉了
+                if (now - _tmSince > 5000)
+                {
+                    logLine("✗ 加载中失去房间 → 重试");
+                    tmSetState(TM_RETRY);
+                }
+                return;
+            }
+            // 等场景加载稳定：进房后再等几秒让 AI 挂上
+            if (now - _tmSince >= TM_AI_DELAY)
+            {
+                // 取消剧情时 RoomControl.onSwitchMap 会自动 requestAIStart；
+                // 这里补发一次确保 AI 开启（幂等）
+                if (!_tmAiSent)
+                {
+                    _tmAiSent = true;
+                    tmSendAIStart();
+                }
+                logLine("✓ 场景加载完成，进入战斗（AI已请求，I技能蓄力开启）");
+                tmSetState(TM_FIGHT);
+                return;
+            }
+            if (now - _tmSince > TM_LOADING_TIMEOUT)
+            {
+                logLine("✗ 场景加载超时 → 强制退出重试");
+                tmLeave();
+                tmSetState(TM_RETRY);
+            }
+        }
+
+        // ===== FIGHT：蓄力I技能 + CD期间跑位 + 走向传送门 =====
+        private function tmFightTick(now:int, inRoom:Boolean):void
+        {
+            // 离开房间 = 本副本结束（可能直接退出或进结算）
+            if (!inRoom)
+            {
+                logLine("★ 副本战斗结束（离开房间）→ 尝试处理结算");
+                tmReleaseMove();
+                tmSetState(TM_EVALUATE);
+                return;
+            }
+            if (now - _tmSince > TM_FIGHT_TIMEOUT)
+            {
+                logLine("✗ 战斗超时(" + (TM_FIGHT_TIMEOUT / 1000) + "s) → 强制退出");
+                tmLeave();
+                tmSetState(TM_EVALUATE);
+                return;
+            }
+            // 持续关解放弹窗
+            tmCloseSoulPopups();
+            // 检测是否出现了评价/抽牌面板（提前进入结算流程）
+            if (tmFindEvaluatePanel() != null)
+            {
+                logLine("检测到评价面板 → 进入结算流程");
+                tmReleaseMove();
+                tmSetState(TM_EVALUATE);
+                return;
+            }
+            if (tmFindRewardPanel() != null)
+            {
+                logLine("检测到抽牌面板 → 进入抽牌流程");
+                tmReleaseMove();
+                tmSetState(TM_REWARD);
+                return;
+            }
+            // 技能逻辑
+            tmSkillTick(now);
+            // 朝传送门移动（在CD跑位时叠加方向）
+            tmMoveTowardPortal(now);
+        }
+
+        // I技能：冷却好→长按3.1秒蓄力→松开；冷却中→随机跑位
+        private function tmSkillTick(now:int):void
+        {
+            var kc:* = def("control.KeyControl");
+            var smac:* = def("control.player.me.SkillMeActControl");
+            if (!kc || !smac)
+            {
+                return;
+            }
+            var iKey:int = int(kc["gAttack_2Code"]); // I=73
+            if (iKey <= 0)
+            {
+                iKey = 73;
+            }
+            // 查I技能CD
+            var cd:int = 999;
+            try
+            {
+                var ids:* = smac["getInstance"]()["getSkillArrByKeyCode"](iKey, false);
+                if (ids && ids.length > 0)
+                {
+                    var gdc:* = def("data.GameData");
+                    var skillList:* = gdc ? gdc["g_skillList"] : null;
+                    if (skillList)
+                    {
+                        var sk:* = skillList["getSkill"](int(ids[0]));
+                        if (sk)
+                        {
+                            cd = int(sk["coolTime"]);
+                        }
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            var ready:Boolean = (cd <= 0);
+            if (_tmCharging)
+            {
+                // 蓄力中：保持按住，到时松开
+                if (now - _tmChargeStart >= TM_I_HOLD_MS)
+                {
+                    kc["doKeyUp"](iKey);
+                    _tmCharging = false;
+                    _tmChargeCount++;
+                    logLine("I技能蓄力释放完成（第" + _tmChargeCount + "次）CD≈" + cd + "ms");
+                    tmReleaseMove();
+                }
+                return;
+            }
+            if (ready)
+            {
+                // 有传送门：不蓄力，交给 tmMoveTowardPortal
+                if (_tmPortalId >= 0)
                 {
                     return;
                 }
-                _buffScanned = true;
-                for (var k:String in cfg)
+                // 冷却好：先确认离怪够近，否则先追怪
+                var nmNear:Object = tmNearestMonster();
+                if (nmNear && nmNear.dist > 180)
                 {
-                    var e:* = cfg[k];
-                    if (!e)
+                    if (now - _tmLastSkill > 100)
                     {
-                        continue;
+                        _tmLastSkill = now;
+                        tmChaseMonster(now);
                     }
-                    var bt:int = int(e["buffType"]);
-                    if (!PROP_TYPES[bt])
-                    {
-                        continue;
-                    }
-                    var nm:String = String(e["name"] == undefined ? "" : e["name"]);
-                    var ds:String = String(e["Desc"] == undefined ? "" : e["Desc"]);
-                    var vs:String = String(e["values"] == undefined ? "" : e["values"]);
-                    var atkInValues:Boolean = vs.toUpperCase().indexOf("ATK") >= 0;
-                    var hit:Boolean = nm.indexOf("攻击") >= 0 || ds.indexOf("攻击") >= 0 || atkInValues;
-                    if (!hit)
-                    {
-                        continue;
-                    }
-                    var sc:int = 0;
-                    if (atkInValues)
-                    {
-                        sc += 4;
-                    }
-                    if (nm.indexOf("攻击") >= 0)
-                    {
-                        sc += 2;
-                    }
-                    if (bt == 5)
-                    {
-                        sc += 1;
-                    }
-                    _buffIds.push({
-                        id: int(e["id"] == undefined ? int(k) : e["id"]),
-                        name: nm,
-                        type: bt,
-                        time: int(Number(e["time"] == undefined ? 0 : e["time"]) * 1000),
-                        values: vs,
-                        score: sc
-                    });
+                    return;
                 }
-                _buffIds.sortOn("score", Array.NUMERIC | Array.DESCENDING);
+                // 足够近：停止跑位，开始蓄力
+                tmReleaseMove();
+                kc["doKeyDown"](iKey);
+                _tmCharging = true;
+                _tmChargeStart = now;
+                return;
+            }
+            // CD中：距离带走位（水平保持90~200，垂直贴近怪物Y上下摆动躲避）；无怪则站住（传送门由 tmMoveTowardPortal 处理）
+            if (!_tmCharging && _tmPortalId < 0 && now - _tmLastSkill > 200)
+            {
+                _tmLastSkill = now;
+                var nmCD:Object = tmNearestMonster();
+                if (nmCD)
+                {
+                    tmKiteMonster(now, nmCD);
+                }
+                else
+                {
+                    tmReleaseMove();
+                }
+            }
+        }
+
+        // CD期间走位：水平保持 90~200 的距离带（太近后撤、太远接近，保证技能好了够得着），
+        // 垂直贴近怪物Y；Y也对齐后在怪物Y轴上下摆动躲避攻击
+        private function tmKiteMonster(now:int, nm:Object):void
+        {
+            try
+            {
+                var gdc:* = def("data.GameData");
+                var me:* = gdc ? gdc["me"] : null;
+                if (!me)
+                {
+                    return;
+                }
+                var kc:* = def("control.KeyControl");
+                if (!kc)
+                {
+                    return;
+                }
+                if (now < _tmRunUntil)
+                {
+                    return; // 当前方向还在走
+                }
+                var dx:Number = Number(nm.x) - Number(me["x"]);
+                var dy:Number = Number(nm.y) - Number(me["y"]);
+                var adx:Number = Math.abs(dx);
+                tmReleaseMove();
+                var k:int = 0;
+                if (adx < 90)
+                {
+                    // 太近会被打到 → 后撤
+                    k = dx > 0 ? int(kc["gMoveLeftCode"]) : int(kc["gMoveRightCode"]);
+                }
+                else if (adx > 200)
+                {
+                    // 太远技能好了打不到 → 接近
+                    k = dx > 0 ? int(kc["gMoveRightCode"]) : int(kc["gMoveLeftCode"]);
+                }
+                else if (Math.abs(dy) > 35)
+                {
+                    k = dy > 0 ? int(kc["gMoveDownCode"]) : int(kc["gMoveUpCode"]);
+                }
+                else
+                {
+                    // 距离带内且Y贴近 → 在怪物Y轴上下摆动
+                    _tmRunDir = _tmRunDir == 0 ? 1 : 0;
+                    k = _tmRunDir == 0 ? int(kc["gMoveUpCode"]) : int(kc["gMoveDownCode"]);
+                }
+                if (k > 0)
+                {
+                    kc["doKeyDown"](k);
+                }
+                _tmRunUntil = now + 250;
             }
             catch (err:Error)
             {
             }
         }
 
-        // F8：打开/关闭全量 buff 列表面板
-        private function toggleBuffList():void
+        // 找最近存活怪物；返回 {x,y,dist} 或 null
+        private function tmNearestMonster():Object
         {
-            if (_listShown)
+            try
             {
-                if (_listPanel && _listPanel.parent)
+                var gdc:* = def("data.GameData");
+                if (!gdc)
                 {
-                    _listPanel.parent.removeChild(_listPanel);
+                    return null;
                 }
-                _listShown = false;
+                var ml:* = gdc["g_monsterList"];
+                if (!ml)
+                {
+                    return null;
+                }
+                var map:* = ml["map"];
+                if (!map)
+                {
+                    return null;
+                }
+                var me:* = gdc["me"];
+                if (!me)
+                {
+                    return null;
+                }
+                var px:Number = Number(me["x"]);
+                var py:Number = Number(me["y"]);
+                var bestX:Number = 0;
+                var bestY:Number = 0;
+                var bestD:Number = 1e18;
+                var found:Boolean = false;
+                for each (var m:* in map)
+                {
+                    if (!m)
+                    {
+                        continue;
+                    }
+                    if (Boolean(m["isDeath"]))
+                    {
+                        continue;
+                    }
+                    var hp:Number = Number(m["HP"]);
+                    if (hp <= 0)
+                    {
+                        continue;
+                    }
+                    var mx:Number = Number(m["x"]);
+                    var my:Number = Number(m["y"]);
+                    var dx:Number = mx - px;
+                    var dy:Number = my - py;
+                    var d:Number = dx * dx + dy * dy;
+                    if (d < bestD)
+                    {
+                        bestD = d;
+                        bestX = mx;
+                        bestY = my;
+                        found = true;
+                    }
+                }
+                if (!found)
+                {
+                    return null;
+                }
+                return { x: bestX, y: bestY, dist: Math.sqrt(bestD) };
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        // 朝最近存活怪移动（横版优先水平）
+        private function tmChaseMonster(now:int):void
+        {
+            try
+            {
+                var nm:Object = tmNearestMonster();
+                if (!nm)
+                {
+                    return;
+                }
+                var gdc:* = def("data.GameData");
+                var me:* = gdc ? gdc["me"] : null;
+                if (!me)
+                {
+                    return;
+                }
+                var dx:Number = Number(nm.x) - Number(me["x"]);
+                var dy:Number = Number(nm.y) - Number(me["y"]);
+                // 够近停住
+                if (Math.abs(dx) < 90 && Math.abs(dy) < 70)
+                {
+                    tmReleaseMove();
+                    return;
+                }
+                var kc:* = def("control.KeyControl");
+                if (!kc)
+                {
+                    return;
+                }
+                tmReleaseMove();
+                var kx:int = 0;
+                var ky:int = 0;
+                if (Math.abs(dx) > 40)
+                {
+                    kx = dx > 0 ? int(kc["gMoveRightCode"]) : int(kc["gMoveLeftCode"]);
+                }
+                if (Math.abs(dy) > 30)
+                {
+                    ky = dy > 0 ? int(kc["gMoveDownCode"]) : int(kc["gMoveUpCode"]);
+                }
+                if (kx > 0)
+                {
+                    kc["doKeyDown"](kx);
+                }
+                else if (ky > 0)
+                {
+                    kc["doKeyDown"](ky);
+                }
+                _tmRunDir = -1;
+                _tmRunUntil = now + 200;
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        private var _tmRunDir:int = -1;
+        private var _tmRunUntil:int = 0;
+
+        private function tmReleaseMove():void
+        {
+            try
+            {
+                var kc:* = def("control.KeyControl");
+                if (!kc)
+                {
+                    return;
+                }
+                kc["doKeyUp"](int(kc["gMoveUpCode"]));
+                kc["doKeyUp"](int(kc["gMoveDownCode"]));
+                kc["doKeyUp"](int(kc["gMoveLeftCode"]));
+                kc["doKeyUp"](int(kc["gMoveRightCode"]));
+            }
+            catch (err:Error)
+            {
+            }
+            _tmRunDir = -1;
+        }
+
+        // 朝传送门方向移动（覆盖随机跑位的方向键）
+        // 传送门出现由协议28724驱动；位置读 MapTransportControl.m_transportDatas（public）
+        private function tmMoveTowardPortal(now:int):void
+        {
+            try
+            {
+                if (_tmPortalId < 0)
+                {
+                    return; // 还没收到 showTransport
+                }
+                var mtc:* = def("control.map.MapTransportControl");
+                if (!mtc)
+                {
+                    return;
+                }
+                var inst:* = mtc["getInstance"]();
+                var datas:* = inst ? inst["m_transportDatas"] : null;
+                if (!datas)
+                {
+                    return;
+                }
+                var td:* = datas[_tmPortalId];
+                if (!td)
+                {
+                    return;
+                }
+                var tx:Number = Number(td["x"]);
+                var ty:Number = Number(td["y"]);
+                var gdc:* = def("data.GameData");
+                var me:* = gdc ? gdc["me"] : null;
+                if (!me)
+                {
+                    return;
+                }
+                var px:Number = Number(me["x"]);
+                var py:Number = Number(me["y"]);
+                var dx:Number = tx - px;
+                var dy:Number = ty - py;
+                // 距离近则停（游戏会自动踏上传送格切图）
+                if (Math.abs(dx) < 25 && Math.abs(dy) < 25)
+                {
+                    return;
+                }
+                var kc:* = def("control.KeyControl");
+                if (!kc)
+                {
+                    return;
+                }
+                tmReleaseMove();
+                var k:int = 0;
+                if (Math.abs(dx) > Math.abs(dy))
+                {
+                    k = dx > 0 ? int(kc["gMoveRightCode"]) : int(kc["gMoveLeftCode"]);
+                }
+                else
+                {
+                    k = dy > 0 ? int(kc["gMoveDownCode"]) : int(kc["gMoveUpCode"]);
+                }
+                if (k > 0)
+                {
+                    kc["doKeyDown"](k);
+                    _tmRunDir = -1;
+                    _tmRunUntil = now + 300;
+                }
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        // 28724 showTransport：int transportId（关卡打完后服务器推传送门）
+        private function onShowTransport(b:*):void
+        {
+            try
+            {
+                var peek:Array = zcPeek(b, 1);
+                var tid:int = int(peek[0]);
+                if (tid > 0)
+                {
+                    _tmPortalId = tid;
+                    _tmPortalAt = getTimer();
+                    // 取消蓄力，松开I键，立即去传送门
+                    if (_tmCharging)
+                    {
+                        try
+                        {
+                            var kcI:* = def("control.KeyControl");
+                            if (kcI)
+                            {
+                                kcI["doKeyUp"](int(kcI["gAttack_2Code"]) > 0 ? int(kcI["gAttack_2Code"]) : 73);
+                            }
+                        }
+                        catch (errK:Error)
+                        {
+                        }
+                        _tmCharging = false;
+                    }
+                    tmReleaseMove();
+                    logLine("◀ 28724 传送门出现 id=" + tid + " → 开始走向传送门");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("28724 解析失败：" + err.message);
+            }
+        }
+
+        // 793 ntfTeleport：切图（进入下一层/离开副本）
+        private function onNtfTeleport(b:*):void
+        {
+            try
+            {
+                var peek:Array = zcPeek(b, 1);
+                var newMap:int = int(peek[0]);
+                logLine("◀ 793 切图 mapId=" + newMap);
+                _tmPortalId = -1;
+                _tmStage++;
+                _tmStageEnterAt = getTimer();
+                logLine("→ 进入关卡 " + _tmStage);
+            }
+            catch (err:Error)
+            {
+                logLine("793 解析失败：" + err.message);
+            }
+        }
+
+        // ===== EVALUATE：评价面板点击快进 =====
+        private function tmEvaluateTick(now:int, inRoom:Boolean):void
+        {
+            // 尝试点评价面板任意处快进
+            if (!_tmEvalHandled)
+            {
+                var ep:* = tmFindEvaluatePanel();
+                if (ep)
+                {
+                    try
+                    {
+                        ep["clickToQuickEnd"]();
+                        _tmEvalHandled = true;
+                        logLine("✓ 已点击评价面板快进");
+                    }
+                    catch (err:Error)
+                    {
+                        // 兜底：派发点击
+                        try
+                        {
+                            ep.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                            _tmEvalHandled = true;
+                            logLine("✓ 已对评价面板派发点击快进");
+                        }
+                        catch (e2:Error)
+                        {
+                        }
+                    }
+                }
+            }
+            // 出现抽牌面板 → 转 REWARD
+            if (tmFindRewardPanel() != null)
+            {
+                tmSetState(TM_REWARD);
                 return;
             }
-            scanAllBuffs();
-            if (_allBuffs.length == 0)
+            // 已离开房间且无评价/抽牌 → 直接算完成
+            if (!inRoom && now - _tmSince > 3000)
+            {
+                if (!_tmRewardHandled && tmFindRewardPanel() == null)
+                {
+                    // 可能没奖励直接退出了
+                    logLine("离开房间且无抽牌面板 → 本轮完成");
+                    tmFinishRound();
+                    return;
+                }
+            }
+            if (now - _tmSince > TM_EVALUATE_WAIT)
+            {
+                logLine("评价等待超时 → 检查抽牌/退出");
+                if (tmFindRewardPanel() != null)
+                {
+                    tmSetState(TM_REWARD);
+                }
+                else if (!inRoom)
+                {
+                    tmFinishRound();
+                }
+                else
+                {
+                    // 还在房间里，强制退出
+                    tmLeave();
+                    tmSetState(TM_EXIT);
+                }
+            }
+        }
+
+        // ===== REWARD：自动选第一张牌 + 确定 =====
+        private function tmRewardTick(now:int, inRoom:Boolean):void
+        {
+            var rp:* = tmFindRewardPanel();
+            if (!rp)
+            {
+                // 面板消失了
+                if (now - _tmSince > 2000)
+                {
+                    logLine("抽牌面板已消失 → 退出副本");
+                    tmSetState(TM_EXIT);
+                }
+                return;
+            }
+            // 第一步：点第一张卡（RewardItem1）
+            if (!_tmRewardHandled)
+            {
+                var card:* = tmFindRewardCard(rp);
+                if (card)
+                {
+                    try
+                    {
+                        card.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                        _tmRewardHandled = true;
+                        logLine("✓ 已点击第一张卡牌");
+                        _tmSince = getTimer(); // 重置等待（等确定按钮出现）
+                        return;
+                    }
+                    catch (err:Error)
+                    {
+                        logLine("点击卡牌异常：" + err.message);
+                    }
+                }
+            }
+            // 第二步：确定按钮出现后点击（剧情模式翻牌后5秒出现）
+            if (_tmRewardHandled)
+            {
+                var btn:* = zcFindChildByName(rp as DisplayObjectContainer, "fla_btnConfirm");
+                if (!btn)
+                {
+                    // 也尝试在 RewardControl 上派发 CLICK_CONFIRM
+                    try
+                    {
+                        var rc:* = def("ui.newReward.RewardControl");
+                        if (rc)
+                        {
+                            // 等倒计时到
+                            if (now - _tmSince > 5500)
+                            {
+                                rc["getInstance"]()["dispatchEvent"](new Event("CLICK_CONFIRM"));
+                                logLine("✓ 已派发 CLICK_CONFIRM");
+                                tmSetState(TM_EXIT);
+                                return;
+                            }
+                        }
+                    }
+                    catch (e2:Error)
+                    {
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                        logLine("✓ 已点击确定按钮");
+                        tmSetState(TM_EXIT);
+                        return;
+                    }
+                    catch (e3:Error)
+                    {
+                    }
+                }
+            }
+            if (now - _tmSince > TM_REWARD_WAIT)
+            {
+                logLine("✗ 抽牌超时 → 强制退出");
+                tmSetState(TM_EXIT);
+            }
+        }
+
+        // ===== EXIT：退出副本 =====
+        private function tmExitTick(now:int, inRoom:Boolean):void
+        {
+            if (!inRoom)
+            {
+                tmFinishRound();
+                return;
+            }
+            if (now - _tmSince > 1500)
+            {
+                tmLeave();
+            }
+            if (now - _tmSince > TM_EXIT_WAIT)
+            {
+                logLine("退出副本等待超时 → 完成本轮");
+                tmFinishRound();
+            }
+        }
+
+        // 一轮完成：同副本计数，刷满10次才切换下一个
+        private function tmFinishRound():void
+        {
+            _tmRounds++;
+            _tmDungeonClears++;
+            if (_tmDungeonClears >= TM_CLEARS_PER_DUNGEON)
+            {
+                var doneId:String = _tmDungeonList.length > 0 ? String(_tmDungeonList[_tmDungeonIdx]) : "?";
+                logLine("═══ 副本 id=" + doneId + " 已刷满 " + TM_CLEARS_PER_DUNGEON
+                    + " 次 → 切换下一个 ═══");
+                _tmDungeonClears = 0;
+                _tmDungeonIdx++;
+                _tmEnterFails = 0;
+            }
+            else
+            {
+                logLine("═══ 第 " + _tmRounds + " 次完成（当前副本 "
+                    + _tmDungeonClears + "/" + TM_CLEARS_PER_DUNGEON + " 次）═══");
+            }
+            tmReleaseMove();
+            tmSetState(TM_PREP);
+        }
+
+        // ===== GP升级：能量满时升级备选武魂 =====
+        private function tmGpTick(now:int, inRoom:Boolean):void
+        {
+            if (inRoom)
+            {
+                _tmMsg = "GP升级需离开副本，等待…";
+                return;
+            }
+            // 关闭解放弹窗
+            if (tmCloseSoulPopups())
+            {
+                logLine("GP升级中关闭解放弹窗");
+            }
+            switch (_tmGpStep)
+            {
+                case GP_FIND:
+                    _tmGpSlot = tmFindBackupSoulToUpgrade();
+                    if (_tmGpSlot <= 0)
+                    {
+                        logLine("没有可升级的备选武魂（都满级或没备选）");
+                        tmSetState(TM_PREP);
+                        return;
+                    }
+                    logLine("GP升级目标：备选槽 " + _tmGpSlot
+                        + "（Lv" + tmSoulLevel(_tmGpSlot) + "）能量=" + tmEnergy());
+                    _tmGpStep = GP_FEED;
+                    _tmSince = now;
+                    break;
+                case GP_FEED:
+                    // 直接发喂养协议：把当前能量全部喂给该武魂（服务器按需扣）
+                    var energy:int = tmEnergy();
+                    if (energy <= 0)
+                    {
+                        logLine("能量已用完");
+                        _tmGpStep = GP_FIND;
+                        tmSetState(TM_PREP);
+                        return;
+                    }
+                    tmFeedSoul(_tmGpSlot, energy);
+                    logLine("已发 feedSoul slot=" + _tmGpSlot + " exp=" + energy);
+                    _tmGpStep = GP_WAIT;
+                    _tmSince = now;
+                    break;
+                case GP_WAIT:
+                    if (now - _tmSince < TM_GP_WAIT)
+                    {
+                        _tmMsg = "等待升级回包…";
+                        return;
+                    }
+                    // 检查是否满级 → 封印并换新
+                    var lv:int = tmSoulLevel(_tmGpSlot);
+                    if (lv >= TM_SOUL_MAX)
+                    {
+                        logLine("槽 " + _tmGpSlot + " 已满级" + TM_SOUL_MAX + " → 封印并换新武魂");
+                        _tmGpStep = GP_SEAL;
+                        _tmSince = now;
+                        return;
+                    }
+                    // 能量还有且没满级 → 继续喂
+                    if (tmEnergy() > 0 && lv > 0)
+                    {
+                        _tmGpStep = GP_FEED;
+                        return;
+                    }
+                    // 没能量或槽空了
+                    _tmGpStep = GP_FIND;
+                    if (tmEnergy() <= 0)
+                    {
+                        logLine("能量用完，GP升级结束");
+                        tmSetState(TM_PREP);
+                    }
+                    break;
+                case GP_SEAL:
+                    tmSealSoul(_tmGpSlot);
+                    logLine("已发 sealSoul slot=" + _tmGpSlot);
+                    _tmGpStep = GP_WAIT_SEAL;
+                    _tmSince = now;
+                    break;
+                case GP_WAIT_SEAL:
+                    if (now - _tmSince < 3000)
+                    {
+                        return;
+                    }
+                    // 从背包装备下一个武魂到空槽
+                    var newSlot:int = tmEquipNextSoul();
+                    if (newSlot > 0)
+                    {
+                        logLine("已从背包装备新武魂到槽 " + newSlot);
+                        _tmGpStep = GP_FIND;
+                        _tmSince = now;
+                    }
+                    else
+                    {
+                        logLine("背包没有可装备的武魂了");
+                        _tmGpStep = GP_FIND;
+                    }
+                    break;
+            }
+        }
+
+        // GP 子步骤
+        private static const GP_FIND:int = 0;
+        private static const GP_FEED:int = 1;
+        private static const GP_WAIT:int = 2;
+        private static const GP_SEAL:int = 3;
+        private static const GP_WAIT_SEAL:int = 4;
+        private var _tmGpStep:int = GP_FIND;
+
+        // ===== 天命兽辅助函数 =====
+        private function tmInstallHooks():void
+        {
+            if (_tmHooked)
             {
                 return;
             }
-            if (!_listPanel)
-            {
-                buildListPanel();
-            }
-            _listText.text = buffListText();
-            _listTitle.text = "propBuff 全量列表（共 " + _allBuffs.length + " 条）　F8 关闭　F9 存 txt　滚轮翻页";
-            _listPanel.x = int((stage.stageWidth - _listPanel.width) / 2);
-            _listPanel.y = int((stage.stageHeight - _listPanel.height) / 2);
-            stage.addChild(_listPanel);
-            _listText.scrollV = 1;
-            _listShown = true;
-            logLine("已列出全部 buff：" + _allBuffs.length + " 条");
+            logLine("天命兽钩子：28724=" + hookProto(28724, onShowTransport)
+                + " 793=" + hookProto(793, onNtfTeleport)
+                + " 5451=预留(冒险结束)");
+            _tmHooked = true;
         }
 
-        private function buildListPanel():void
+        private function tmOpenBeastMap():Boolean
         {
-            var w:int = 780;
-            var h:int = 500;
-            _listPanel = new Sprite();
-            _listPanel.graphics.lineStyle(1, 0x3d7fd6, 0.9);
-            _listPanel.graphics.beginFill(0x08111e, 0.95);
-            _listPanel.graphics.drawRoundRect(0, 0, w, h, 8, 8);
-            _listPanel.graphics.endFill();
-            _listTitle = makeText("", 13, 0x9fd0ff, true, "left", w - 20);
-            _listTitle.x = 10;
-            _listTitle.y = 6;
-            _listPanel.addChild(_listTitle);
-            _listText = new TextField();
-            _listText.defaultTextFormat = new TextFormat(null, 11, 0xd8e6f5);
-            _listText.x = 10;
-            _listText.y = 28;
-            _listText.width = w - 20;
-            _listText.height = h - 38;
-            _listText.multiline = true;
-            _listText.wordWrap = false;
-            _listText.selectable = true;
-            _listText.mouseEnabled = true;
-            _listPanel.addChild(_listText);
-            _listText.addEventListener(MouseEvent.MOUSE_WHEEL, onListWheel);
+            try
+            {
+                var bc:* = def("newFunc.beastWordMap.BeastWorldControl");
+                if (bc)
+                {
+                    bc["getInstance"]()["openPanel"]();
+                    return true;
+                }
+                // 兜底：AdventureMapContorl
+                var amc:* = def("ui.adventure.AdventureMapContorl");
+                if (amc)
+                {
+                    amc["getInstance"]()["openPanel"]();
+                    return true;
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("开天命兽图异常：" + err.message);
+            }
+            return false;
         }
 
-        private function onListWheel(e:MouseEvent):void
+        // 从 AdventureModel 发现天命兽剧情副本id
+        private function tmDiscoverDungeons():void
         {
-            var v:int = _listText.scrollV + (e.delta > 0 ? -3 : 3);
-            if (v < 1)
+            try
             {
-                v = 1;
+                var am:* = def("data.Adventure.AdventureModel");
+                if (!am)
+                {
+                    return;
+                }
+                var inst:* = am["getInstance"]();
+                // 尝试 getBeastMapPointList
+                var points:* = null;
+                try
+                {
+                    points = inst["getBeastMapPointList"]();
+                }
+                catch (e1:Error)
+                {
+                }
+                if (!points)
+                {
+                    return;
+                }
+                // points 是稀疏 Array，按 id 索引，元素是 AdventureMapPointData
+                var n:int = points["length"] ? int(points["length"]) : 0;
+                logLine("天命兽图点数量：" + n);
+                for (var i:int = 0; i < n; i++)
+                {
+                    var pt:* = points[i];
+                    if (!pt)
+                    {
+                        continue;
+                    }
+                    // AdventureMapPointData 公开字段：id/groupId/name 等
+                    var groupId:int = 0;
+                    try
+                    {
+                        groupId = int(pt["groupId"]);
+                    }
+                    catch (ep:Error)
+                    {
+                    }
+                    if (groupId <= 0)
+                    {
+                        continue;
+                    }
+                    // 通过 group 获取组内全部副本（AdventureGroup.getList()，4剧情+1组队）
+                    try
+                    {
+                        var grp:* = inst["getGroupById"](groupId);
+                        if (grp)
+                        {
+                            var grpName:String = "";
+                            try { grpName = String(grp["groupName"]); } catch (eg:Error) {}
+                            var glist:* = grp["getList"]();
+                            if (glist && glist["length"] != undefined)
+                            {
+                                var gl:int = int(glist["length"]);
+                                for (var j:int = 0; j < gl; j++)
+                                {
+                                    var ad:* = glist[j];
+                                    if (!ad) { continue; }
+                                    var pid:int = 0;
+                                    try { pid = int(ad["passId"]); } catch (ePass:Error) {}
+                                    if (pid <= 0)
+                                    {
+                                        try { pid = int(ad["id"]); } catch (eId:Error) {}
+                                    }
+                                    // 剧情副本判定：id%10==1（组队%10==2等排除）
+                                    if (pid > 0 && pid % 10 == 1)
+                                    {
+                                        if (_tmDungeonList.indexOf(pid) < 0)
+                                        {
+                                            _tmDungeonList.push(pid);
+                                            var advTitle:String = "";
+                                            try { advTitle = String(ad["title"]); } catch (et:Error) {}
+                                            var infoStr:String = "id=" + pid + " group=" + groupId;
+                                            if (advTitle) { infoStr += " 名称=" + advTitle; }
+                                            if (grpName) { infoStr += " 区域=" + grpName; }
+                                            logLine("发现剧情副本 " + infoStr);
+                                            _tmDungeonInfoList.push(infoStr);
+                                            _tmDungeonNames.push(advTitle);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch (e2:Error)
+                    {
+                    }
+                }
+                // 也尝试直接遍历 adventureList / target
+                if (_tmDungeonList.length == 0)
+                {
+                    try
+                    {
+                        var list:* = inst["adventureList"];
+                        if (list && list["length"] != undefined)
+                        {
+                            var n2:int = int(list["length"]);
+                            for (var k:int = 0; k < n2; k++)
+                            {
+                                var a2:* = list[k];
+                                if (!a2)
+                                {
+                                    continue;
+                                }
+                                var id2:int = int(a2["id"]);
+                                if (id2 > 0 && id2 % 10 == 1 && _tmDungeonList.indexOf(id2) < 0)
+                                {
+                                    _tmDungeonList.push(id2);
+                                    _tmDungeonNames.push("");
+                                    logLine("从 adventureList 发现 id=" + id2);
+                                }
+                            }
+                        }
+                    }
+                    catch (e3:Error)
+                    {
+                    }
+                }
+                logLine("剧情副本列表共 " + _tmDungeonList.length + " 个：" + _tmDungeonList.join(","));
+                // 输出副本详细信息到独立文件（供人工核对）
+                if (_tmDungeonInfoList.length > 0)
+                {
+                    var dumpStr:String = "=== 天命兽剧情副本列表 ===\n";
+                    for (var di:int = 0; di < _tmDungeonInfoList.length; di++)
+                    {
+                        dumpStr += (di + 1) + ". " + _tmDungeonInfoList[di] + "\n";
+                    }
+                    postLog("###DUNGEON_LIST###\n" + dumpStr + "###END###\n");
+                }
             }
-            if (v > _listText.maxScrollV)
+            catch (err:Error)
             {
-                v = _listText.maxScrollV;
+                logLine("发现副本列表异常：" + err.message);
             }
-            _listText.scrollV = v;
         }
 
-        // 列表正文：id | buffType | 名称 | 时长秒 | values | 描述
-        private function buffListText():String
+        // 兜底副本id列表（天命兽剧情常见段，运行时会用真实数据覆盖）
+        private function tmFallbackDungeonList():Array
         {
-            var out:String = "# id | buffType | 名称 | 时长(秒) | values | 描述\n";
-            for (var i:int = 0; i < _allBuffs.length; i++)
+            // 从 BeastWorldMapPanel 上的图点按钮反推
+            var result:Array = [];
+            try
             {
-                var b:Object = _allBuffs[i];
-                out += b.id + " | " + b.type + " | " + b.name + " | " + (b.time / 1000)
-                    + " | " + b.values + (b.desc ? " | " + b.desc : "") + "\n";
+                var cls:* = def("newFunc.beastWordMap.BeastWorldMapPanel");
+                if (!cls || !stage)
+                {
+                    return result;
+                }
+                var panel:* = zcFindChild(stage, cls);
+                if (!panel)
+                {
+                    return result;
+                }
+                // mapPointVec 是 Vector.<F_button>，public
+                var vec:* = panel["mapPointVec"];
+                if (!vec)
+                {
+                    return result;
+                }
+                var n:int = int(vec["length"]);
+                logLine("从地图面板读到 " + n + " 个图点按钮");
+                // 点击每个图点尝试触发 AdventureList，从中提取剧情id 太复杂；
+                // 这里改为：用AdventureModel.forceSetTarget 后的curTarget
+            }
+            catch (err:Error)
+            {
+            }
+            return result;
+        }
+
+        private function tmUncheckStory():void
+        {
+            try
+            {
+                var cd:* = def("cookie.CacheData");
+                if (cd)
+                {
+                    var inst:* = cd["getInstance"]();
+                    var cur:int = int(inst["catchLookBattleStory"]);
+                    if (cur != 1)
+                    {
+                        inst["catchLookBattleStory"] = 1;
+                        logLine("已取消体验剧情勾选（catchLookBattleStory 0→1）");
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        private function tmSendAIStart():void
+        {
+            try
+            {
+                var send:* = def("net.protocol.adventure.Send");
+                if (send)
+                {
+                    send["requestAIStart"]();
+                    logLine("已发 requestAIStart(5459) 开启挂机");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("发AI开始失败：" + err.message);
+            }
+        }
+
+        private function tmLeave():void
+        {
+            try
+            {
+                var send:* = def("net.protocol.map.Send");
+                if (send)
+                {
+                    send["leaveInstance"](1);
+                    logLine("已发 leaveInstance(1) 退出副本");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("退出副本失败：" + err.message);
+            }
+        }
+
+        // 死亡处理：PanelSOS 复活面板在舞台上时 →
+        // 有复活币(道具subtype 14023)点「复活」按钮；没有则本场副本判失败并跳到下一个
+        // 返回 true 表示本 tick 正在处理死亡（跳过其余战斗逻辑）
+        private function tmHandleDeath(now:int):Boolean
+        {
+            try
+            {
+                var apc:* = def("control.pass.alive.AlivePanelControl");
+                if (!apc)
+                {
+                    return false;
+                }
+                var panel:* = apc["getInstance"]()["sosPanel"];
+                if (!panel || !Boolean(panel["isPopUp"]))
+                {
+                    _tmReviveClicked = false;
+                    return false;
+                }
+                var dbc:* = def("control.data.DataBackpackControl");
+                var coins:int = dbc ? int(dbc["getInstance"]()["getCountBySubType"](14023)) : 0;
+                if (coins <= 0)
+                {
+                    // 无复活币 → 本场副本失败：退出并跳过该副本
+                    logLine("✗ 死亡且无复活币 → 本场副本失败，退出并跳过副本 #"
+                        + (_tmDungeonIdx + 1) + "/" + Math.max(_tmDungeonList.length, 1));
+                    _tmReviveClicked = false;
+                    _tmDungeonClears = 0;
+                    _tmDungeonIdx++;
+                    if (_tmDungeonIdx >= _tmDungeonList.length)
+                    {
+                        _tmDungeonIdx = 0;
+                        logLine("══ 所有剧情副本已尝试一轮，重新开始 ══");
+                    }
+                    tmReleaseMove();
+                    tmLeave();
+                    tmSetState(TM_PREP);
+                    return true;
+                }
+                if (_tmReviveClicked && now - _tmReviveAt < 5000)
+                {
+                    return true; // 已点复活，等服务器回包（回包会关面板）
+                }
+                var btn:* = zcFindChildByName(panel as DisplayObjectContainer, "fla_btnMoneyAlive");
+                if (!btn)
+                {
+                    return true; // 面板资源未就绪，下个tick再试
+                }
+                btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                _tmReviveClicked = true;
+                _tmReviveAt = now;
+                logLine("死亡 → 使用复活币复活（剩 " + coins + " 枚）");
+                return true;
+            }
+            catch (err:Error)
+            {
+                logLine("死亡处理异常：" + err.message);
+            }
+            return false;
+        }
+
+        private function tmFindEvaluatePanel():*
+        {
+            try
+            {
+                var cls:* = def("ui.evaluate.TeamEvaluatePanel");
+                if (!cls || !stage)
+                {
+                    return null;
+                }
+                return zcFindChild(stage, cls);
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        private function tmFindRewardPanel():*
+        {
+            try
+            {
+                var cls:* = def("ui.newReward.RewardPanel");
+                if (!cls || !stage)
+                {
+                    return null;
+                }
+                return zcFindChild(stage, cls);
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        // 在 RewardPanel 里找第一张可点的卡（RewardItem1 或 fla_item*）
+        private function tmFindRewardCard(panel:*):*
+        {
+            try
+            {
+                // 方式1：RewardItem1 实例
+                var cls:* = def("ui.newReward.RewardItem1");
+                if (cls)
+                {
+                    var item:* = zcFindChild(panel as DisplayObjectContainer, cls);
+                    if (item)
+                    {
+                        return item;
+                    }
+                }
+                // 方式2：按名字 fla_item0 / fla_item1 ...
+                for (var i:int = 0; i < 8; i++)
+                {
+                    var byName:* = zcFindChildByName(panel as DisplayObjectContainer, "fla_item" + i);
+                    if (byName)
+                    {
+                        return byName;
+                    }
+                    byName = zcFindChildByName(panel as DisplayObjectContainer, "fla_mcItem" + i);
+                    if (byName)
+                    {
+                        return byName;
+                    }
+                }
+                // 方式3：RewardItem 基类
+                var cls2:* = def("ui.newReward.RewardItem");
+                if (cls2)
+                {
+                    return zcFindChild(panel as DisplayObjectContainer, cls2);
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        // 关闭武魂解放/魂力弹窗
+        // 找 BasicPrompt（通用系统提示，如天命兽等级不够）并点 YES/OK（触发 onGo → requestCreatRoom）
+        private function tmConfirmBasicPrompt():Boolean
+        {
+            try
+            {
+                var bpClass:* = def("ui.prompt.BasicPrompt");
+                if (!bpClass || !stage)
+                {
+                    return false;
+                }
+                var p:* = zcFindChild(stage, bpClass);
+                if (!p)
+                {
+                    return false;
+                }
+                // YES 按钮 name="YES"（确定），优先点它；没有则点 OK
+                var btn:DisplayObject = zcFindChildByName(p as DisplayObjectContainer, "YES");
+                if (!btn)
+                {
+                    btn = zcFindChildByName(p as DisplayObjectContainer, "OK");
+                }
+                if (btn)
+                {
+                    btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                    return true;
+                }
+                // 没按钮就直接关
+                p["windowClose"]();
+                return true;
+            }
+            catch (err:Error)
+            {
+            }
+            return false;
+        }
+
+        private function tmCloseSoulPopups():Boolean
+        {
+            var closed:Boolean = false;
+            try
+            {
+                // TravelerSeletePanel（行者/解放选择）
+                var t1:* = def("func.traveler.TravelerSeletePanel");
+                if (t1 && stage)
+                {
+                    var p1:* = zcFindChild(stage, t1);
+                    if (p1)
+                    {
+                        p1["windowClose"]();
+                        closed = true;
+                    }
+                }
+                // SoulForceUnleashed（魂力解放，只有确定按钮）
+                var t2:* = def("ui.soul.SoulForceUnleashed");
+                if (t2 && stage)
+                {
+                    var p2:* = zcFindChild(stage, t2);
+                    if (p2)
+                    {
+                        var ok:* = zcFindChildByName(p2 as DisplayObjectContainer, "fla_btnOK");
+                        if (ok)
+                        {
+                            ok.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                        }
+                        else
+                        {
+                            p2["hide"]();
+                        }
+                        closed = true;
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return closed;
+        }
+
+        // 找备选槽位(2/3/4)中未满级的武魂，返回slotId；没有返回0
+        private function tmFindBackupSoulToUpgrade():int
+        {
+            try
+            {
+                var sm:* = def("data.soul.SoulModel");
+                if (!sm)
+                {
+                    return 0;
+                }
+                var inst:* = sm["getInstance"]();
+                // 优先 2→3→4（备选栏），跳过槽1（出战=神孙策）
+                for (var slot:int = 2; slot <= 4; slot++)
+                {
+                    var s:* = inst["getSoul"](slot);
+                    if (s && s["ball"])
+                    {
+                        var lv:int = int(s["ball"]["soulBallLv"]);
+                        if (lv > 0 && lv < TM_SOUL_MAX)
+                        {
+                            return slot;
+                        }
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return 0;
+        }
+
+        private function tmSoulLevel(slot:int):int
+        {
+            try
+            {
+                var sm:* = def("data.soul.SoulModel");
+                var s:* = sm["getInstance"]()["getSoul"](slot);
+                if (s && s["ball"])
+                {
+                    return int(s["ball"]["soulBallLv"]);
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return 0;
+        }
+
+        // 喂养武魂：protocol 5646
+        private function tmFeedSoul(slot:int, exp:int):void
+        {
+            try
+            {
+                var send:* = def("net.protocol.soul.Send");
+                if (send)
+                {
+                    send["sendFeedSoulId"](slot, exp);
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("feedSoul 异常：" + err.message);
+            }
+        }
+
+        // 封印武魂：protocol 5658
+        private function tmSealSoul(slot:int):void
+        {
+            try
+            {
+                var send:* = def("net.protocol.soul.Send");
+                if (send)
+                {
+                    send["sendSealSoulBall"](slot);
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("sealSoul 异常：" + err.message);
+            }
+        }
+
+        // 从背包装备第一个武魂到空槽；返回新slotId，失败0
+        private function tmEquipNextSoul():int
+        {
+            try
+            {
+                var sm:* = def("data.soul.SoulModel");
+                var emptySlot:int = int(sm["getInstance"]()["getEmptySlot"]());
+                if (emptySlot <= 0)
+                {
+                    return 0;
+                }
+                // 遍历背包武魂道具（ItemKind1=1, ItemKind2=16）
+                var gl:* = def("data.propData.GoodsList");
+                var souls:* = null;
+                if (gl)
+                {
+                    try
+                    {
+                        souls = gl["getAllSoulItems"] ? gl["getAllSoulItems"]() : null;
+                    }
+                    catch (e1:Error)
+                    {
+                    }
+                }
+                if (!souls)
+                {
+                    // 兜底：从 g_goodsList 实例
+                    var gdc:* = def("data.GameData");
+                    var goods:* = gdc ? gdc["g_goodsList"] : null;
+                    if (goods && goods["getAllSoulItems"])
+                    {
+                        souls = goods["getAllSoulItems"]();
+                    }
+                }
+                if (!souls)
+                {
+                    return 0;
+                }
+                var n:int = int(souls["length"]);
+                for (var i:int = 0; i < n; i++)
+                {
+                    var item:* = souls[i];
+                    // 跳过已装备的
+                    var equipped:Boolean = Boolean(sm["getInstance"]()["soulIsEquiped"](int(item["itemId"])));
+                    if (!equipped)
+                    {
+                        var send:* = def("net.protocol.soul.Send");
+                        if (send)
+                        {
+                            send["sendEquipSoulBall"](emptySlot, int(item["itemId"]), int(item["index"]));
+                            return emptySlot;
+                        }
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("装备武魂异常：" + err.message);
+            }
+            return 0;
+        }
+
+        private function tmVit():int
+        {
+            try
+            {
+                var gdc:* = def("data.GameData");
+                return gdc && gdc["me"] ? int(gdc["me"]["nowVit"]) : 0;
+            }
+            catch (err:Error)
+            {
+            }
+            return 0;
+        }
+
+        private function tmMaxVit():int
+        {
+            try
+            {
+                var gdc:* = def("data.GameData");
+                return gdc && gdc["me"] ? int(gdc["me"]["maxVit"]) : 100;
+            }
+            catch (err:Error)
+            {
+            }
+            return 100;
+        }
+
+        private function tmEnergy():int
+        {
+            try
+            {
+                var gdc:* = def("data.GameData");
+                return gdc && gdc["me"] ? int(gdc["me"]["nowExp"]) : 0;
+            }
+            catch (err:Error)
+            {
+            }
+            return 0;
+        }
+
+        private function tmMaxEnergy():int
+        {
+            try
+            {
+                var gdc:* = def("data.GameData");
+                return gdc && gdc["me"] ? int(gdc["me"]["maxExp"]) : 80000;
+            }
+            catch (err:Error)
+            {
+            }
+            return 80000;
+        }
+
+        // 在背包中找名字含"活力"或"果"的道具并使用；成功true
+        private function tmUseVitalityFruit():Boolean
+        {
+            try
+            {
+                var gdc:* = def("data.GameData");
+                var goods:* = gdc ? gdc["g_goodsList"] : null;
+                if (!goods)
+                {
+                    return false;
+                }
+                // getAllItems 或遍历 dic
+                var items:* = null;
+                try
+                {
+                    items = goods["getAllItems"] ? goods["getAllItems"]() : null;
+                }
+                catch (e1:Error)
+                {
+                }
+                if (!items)
+                {
+                    try
+                    {
+                        items = goods["m_list"] ? goods["m_list"] : goods["dic"];
+                    }
+                    catch (e2:Error)
+                    {
+                    }
+                }
+                if (!items)
+                {
+                    return false;
+                }
+                var n:int = 0;
+                try
+                {
+                    n = int(items["length"]);
+                }
+                catch (e3:Error)
+                {
+                    // Dictionary 用 for each
+                    for each (var it:* in items)
+                    {
+                        if (tmTryUseVitItem(it))
+                        {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+                for (var i:int = 0; i < n; i++)
+                {
+                    if (tmTryUseVitItem(items[i]))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("找活力果异常：" + err.message);
+            }
+            return false;
+        }
+
+        private function tmTryUseVitItem(item:*):Boolean
+        {
+            if (!item)
+            {
+                return false;
+            }
+            try
+            {
+                var name:String = item["name"] != undefined ? String(item["name"]) : "";
+                if (name.indexOf("活力") >= 0 || name.indexOf("活力果") >= 0)
+                {
+                    var index:int = int(item["index"]);
+                    var itemId:int = int(item["itemId"]);
+                    var send:* = def("net.protocol.goods.Send");
+                    if (send && index > 0)
+                    {
+                        send["useRenew"](index);
+                        logLine("✓ 使用活力果 name=" + name + " itemId=" + itemId + " index=" + index);
+                        return true;
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return false;
+        }
+
+        // ===== 协议旁听 =====
+        private function zcInstallHooks():void
+        {
+            if (_zcHooked)
+            {
+                return;
+            }
+            logLine("协议钩子：30509=" + hookProto(30509, onZcMatchData)
+                + " 30501=" + hookProto(30501, onZcUnifyRet)
+                + " 30481=" + hookProto(30481, onZcDonateRes)
+                + " 30469=" + hookProto(30469, onZcUpgradeRes)
+                + " 30525=" + hookProto(30525, onZcGodCampRet));
+            _zcHooked = true;
+        }
+
+        // 30509 匹配数据：int ret, unsignedInt pid, …
+        private function onZcMatchData(b:*):void
+        {
+            var peek:Array = zcPeek(b, 2);
+            var ret:int = int(peek[0]);
+            var pid:int = int(peek[1]);
+            if (_zcOn)
+            {
+                logLine("◀ 30509 匹配回包 ret=" + ret + " pid=" + pid
+                    + " 我的id=" + zcMyId() + " 状态=" + zcStateName());
+                if (_zcState == ZC_SEARCH)
+                {
+                    _zcMatchPid = pid;
+                    _zcGotMatch = true;
+                }
+            }
+        }
+
+        // 30501 城池通用错误码
+        private function onZcUnifyRet(b:*):void
+        {
+            if (!_zcOn)
+            {
+                return;
+            }
+            var peek:Array = zcPeek(b, 1);
+            var ret:int = int(peek[0]);
+            logLine("◀ 30501 城池回包 ret=" + ret + " 状态=" + zcStateName());
+            if (ret == -29)
+            {
+                logLine("服务端：资源仓库满(-29) → 进入维护（升级/捐献）");
+                zcCloseAttackPanel();
+                zcSetState(ZC_MAINTAIN);
+                return;
+            }
+            if (_zcState != ZC_SEARCH && _zcState != ZC_CHALLENGE)
+            {
+                return;
+            }
+            if (ret == -30)
+            {
+                logLine("服务端：征战匹配失败(-30) → 关面板重试");
+                zcCloseAttackPanel();
+                zcSetState(ZC_RETRY);
+            }
+            else if (ret == -31)
+            {
+                logLine("服务端：耐久值过低(-31) → 关面板重试");
+                zcCloseAttackPanel();
+                zcSetState(ZC_RETRY);
+            }
+            else if (ret == -15)
+            {
+                zcStop("服务端返回资源满(-15)，停止征战");
+            }
+            else if (ret == -16)
+            {
+                zcStop("服务端返回资源不足(-16)，停止征战");
+            }
+        }
+
+        // 30481 城墙维修捐赠回包
+        private function onZcDonateRes(b:*):void
+        {
+            if (!_zcOn)
+            {
+                return;
+            }
+            var peek:Array = zcPeek(b, 1);
+            _zcDonateRet = int(peek[0]);
+            logLine("◀ 30481 修墙捐赠回包 ret=" + _zcDonateRet);
+        }
+
+        // 30469 建筑升级回包：int result, unsignedInt id
+        private function onZcUpgradeRes(b:*):void
+        {
+            if (!_zcOn)
+            {
+                return;
+            }
+            var peek:Array = zcPeek(b, 2);
+            _zcUpgradeRet = int(peek[0]);
+            logLine("◀ 30469 升级回包 result=" + _zcUpgradeRet + " id=" + int(peek[1])
+                + (_zcUpgradeRet == 1 ? " ✓成功" : " ✗失败"));
+        }
+
+        // 30525 军营通用回包：int opType, int result, …（opType5=捐献）
+        private function onZcGodCampRet(b:*):void
+        {
+            if (!_zcOn)
+            {
+                return;
+            }
+            var peek:Array = zcPeek(b, 2);
+            var opType:int = int(peek[0]);
+            var result:int = int(peek[1]);
+            _zcGodCampRet = result;
+            if (opType == 5)
+            {
+                logLine("◀ 30525 军营捐献回包 opType=" + opType + " result=" + result
+                    + (result == 1 ? " ✓捐献成功" : " ✗失败"));
+            }
+        }
+
+        // ===== 字节窥探 / 协议包装 =====
+        private function zcPeek(b:*, n:int):Array
+        {
+            var out:Array = [];
+            var pos:int = -1;
+            var i:int = 0;
+            try
+            {
+                pos = int(b["position"]);
+                for (i = 0; i < n; i++)
+                {
+                    out.push(int(b["readInt"]()));
+                }
+                b["position"] = pos;
+            }
+            catch (err:Error)
+            {
+                try
+                {
+                    if (pos >= 0)
+                    {
+                        b["position"] = pos;
+                    }
+                }
+                catch (err2:Error)
+                {
+                }
+            }
+            while (out.length < n)
+            {
+                out.push(0);
             }
             return out;
         }
 
-        // F9：把全量列表导出成 txt
-        private function saveBuffList():void
-        {
-            if (_allBuffs.length == 0)
-            {
-                scanAllBuffs();
-            }
-            if (_allBuffs.length == 0)
-            {
-                setStatus("无 buff 数据可导出（配置未加载）");
-                return;
-            }
-            try
-            {
-                var ba:ByteArray = new ByteArray();
-                ba.writeUTFBytes(buffListText());
-                var fr:FileReference = new FileReference();
-                fr.save(ba, "propBuff_list.txt");
-                setStatus("已弹出保存框：propBuff_list.txt（" + _allBuffs.length + " 条）");
-            }
-            catch (err:Error)
-            {
-                setStatus("导出失败：" + err.message);
-            }
-        }
-
-        // 包装协议回调：NetData.register 重复注册会抛错，且 g_msgDic 是公开静态字典，
-        // 这里直接替换字典项 —— 有游戏原回调时"我们先记录，再交给游戏"，不会打断游戏逻辑
         private function hookProto(pid:int, fn:Function):String
         {
             var ret:String = "未执行";
@@ -853,7 +3333,7 @@ package
                             fn(b);
                             orig(b);
                         };
-                        ret = "已包装游戏回调";
+                        ret = "已包装";
                     }
                 }
             }
@@ -864,424 +3344,110 @@ package
             return ret;
         }
 
-        // 挂 1322 ST_PLUG_IN_ADD_BUFF 回包 + 1297 ST_ADD_BUFF 推送 + 1298 ST_OBJ_ADD_BUFF（服务端加buff，游戏已注册→包装）
-        private function hookReply():void
+        // ===== 面板查找 / 关闭 / 按钮点击 =====
+        private function zcFindAttackPanel():*
         {
-            if (_replyHooked)
-            {
-                return;
-            }
-            logLine("1322 " + hookProto(1322, onPlugInBuffReply)
-                + " | 1297 " + hookProto(1297, onAddBuffPush)
-                + " | 1298 " + hookProto(1298, onServerAddBuff));
-            _replyHooked = true;
-            hookAllProtos();
-        }
-
-        // 旁听 g_msgDic 里**全部**已注册协议：buff 也可能从 1308/1309/1311 等更新协议下来，
-        // 只盯 1297/1298 会漏。仅在观察窗口内打日志（_watchId / _sentAt 后15秒），不影响游戏处理
-        private function hookAllProtos():void
-        {
-            if (_allHooked)
-            {
-                return;
-            }
             try
             {
-                var nd:* = def("signal.NetData");
-                var dic:* = nd ? nd["g_msgDic"] : null;
-                if (!dic)
+                var cls:* = def("func.kingdom.kingdomAttack.KingdomAttackPanel");
+                if (!cls || !stage)
                 {
-                    return;
+                    return null;
                 }
-                var cnt:int = 0;
-                for (var pid:* in dic)
+                return zcFindChild(stage, cls);
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
+
+        private function zcFindChild(root:DisplayObjectContainer, cls:*):*
+        {
+            if (!root)
+            {
+                return null;
+            }
+            if (root is cls)
+            {
+                return root;
+            }
+            var n:int = root.numChildren;
+            for (var i:int = 0; i < n; i++)
+            {
+                var c:DisplayObject = root.getChildAt(i);
+                var hit:* = zcFindChild(c as DisplayObjectContainer, cls);
+                if (hit)
                 {
-                    var ipid:int = int(pid);
-                    if (ipid == 1322 || ipid == 1297 || ipid == 1298)
+                    return hit;
+                }
+            }
+            return null;
+        }
+
+        private function zcFindChildByName(root:DisplayObjectContainer, name:String):DisplayObject
+        {
+            if (!root)
+            {
+                return null;
+            }
+            if (root.name == name)
+            {
+                return root;
+            }
+            var n:int = root.numChildren;
+            for (var i:int = 0; i < n; i++)
+            {
+                var c:DisplayObject = root.getChildAt(i);
+                if (c.name == name)
+                {
+                    return c;
+                }
+                if (c is DisplayObjectContainer)
+                {
+                    var hit:DisplayObject = zcFindChildByName(c as DisplayObjectContainer, name);
+                    if (hit)
                     {
-                        continue;
-                    }
-                    var orig:* = dic[pid];
-                    if (!(orig is Function))
-                    {
-                        continue;
-                    }
-                    dic[pid] = makeProtoSpy(ipid, orig);
-                    cnt++;
-                }
-                _allHooked = cnt > 0;
-                if (cnt > 0)
-                {
-                    logLine("已旁听全部已注册协议 ×" + cnt + "（观察窗口内打印）");
-                }
-            }
-            catch (err:Error)
-            {
-                logLine("全协议旁听失败: " + err.message);
-            }
-        }
-
-        private function makeProtoSpy(pid:int, orig:Function):Function
-        {
-            return function(b:*):void
-            {
-                if (_watchId >= 0 || (_sentAt >= 0 && getTimer() - _sentAt < 15000))
-                {
-                    if (_spyCount < 20)
-                    {
-                        _spyCount++;
-                        logLine("收 " + pid + (protoName(pid) ? " " + protoName(pid) : "")
-                            + " hex=[" + dumpBytes(b) + "] int=[" + dumpInts(b).join(",") + "]");
-                    }
-                }
-                orig(b);
-            };
-        }
-
-        // 旁听出招事件：F4 后窗口内若 dispatch GAME_PLAY_THROW，说明 playThrow(1282) 真发出去了
-        private function hookThrow():void
-        {
-            if (_throwHooked)
-            {
-                return;
-            }
-            try
-            {
-                var g:* = def("cfg.Global");
-                var bus:* = g ? g["g_NetEvents"] : null;
-                if (!bus)
-                {
-                    return;
-                }
-                bus["addEventListener"]("GAME_PLAY_THROW", onThrowEvt);
-                _throwHooked = true;
-            }
-            catch (err:Error)
-            {
-            }
-        }
-
-        private function onThrowEvt(e:*):void
-        {
-            if (_watchId < 0 && (_sentAt < 0 || getTimer() - _sentAt > 15000))
-            {
-                return;
-            }
-            _sawThrow = true;
-            try
-            {
-                var p:Array = e["Parameter"];
-                logLine("出招 playThrow(1282) skill=" + (p && p.length > 0 ? p[0] : "?")
-                    + " dir=" + (p && p.length > 1 ? p[1] : "?")
-                    + " pos=" + (p && p.length > 4 ? p[2] + "," + p[3] : "?"));
-            }
-            catch (err:Error)
-            {
-            }
-        }
-
-        // 协议号 → 名字（Msg.MSG_MAP）
-        private function protoName(pid:int):String
-        {
-            try
-            {
-                var m:* = def("net.protocol.Msg");
-                var map:* = m ? m["MSG_MAP"] : null;
-                if (map && map[pid] != undefined)
-                {
-                    return String(map[pid]);
-                }
-            }
-            catch (err:Error)
-            {
-            }
-            return "";
-        }
-
-        // 监听 SignalManager.siLogTrace：游戏把"未处理的协议号"打到这个 Signal，
-        // 用来抓服务端下发但我们（或游戏）没注册的协议（典型：1297）
-        private function hookTrace():void
-        {
-            if (_traceHooked)
-            {
-                return;
-            }
-            try
-            {
-                var sm:* = def("signal.SignalManager");
-                if (!sm)
-                {
-                    return;
-                }
-                var sig:* = sm["siLogTrace"];
-                if (!sig)
-                {
-                    return;
-                }
-                sig["add"](onTraceMsg);
-                _traceHooked = true;
-                logLine("已监听 siLogTrace（未处理协议号）");
-            }
-            catch (err:Error)
-            {
-                logLine("siLogTrace 挂载失败: " + err.message);
-            }
-        }
-
-        private function onTraceMsg(msg:String):void
-        {
-            if (!msg)
-            {
-                return;
-            }
-            var key:String = "未处理的协议号";
-            var i:int = msg.indexOf(key);
-            if (i < 0)
-            {
-                return;
-            }
-            var hexs:String = String(msg.substr(i + key.length)).replace(/^[\s:：=]*/, "");
-            var pid:int = parseInt(hexs, 16);
-            if (isNaN(pid))
-            {
-                return;
-            }
-            if (_sawUnknown.length < 12)
-            {
-                _sawUnknown.push("0x" + pid.toString(16));
-            }
-            if (_watchId < 0 && (_sentAt < 0 || getTimer() - _sentAt > 15000))
-            {
-                return;
-            }
-            logLine("未注册协议 0x" + pid.toString(16) + " (id " + pid + (protoName(pid) ? " " + protoName(pid) : "") + ") 服务端下发被丢弃");
-        }
-
-        // 读 b 全部字节为 hex（读完复位 position，不影响后续 readInt）
-        private function dumpBytes(b:*):String
-        {
-            var pos:int = -1;
-            var out:String = "";
-            try
-            {
-                pos = int(b["position"]);
-                var n:int = 0;
-                while (b["bytesAvailable"] > 0 && n < 32)
-                {
-                    var v:int = int(b["readUnsignedByte"]());
-                    out += (v < 16 ? "0" : "") + v.toString(16) + " ";
-                    n++;
-                }
-                b["position"] = pos;
-            }
-            catch (err:Error)
-            {
-            }
-            return out;
-        }
-
-        // 读 b 中的 int 序列（复位 position）
-        private function dumpInts(b:*):Array
-        {
-            var parts:Array = [];
-            var pos:int = -1;
-            try
-            {
-                pos = int(b["position"]);
-                var n:int = 0;
-                while (b["bytesAvailable"] >= 4 && n < 8)
-                {
-                    parts.push(int(b["readInt"]()));
-                    n++;
-                }
-                b["position"] = pos;
-            }
-            catch (err:Error)
-            {
-            }
-            return parts;
-        }
-
-        private function onPlugInBuffReply(b:*):void
-        {
-            _saw1322 = true;
-            var dt:int = _sentAt >= 0 ? (getTimer() - _sentAt) : -1;
-            logLine("回 1322 (+" + dt + "ms) hex=[" + dumpBytes(b) + "] int=[" + dumpInts(b).join(",") + "]");
-        }
-
-        private function onAddBuffPush(b:*):void
-        {
-            _saw1297 = true;
-            var dt:int = _sentAt >= 0 ? (getTimer() - _sentAt) : -1;
-            logLine("推 1297 (+" + dt + "ms) hex=[" + dumpBytes(b) + "] int=[" + dumpInts(b).join(",") + "]");
-        }
-
-        // 1298 ST_OBJ_ADD_BUFF：服务端下发"给某角色加buff"（游戏自己也要处理，我们只旁听）
-        private function onServerAddBuff(b:*):void
-        {
-            var ids:Array = peekBuffPush(b);
-            var dt:int = _sentAt >= 0 ? (getTimer() - _sentAt) : -1;
-            var hit:Boolean = _awaitId >= 0 && ids.indexOf(_awaitId) >= 0;
-            if (hit)
-            {
-                _saw1298 = true;
-            }
-            logLine("推 1298 加buff ids=[" + ids.join(",") + "]" + (hit ? " ←含目标buff" : "") + " (+" + dt + "ms)");
-        }
-
-        // 只窥 1298 的 buffId 列表，读完复位 position，不影响游戏自己的解析
-        // 结构：int roleId, short count, { int buffId, int time, int n, n×int, int a, int b, int c }
-        private function peekBuffPush(b:*):Array
-        {
-            var out:Array = [];
-            var pos:int = -1;
-            try
-            {
-                pos = int(b["position"]);
-                b["readInt"]();
-                var n:int = int(b["readShort"]());
-                if (n > 0 && n < 64)
-                {
-                    for (var i:int = 0; i < n; i++)
-                    {
-                        out.push(int(b["readInt"]()));
-                        b["readInt"]();
-                        var k:int = int(b["readInt"]());
-                        if (k < 0)
-                        {
-                            k = 0;
-                        }
-                        if (k > 64)
-                        {
-                            k = 64;
-                        }
-                        for (var j:int = 0; j < k; j++)
-                        {
-                            b["readInt"]();
-                        }
-                        b["readInt"]();
-                        b["readInt"]();
-                        b["readInt"]();
-                    }
-                }
-                b["position"] = pos;
-            }
-            catch (err:Error)
-            {
-                try
-                {
-                    if (pos >= 0)
-                    {
-                        b["position"] = pos;
-                    }
-                }
-                catch (err2:Error)
-                {
-                }
-            }
-            return out;
-        }
-
-        // 发送后轮询自身 buffContainer，确认 buff 是否真的挂上
-        private function watchBuff(id:int):void
-        {
-            if (_watchPoll >= 0)
-            {
-                clearInterval(_watchPoll);
-                _watchPoll = -1;
-            }
-            _watchId = id;
-            _watchTries = 0;
-            _watchPoll = setInterval(checkWatch, 500);
-        }
-
-        private function checkWatch():void
-        {
-            _watchTries++;
-            var found:Boolean = false;
-            try
-            {
-                var gdc:* = def("data.GameData");
-                var me:* = gdc ? gdc["me"] : null;
-                var bc:* = me ? me["buffContainer"] : null;
-                if (bc)
-                {
-                    var all:* = bc["getAllBuff"]();
-                    if (all)
-                    {
-                        for each (var b:* in all)
-                        {
-                            if (b && b["data"] && int(b["data"]["id"]) == _watchId)
-                            {
-                                found = true;
-                                break;
-                            }
-                        }
+                        return hit;
                     }
                 }
             }
-            catch (err:Error)
-            {
-            }
-            if (found)
-            {
-                stopWatch();
-                setStatus("buff " + _watchId + " 已挂在角色buff栏"
-                    + (_saw1298 || _saw1322 || _saw1297 ? "（服务端有下发）" : "（仅本地可见，服务端未下发）"));
-                if (_shown)
-                {
-                    refresh();
-                }
-                return;
-            }
-            if (_watchTries >= 12)
-            {
-                stopWatch();
-                setStatus("buff " + _watchId + " 6秒未挂上 | 出招包=" + (_sawThrow ? "已发" : "未发")
-                    + " 1322回包=" + (_saw1322 ? "有" : "无")
-                    + " 1297推送=" + (_saw1297 ? "有" : "无")
-                    + " 1298推送=" + (_saw1298 ? "有" : "无")
-                    + " | 未注册协议=" + (_sawUnknown.length > 0 ? _sawUnknown.join("/") : "无")
-                    + " | 房间=" + inRoom()
-                    + "（上方日志有全部回包）");
-            }
+            return null;
         }
 
-        private function stopWatch():void
+        // 点征战面板上的具名按钮（如 fla_btnContinue=继续寻找）
+        private function zcClickAttackBtn(btnName:String):Boolean
         {
-            if (_watchPoll >= 0)
-            {
-                clearInterval(_watchPoll);
-                _watchPoll = -1;
-            }
-            _watchId = -1;
-        }
-
-        // 多行滚动日志（7 行），避免后到的消息覆盖先到的诊断
-        private function logLine(msg:String):void
-        {
-            var ts:String = _t0 < 0 ? "" : ((getTimer() - _t0) / 1000).toFixed(1) + "s ";
-            _logLines.push(ts + msg);
-            while (_logLines.length > LOG_LINES)
-            {
-                _logLines.shift();
-            }
-            if (_status)
-            {
-                _status.text = _logLines.join("\n");
-            }
-        }
-
-        private function setStatus(msg:String):void
-        {
-            logLine(msg);
             try
             {
-                var pc:* = def("ui.prompt.PromptControl");
-                if (pc)
+                var p:* = zcFindAttackPanel();
+                if (!p)
                 {
-                    pc["getInstance"]()["autoDestroyText"](msg);
+                    return false;
+                }
+                var btn:* = zcFindChildByName(p as DisplayObjectContainer, btnName);
+                if (!btn)
+                {
+                    return false;
+                }
+                btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                return true;
+            }
+            catch (err:Error)
+            {
+            }
+            return false;
+        }
+
+        private function zcCloseAttackPanel():void
+        {
+            try
+            {
+                var p:* = zcFindAttackPanel();
+                if (p)
+                {
+                    p["windowClose"]();
+                    logLine("已 windowClose 征战面板（重置 m_isInLife）");
                 }
             }
             catch (err:Error)
@@ -1289,8 +3455,10 @@ package
             }
         }
 
-        private function togglePanel():void
-        {            if (_shown)
+        // ===== F1 帮助面板 =====
+        private function toggleHelp():void
+        {
+            if (_shown)
             {
                 if (_panel && _panel.parent)
                 {
@@ -1308,70 +3476,141 @@ package
             {
                 buildPanel();
             }
-            _panel.x = stage.stageWidth - _panel.width - 8;
-            _panel.y = 8;
+            _panel.x = 8;
+            _panel.y = 60;
             stage.addChild(_panel);
             _shown = true;
-            refresh();
+            refreshHelp();
             if (_pollId < 0)
             {
-                _pollId = setInterval(refresh, 1000);
+                _pollId = setInterval(refreshHelp, 1000);
             }
         }
 
         private function buildPanel():void
         {
-            var w:int = 340;
-            var rowH:int = 20;
-            var top:int = 28;
-            var helpH:int = HELP_LINES.length * 13 + 6;
-            var logH:int = LOG_LINES * 13 + 4;
-            var h:int = top + rowH + helpH + logH + 14;
+            var w:int = 420;
+            var helpH:int = HELP_LINES.length * 14 + 8;
+            var top:int = 30;
+            var h:int = top + helpH + 10;
             _panel = new Sprite();
             _panel.graphics.lineStyle(1, 0x3d7fd6, 0.9);
-            _panel.graphics.beginFill(0x08111e, 0.92);
+            _panel.graphics.beginFill(0x08111e, 0.93);
             _panel.graphics.drawRoundRect(0, 0, w, h, 8, 8);
             _panel.graphics.endFill();
             _panel.graphics.lineStyle(1, 0x3d7fd6, 0.5);
-            _panel.graphics.moveTo(8, top - 4);
-            _panel.graphics.lineTo(w - 8, top - 4);
+            _panel.graphics.moveTo(8, top - 6);
+            _panel.graphics.lineTo(w - 8, top - 6);
 
-            _title = makeText("角色攻击力（F7 关闭）", 13, 0x9fd0ff, true, "left", w - 20);
+            _title = makeText("刷图脚本　F1 关闭面板（可拖拽）", 13, 0x9fd0ff, true, "left", w - 20);
             _title.x = 10;
-            _title.y = 5;
+            _title.y = 6;
             _title.mouseEnabled = true;
             _panel.addChild(_title);
 
-            // 只保留攻击力一行
-            var lab:TextField = makeText("攻击力", 12, 0x9fb4cc, false, "left", 70);
-            lab.x = 14;
-            lab.y = top;
-            _panel.addChild(lab);
-            var val:TextField = makeText("-", 13, 0xffffff, true, "right", w - 100);
-            val.x = 88;
-            val.y = top;
-            _panel.addChild(val);
-            _values.push(val);
-
-            // 按键功能介绍
-            var help:TextField = makeText(HELP_LINES.join("\n"), 10, 0x7f9fc0, false, "left", w - 20);
+            var help:TextField = makeText(HELP_LINES.join("\n"), 11, 0xc8dcf0, false, "left", w - 20);
             help.x = 10;
-            help.y = top + rowH + 4;
+            help.y = top;
             help.height = helpH;
             help.multiline = true;
-            help.wordWrap = false;
+            help.wordWrap = true;
             _panel.addChild(help);
 
-            _status = makeText("F4 释放加攻技能　F6 本地模拟　Shift+F6 GM1321", 10, 0x7f9fc0, false, "left", w - 20);
-            _status.x = 10;
-            _status.y = top + rowH + helpH + 6;
-            _status.wordWrap = true;
-            _status.multiline = true;
-            _status.height = logH;
-            _status.mouseEnabled = false;
-            _panel.addChild(_status);
-
             _panel.addEventListener(MouseEvent.MOUSE_DOWN, onDragStart);
+        }
+
+        private function refreshHelp():void
+        {
+            if (!_panel)
+            {
+                return;
+            }
+            if (_panel.parent === stage && stage.getChildIndex(_panel) < stage.numChildren - 1)
+            {
+                stage.addChild(_panel);
+            }
+        }
+
+        // ===== 顶部状态条（F1/F2 任一开启时常驻显示，全关时隐藏） =====
+        private function hudUpdate():void
+        {
+            var active:Boolean = _tmOn || _zcOn;
+            if (!active)
+            {
+                if (_hud && _hud.parent)
+                {
+                    _hud.parent.removeChild(_hud);
+                }
+                if (_hudPollId >= 0)
+                {
+                    clearInterval(_hudPollId);
+                    _hudPollId = -1;
+                }
+                return;
+            }
+            if (!_hud)
+            {
+                _hud = new Sprite();
+                _hud.graphics.beginFill(0x050b16, 0.85);
+                _hud.graphics.drawRect(0, 0, 1000, 24);
+                _hud.graphics.endFill();
+                _hud.graphics.lineStyle(1, 0x3d7fd6, 0.8);
+                _hud.graphics.moveTo(0, 23.5);
+                _hud.graphics.lineTo(1000, 23.5);
+                _hudText = makeText("", 12, 0xdfeeff, true, "left", 984);
+                _hudText.x = 8;
+                _hudText.y = 4;
+                _hud.addChild(_hudText);
+            }
+            if (!_hud.parent)
+            {
+                stage.addChild(_hud);
+            }
+            if (stage.getChildIndex(_hud) < stage.numChildren - 1)
+            {
+                stage.addChild(_hud);
+            }
+            var funcName:String = _tmOn ? "天命兽剧情副本" : "城池征战";
+            var dungeon:String = "-";
+            var clears:String = "-";
+            var total:String = "0";
+            if (_tmOn)
+            {
+                if (_tmDungeonList.length > 0)
+                {
+                    var idx:int = _tmDungeonIdx;
+                    if (idx < 0 || idx >= _tmDungeonList.length)
+                    {
+                        idx = 0;
+                    }
+                    var did:int = int(_tmDungeonList[idx]);
+                    var dname:String = "";
+                    if (idx < _tmDungeonNames.length && _tmDungeonNames[idx])
+                    {
+                        dname = String(_tmDungeonNames[idx]);
+                    }
+                    dungeon = dname ? (dname + " (" + did + ")") : String(did);
+                }
+                else
+                {
+                    dungeon = "发现中…";
+                }
+                clears = _tmDungeonClears + "/" + TM_CLEARS_PER_DUNGEON;
+                total = String(_tmRounds);
+            }
+            else
+            {
+                dungeon = "—";
+                total = String(_zcRounds);
+            }
+            _hudText.text = "触发功能：" + funcName
+                + "　进行中的副本：" + dungeon
+                + "　当前副本次数：" + clears
+                + "　总刷图次数：" + total;
+            if (_hudPollId < 0)
+            {
+                _hudPollId = setInterval(hudUpdate, 500);
+            }
         }
 
         private function makeText(text:String, size:int, color:int, bold:Boolean, align:String, width:Number):TextField
@@ -1408,74 +3647,27 @@ package
             _dragging = false;
         }
 
-        private function refresh():void
+        // ===== 日志（只写本地文件，不在页面显示） =====
+        private function logLine(msg:String):void
         {
-            if (!_panel)
-            {
-                return;
-            }
-            if (_panel.parent === stage && stage.getChildIndex(_panel) < stage.numChildren - 1)
-            {
-                stage.addChild(_panel);
-            }
-            _title.text = "角色攻击力（F7 关闭）";
-            subscribe();
-            _values[0].text = readAttack();
+            var ts:String = _t0 < 0 ? "" : ((getTimer() - _t0) / 1000).toFixed(1) + "s ";
+            postLog(ts + msg + "\n");
         }
 
-        // 只读角色物理攻击力（F4/F6 本地加 buff 后会同步 me.physicsAttack）
-        private function readAttack():String
+        private function postLog(text:String):void
         {
             try
             {
-                var gdc:* = def("data.GameData");
-                var me:* = gdc ? gdc["me"] : null;
-                if (!me)
-                {
-                    return "等待进入游戏…";
-                }
-                return String(int(me["physicsAttack"]));
+                var loader:URLLoader = new URLLoader();
+                loader.dataFormat = URLLoaderDataFormat.TEXT;
+                var req:URLRequest = new URLRequest("/www_sjsj/myt/hook-log");
+                req.method = URLRequestMethod.POST;
+                req.contentType = "text/plain;charset=UTF-8";
+                req.data = text;
+                loader.load(req);
             }
             catch (err:Error)
             {
-            }
-            return "-";
-        }
-
-        private function subscribe():void
-        {
-            if (_subscribed)
-            {
-                return;
-            }
-            try
-            {
-                var g:* = def("cfg.Global");
-                if (!g)
-                {
-                    return;
-                }
-                var bus:* = g["g_LocalEvents"];
-                if (!bus)
-                {
-                    return;
-                }
-                bus["addEventListener"]("SOUL_EQUIP_CHANGED", onSoulEvent);
-                bus["addEventListener"]("SOUL_LEVEL_CHANGED", onSoulEvent);
-                bus["addEventListener"]("SOUL_CHANGE", onSoulEvent);
-                bus["addEventListener"]("SOUL_LIST_CHANGED", onSoulEvent);
-                _subscribed = true;
-            }
-            catch (e:Error)
-            {
-            }
-        }
-
-        private function onSoulEvent(e:Event):void
-        {
-            if (_shown)
-            {
-                refresh();
             }
         }
 
