@@ -14,6 +14,7 @@ const net = require('net');
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
+const pkAI = require('./pk-ai-bridge');
 
 const TIMEOUT_MS = 10000;
 const ATTEMPTS = 3;
@@ -37,6 +38,8 @@ const HOOK_FILE = path.join(__dirname, 'hook', 'dist', 'hook.swf');
 // Hook.as 的日志落盘：POST /www_sjsj/myt/hook-log → 追加写入 hook-log.txt
 const HOOK_LOG_PATH = '/www_sjsj/myt/hook-log';
 const HOOK_LOG_FILE = path.join(__dirname, 'hook', 'dist', 'hook-log.txt');
+const PATHFIND_PATH = '/www_sjsj/myt/pathfind.json';
+const PATHFIND_FILE = path.join(__dirname, 'hook', 'dist', 'pathfind.json');
 const GAME_HTML_RE = /\/game\.html$/i;
 const EMBED_RE = /resVersion\s*\+\s*"\/Loading_[^"]+\.swf"/;
 
@@ -287,7 +290,12 @@ function handleHook(req, res) {
   }
 }
 
-// Hook.as 把面板日志 POST 过来，追加写进 hook-log.txt，方便离线排查
+// 每个实例的代理端口不同 → 日志按端口分文件，多开互不干扰（hook-log-<port>.txt）
+function hookLogPath() {
+  return port ? HOOK_LOG_FILE.replace(/\.txt$/, '-' + port + '.txt') : HOOK_LOG_FILE;
+}
+
+// Hook.as 把面板日志 POST 过来，追加写进 hook-log-<port>.txt，方便离线排查
 function handleHookLog(req, res) {
   if (req.method !== 'POST') {
     res.writeHead(405, { 'content-type': 'text/plain' });
@@ -300,12 +308,13 @@ function handleHookLog(req, res) {
     try {
       const body = Buffer.concat(chunks);
       if (body.length && body.length <= 65536) {
+        const lp = hookLogPath();
         // Hook 启动时发 ###CLEAR### 标记 → 清空上一次运行的日志，再写入本次内容
         if (body.slice(0, 11).toString('utf8') === '###CLEAR###') {
           const nl = body.indexOf(10); // 第一个 \n
-          fs.writeFileSync(HOOK_LOG_FILE, nl >= 0 ? body.slice(nl + 1) : Buffer.alloc(0));
+          fs.writeFileSync(lp, nl >= 0 ? body.slice(nl + 1) : Buffer.alloc(0));
         } else {
-          fs.appendFileSync(HOOK_LOG_FILE, body);
+          fs.appendFileSync(lp, body);
         }
       }
       res.writeHead(204);
@@ -315,6 +324,27 @@ function handleHookLog(req, res) {
     }
   });
   req.on('error', function () { /* ignore */ });
+}
+
+// 寻路配置：Hook 每次切图(793)拉取一次；mtime 缓存，改完 JSON 下一张图直接生效（不用重启）
+let pfCache = { mtimeMs: 0, body: null };
+function handlePathfind(req, res) {
+  try {
+    const st = fs.statSync(PATHFIND_FILE);
+    if (!pfCache.body || st.mtimeMs !== pfCache.mtimeMs) {
+      pfCache = { mtimeMs: st.mtimeMs, body: fs.readFileSync(PATHFIND_FILE) };
+    }
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': pfCache.body.length,
+      'cache-control': 'no-cache'
+    });
+    if (req.method === 'HEAD') res.end();
+    else res.end(pfCache.body);
+  } catch (e) {
+    res.writeHead(404, { 'content-type': 'application/json', 'cache-control': 'no-cache' });
+    res.end('{"default":{},"maps":{}}');
+  }
 }
 
 // --- game.html 改写（把主 SWF embed 换成本地 hook.swf） ------------------------
@@ -428,18 +458,23 @@ function handleRequest(req, res) {
     return;
   }
 
+  if (u.pathname === PATHFIND_PATH) {
+    handlePathfind(req, res);
+    return;
+  }
+
+  if (u.pathname === pkAI.PREFIX || u.pathname.indexOf(pkAI.PREFIX + '/') === 0) {
+    pkAI.handle(req, res, u.pathname);
+    return;
+  }
+
   if (GAME_HTML_RE.test(u.pathname)) {
     handleGameHtml(req, res, target);
     return;
   }
 
-  if (FLASHCN_HOST.test(u.hostname)) {
-    log('BLOCKED REQ ' + target);
-    res.writeHead(502, { 'content-type': 'text/plain' });
-    res.end('blocked');
-    return;
-  }
-
+  // flash.cn = 重橙 Flash 中心（fpUpdate/flashupdate 检查）：必须放行，
+  // 插件检查失败(502)时会弹「当前版本已不再支持，请升级至最新的Flash大厅版」遮罩。
   if (!QUIET_HOST.test(u.hostname)) log('REQ ' + target);
 
   // 只有游戏域 /www_sjsj/ 下的 SWF 走严格本地；其余一律透传。
@@ -455,12 +490,7 @@ function handleConnect(req, socket, head) {
   const hostPart = idx > 0 ? req.url.slice(0, idx) : req.url;
   const p = idx > 0 ? parseInt(req.url.slice(idx + 1), 10) : 443;
   if (!QUIET_HOST.test(hostPart)) log('CONNECT ' + hostPart + ':' + p);
-  if (FLASHCN_HOST.test(hostPart)) {
-    log('BLOCKED CONNECT ' + hostPart + ':' + p);
-    socket.write('HTTP/1.1 502 Blocked\r\nConnection: close\r\n\r\n');
-    socket.destroy();
-    return;
-  }
+  // flash.cn 的 HTTPS 检查放行（同上：拦截会导致 EOL 弹窗遮罩）
   const up = net.connect(p, hostPart, function () {
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
     if (head) up.write(head);

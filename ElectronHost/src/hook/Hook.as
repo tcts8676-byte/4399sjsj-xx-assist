@@ -30,6 +30,8 @@ package
         private static const HELP_LINES:Array = [
             "Ctrl+F1　城池征战　开关",
             "Ctrl+F2　天命兽剧情副本　开关",
+            "F2　　　一键日常　启动 / 停止",
+            "　　　　活动大厅 → 试炼塔(非GP) → 日常 → 今日/本周奖励",
             "F1　　　关闭本面板（可拖拽）",
             "",
             "顶部状态条：功能 / 进行中副本 / 次数 / 总数"
@@ -125,6 +127,35 @@ package
         private var _f1Held:Boolean = false;
         private var _ctrlF1Held:Boolean = false;
         private var _ctrlF2Held:Boolean = false;
+        private var _f2Held:Boolean = false;
+
+        // F2 日常：所有动作等待真实回包/场景变化，不把打开任务入口当完成。
+        private var _dailyOn:Boolean = false;
+        private var _dailyTimer:int = -1;
+        private var _dailyState:String = "OFF";
+        private var _dailySince:int = 0;
+        private var _dailyHeartbeat:int = 0;
+        private var _dailyJobs:Array = [];
+        private var _dailyIndex:int = 0;
+        private var _dailyJob:Object;
+        private var _dailyUsed:Object = {};
+        private var _dailyBlocked:Object = {};
+        private var _dailyHooks:Object = {};
+        private var _dailyReplies:Object = {};
+        private var _dailyTasks:Array = [];
+        private var _dailyTaskIndex:int = 0;
+        private var _dailyTask:Object;
+        private var _dailyAction:int = 0;
+        private var _dailyActionAt:int = 0;
+        private var _dailyCompleted:int = 0;
+        private var _dailySummary:Array = [];
+        private var _dailyCardAt:int = 0;
+        private var _dailySawReward:Boolean = false;
+        private var _dailyQuietAt:int = 0;
+        private var _dailyRewardPending:Object;
+        private var _dailyRewardTried:Object = {};
+        private var _dailyCatTried:Object = {};
+        private var _dailyReturnToTask:Boolean = false;
 
         // ===== Ctrl+F2 天命兽剧情副本 状态 =====
         private var _tmOn:Boolean = false;
@@ -199,6 +230,7 @@ package
             _t0 = getTimer();
             stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown);
             stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp);
+            stage.addEventListener(Event.DEACTIVATE, dailyDeactivate);
             stage.addEventListener(MouseEvent.MOUSE_MOVE, onDragMove);
             stage.addEventListener(MouseEvent.MOUSE_UP, onDragEnd);
             postLog("###CLEAR###\n===== Hook 启动 =====\n");
@@ -279,8 +311,14 @@ package
                     if (!_ctrlF2Held)
                     {
                         _ctrlF2Held = true;
+                        if (_dailyOn) dailyStop("切换到 Ctrl+F2");
                         toggleTM();
                     }
+                }
+                else if (!_f2Held && !e.altKey && !e.shiftKey)
+                {
+                    _f2Held = true;
+                    toggleDaily();
                 }
             }
         }
@@ -295,7 +333,712 @@ package
             else if (e.keyCode == Keyboard.F2)
             {
                 _ctrlF2Held = false;
+                _f2Held = false;
             }
+        }
+
+        // ===== F2 一键日常 =====
+        private function dailyDeactivate(e:Event):void
+        {
+            _f2Held = false;
+            _ctrlF2Held = false;
+        }
+
+        private function dailyInstance(name:String):*
+        {
+            var cls:* = def(name);
+            if (!cls) throw new Error("模块未加载：" + name);
+            return cls["getInstance"]();
+        }
+
+        private function dailySend(name:String, method:String, args:Array = null):void
+        {
+            var cls:* = def(name);
+            if (!cls) throw new Error("协议模块未加载：" + name);
+            cls[method].apply(cls, args || []);
+            logLine("[日常请求] " + name + "." + method + "(" + (args || []).join(",") + ")");
+        }
+
+        private function dailyState(state:String):void
+        {
+            logLine("[日常阶段] " + _dailyState + " → " + state);
+            _dailyState = state;
+            _dailySince = getTimer();
+            _dailyQuietAt = 0;
+            hudUpdate();
+        }
+
+        private function dailyStop(reason:String):void
+        {
+            _dailyOn = false;
+            if (_dailyTimer >= 0) clearInterval(_dailyTimer);
+            _dailyTimer = -1;
+            dailyRelease();
+            logLine("[日常停止] " + reason + "；结束副本=" + _dailyCompleted
+                + "；任务处理=" + _dailyTaskIndex + "/" + _dailyTasks.length);
+            if (_dailySummary.length) logLine("[日常汇总]\n" + _dailySummary.join("\n"));
+            _dailyState = "OFF";
+            hudUpdate();
+        }
+
+        private function toggleDaily():void
+        {
+            if (_dailyOn) { dailyStop("用户按 F2 停止"); return; }
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"]) { logLine("[日常] 请进入游戏后按 F2"); return; }
+            if (zcIsInRoom()) { logLine("[日常] 请先退出当前队伍/副本，再按 F2"); return; }
+            if (_zcOn) toggleCampaign();
+            if (_tmOn) toggleTM();
+            _dailyJobs = []; _dailyTasks = []; _dailySummary = [];
+            _dailyReplies = {};
+            _dailyIndex = 0; _dailyTaskIndex = 0; _dailyCompleted = 0;
+            _dailyUsed = {}; _dailyBlocked = {}; _dailyRewardTried = {}; _dailyCatTried = {};
+            _dailyJob = null; _dailyTask = null; _dailyRewardPending = null;
+            _dailyReturnToTask = false;
+            _dailyOn = true;
+            _dailyHeartbeat = getTimer();
+            try
+            {
+                tmInstallHooks();
+                for each (var pid:int in [5377,4369,4373,5387,5449,5797,1615,8207,9007,9009]) dailyHook(pid);
+                dailyState("BOOT");
+                dailySend("net.protocol.pass.Send", "getPassList");
+                dailyInstance("func.sportGameThird.SportGameThirdControl")["openPanel"](5);
+                _dailyTimer = setInterval(dailyTick, 500);
+            }
+            catch (err:Error) { dailyStop(err.message); }
+        }
+
+        // 原回调先处理数据；只窥探字节并恢复位置。重启F2不重复包装。
+        private function dailyHook(pid:int):void
+        {
+            if (_dailyHooks[pid]) return;
+            var nd:* = def("signal.NetData");
+            var dic:* = nd ? nd["g_msgDic"] : null;
+            var original:* = dic ? dic[pid] : null;
+            if (!(original is Function)) { logLine("[日常钩子] 尚无回调 pid=" + pid); return; }
+            dic[pid] = function(b:*):void
+            {
+                var info:Array = _dailyOn ? zcPeek(b, Math.min(3, int(b["bytesAvailable"]) / 4)) : [];
+                original(b);
+                if (!_dailyOn) return;
+                _dailyReplies[pid] = getTimer();
+                logLine("[日常回包] pid=" + pid + " 首字段=" + info.join(",") + " state=" + _dailyState);
+            };
+            _dailyHooks[pid] = true;
+        }
+
+        private function dailyPanel(name:String):*
+        {
+            var cls:* = def(name);
+            return cls ? zcFindChild(stage, cls) : null;
+        }
+
+        private function dailyClick(panel:*, name:String):Boolean
+        {
+            var btn:* = panel ? zcFindChildByName(panel as DisplayObjectContainer, name) : null;
+            if (!btn || !btn.visible || !btn.mouseEnabled) return false;
+            // SimpleButton/F_button 的灰态由原生处理，避免点击隐藏倒计时按钮。
+            try { if ("enabled" in btn && !btn["enabled"]) return false; } catch (ignored:Error) {}
+            btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
+            logLine("[日常点击] " + name);
+            return true;
+        }
+
+        private function dailyInFight():Boolean
+        {
+            var cfg:* = def("cfg.staticCFG");
+            return cfg && int(cfg["currentFightArea"]) != 0;
+        }
+
+        private function dailyBuildJobs():void
+        {
+            var model:* = dailyInstance("data.Adventure.AdventureModel");
+            var cfg:* = dailyInstance("func.sportGameThird.data.SportGameActivityConfigData");
+            cfg["initConfig"]();
+            var seen:Object = {};
+            for each (var activityId:int in cfg["getActivityDic"]())
+            {
+                var activity:* = cfg["getItem"](activityId);
+                if (!activity) continue;
+                var id:int = int(activity["adventure"]);
+                var ad:* = model["getDataById"](id);
+                var name:String = String(activity["activityName"]);
+                // 大厅中的小游戏/煮酒/竞技不是普通副本；试炼塔留到第二阶段。
+                if (!ad || int(ad["teamType"]) == 3 || /煮酒|盛宴|竞技|PK/i.test(name))
+                {
+                    logLine("[日常大厅跳过] " + name + " id=" + id + " 非普通活动副本/留待试炼塔");
+                    continue;
+                }
+                if (!seen[id]) { seen[id] = true; _dailyJobs.push({id:id, name:name, tower:false, once:false}); }
+            }
+            for each (ad in model["getTeamListByType"](3))
+            {
+                if (!ad || seen[int(ad["id"])]) continue;
+                id = int(ad["id"]);
+                seen[id] = true;
+                _dailyJobs.push({id:id, name:String(ad["title"]), tower:true, once:false});
+            }
+            logLine("[日常发现] 活动/试炼塔副本共=" + _dailyJobs.length);
+            for each (var job:Object in _dailyJobs)
+            {
+                var quota:Object = dailyQuota(job);
+                logLine("[日常次数] " + job.name + " id=" + job.id + " tower=" + job.tower
+                    + " 配置=" + quota.counts + " GP额外=" + quota.gp + " 已用=" + quota.used
+                    + " 上限=" + quota.max + " 共享键=" + quota.key);
+            }
+        }
+
+        private function dailyQuota(job:Object):Object
+        {
+            var gd:* = def("data.GameData");
+            var model:* = dailyInstance("data.Adventure.AdventureModel");
+            var ad:* = model["getDataById"](int(job.id));
+            if (!ad) return {max:0, used:0, gp:0, key:"p" + job.id, counts:"无配置"};
+            var counts:Array = ad["countList"] as Array;
+            var pd:* = gd["g_passKeyBox"]["getValue"](int(job.id));
+            var lg:* = pd && int(pd["limitGroup"]) > 0
+                ? gd["g_limitGroupBox"]["getValue"](int(pd["limitGroup"])) : null;
+            var gp:int = lg ? int(lg["gpExtra"]) : (counts && counts.length > 1 ? int(counts[1]) : 0);
+            var key:String = lg ? "g" + pd["limitGroup"] : "p" + job.id;
+            var used:int = 0;
+            if (lg)
+                for each (var passId:int in lg["passIdArr"]) used += int(gd["g_comPassList"]["getPassComCount"](passId));
+            else used = int(gd["g_comPassList"]["getPassComCount"](int(job.id)));
+            var max:int;
+            if (lg || (counts && counts.length > 1))
+            {
+                max = int(model["getLimitCount"](int(job.id)));
+                // 保留周末次数，仅减GP。共享组使用同一份used防止换难度绕过上限。
+                if (job.tower && (int(gd["me"]["vipStatus"]) == 1 || int(gd["me"]["vipStatus"]) == 3)) max -= gp;
+            }
+            else if (job.tower) max = pd ? int(pd["cycleCount"]) : 0;
+            else max = used + 1; // 活力型无限副本只打一遍，不会无限刷。
+            if (_dailyUsed[key] != null) used = Math.max(used, int(_dailyUsed[key]));
+            return {max:Math.max(0,max), used:used, gp:gp, key:key,
+                limited:Boolean(lg || job.tower || (counts && counts.length > 1)), counts:counts ? counts.join(",") : "无"};
+        }
+
+        private function dailyTick():void
+        {
+            if (!_dailyOn) return;
+            var now:int = getTimer();
+            try
+            {
+                if (now - _dailyHeartbeat > 15000)
+                {
+                    _dailyHeartbeat = now;
+                    logLine("[日常心跳] state=" + _dailyState + " job=" + (_dailyJob ? _dailyJob.id : "-")
+                        + " fight=" + dailyInFight() + " room=" + zcIsInRoom() + " vit=" + tmVit()
+                        + " task=" + (_dailyTask ? _dailyTask.desc : "-") + " elapsed=" + (now - _dailySince));
+                }
+                dailyNotice();
+                switch (_dailyState)
+                {
+                    case "BOOT":
+                        if (!(_dailyReplies[5377] >= _dailySince))
+                        {
+                            if (now - _dailySince > 20000) dailyStop("刷新副本次数无5377回包");
+                            return;
+                        }
+                        dailyBuildJobs();
+                        var hall:* = dailyPanel("func.sportGameThird.ui.SportGameActivityPanel");
+                        if (hall) hall["hide"]();
+                        dailyState("NEXT");
+                        break;
+                    case "NEXT": dailyNextDungeon(); break;
+                    case "ENTER":
+                        if (dailyInFight())
+                        {
+                            _tmPortalId = -1; _tmStage = 1; _tmStageEnterAt = now;
+                            _tmCharging = false; _tmChargeCount = 0; _tmLastSkill = 0;
+                            _dailySawReward = false; _dailyCardAt = 0;
+                            dailyState("FIGHT");
+                        }
+                        else if (now - _dailySince > 2500 && _dailyAction == 0 && zcIsInRoom())
+                        {
+                            _dailyAction = 1;
+                            dailyInstance("control.room.RoomControl")["requestEnterPass"](int(_dailyJob.id));
+                            logLine("[日常进本] 房间已创建，requestEnterPass=" + _dailyJob.id);
+                        }
+                        else if (now - _dailySince > 30000)
+                        {
+                            _dailyBlocked[_dailyJob.id] = true;
+                            _dailySummary.push("副本进本超时：" + _dailyJob.name + "(" + _dailyJob.id + ")");
+                            dailyExitJob(false);
+                        }
+                        break;
+                    case "FIGHT":
+                        if (dailyRewards(now) || !dailyInFight()) { dailyRelease(); dailyState("SETTLE"); return; }
+                        if (now - _dailySince > 600000)
+                        {
+                            _dailyBlocked[_dailyJob.id] = true;
+                            _dailySummary.push("战斗10分钟超时：" + _dailyJob.name);
+                            dailyExitJob(false); return;
+                        }
+                        if (now - _dailySince > 3000 && _dailyAction != 2) { _dailyAction = 2; tmSendAIStart(); }
+                        // 不调用天命兽死亡状态机，避免它切换自己的副本序号。
+                        var alive:* = dailyPanel("ui.alive.PanelSOS");
+                        var gd:* = def("data.GameData");
+                        if (gd["me"] && Boolean(gd["me"]["isDead"]))
+                        {
+                            _dailyBlocked[_dailyJob.id] = true;
+                            _dailySummary.push("死亡退出：" + _dailyJob.name);
+                            dailyExitJob(false); return;
+                        }
+                        tmSkillTick(now); tmMoveTowardPortal(now);
+                        break;
+                    case "SETTLE":
+                        if (now - _dailySince > 90000) { dailyStop("结算90秒未结束，请检查奖励弹窗"); return; }
+                        if (dailyRewards(now)) { _dailyQuietAt = 0; return; }
+                        if (_dailyQuietAt == 0) _dailyQuietAt = now;
+                        if (now - _dailyQuietAt < 8000) return;
+                        if (!_dailySawReward)
+                        {
+                            _dailyBlocked[_dailyJob.id] = true;
+                            _dailySummary.push("未检测到奖励，停止重复该副本：" + _dailyJob.name);
+                        }
+                        dailyExitJob(_dailySawReward);
+                        break;
+                    case "EXIT":
+                        if (dailyInFight() || zcIsInRoom())
+                        {
+                            if (now - _dailySince > 20000) dailyStop("退出超时，请检查队伍/结算弹窗");
+                            return;
+                        }
+                        if (now - _dailySince < 3000) return;
+                        if (_dailyReturnToTask) { _dailyReturnToTask = false; dailyRefreshTask(); }
+                        else dailyState("NEXT");
+                        break;
+                    case "TASK_LOAD":
+                        if (_dailyReplies[4369] >= _dailySince)
+                        {
+                            var model:* = dailyInstance("data.medal.MedalModel");
+                            _dailyTasks = [];
+                            for each (var task:* in model["AchieveSortList"])
+                                _dailyTasks.push({Id:int(task["Id"]), name:String(task["name"]), desc:String(task["desc"]),
+                                    goType:int(task["goType"]), goParam:int(task["goParam"]), prog:int(task["prog"])});
+                            logLine("[日常任务列表] 共=" + _dailyTasks.length);
+                            for each (var t:Object in _dailyTasks) logLine("[日常任务配置] " + t.Id + " " + t.name + " " + t.desc + " goto=" + t.goType + "," + t.goParam);
+                            dailyState("TASK_NEXT");
+                        }
+                        else if (now - _dailySince > 20000) dailyStop("日常列表4369回包超时");
+                        break;
+                    case "TASK_NEXT": dailyNextTask(); break;
+                    case "TASK_ACT": dailyTaskAction(now); break;
+                    case "TASK_VERIFY":
+                        if (_dailyReplies[4369] >= _dailySince)
+                        {
+                            var current:* = dailyCurrentTask();
+                            if (current && (int(current["fin"]) == 0 || int(current["proNow"]) >= int(current["prog"])))
+                            {
+                                if (/躲猫猫/.test(String(_dailyTask.desc))) dailyClaimCats();
+                                dailyEndTask("完成，服务器进度=" + current["proNow"] + "/" + current["prog"]);
+                            }
+                            else if (_dailyAction >= 50 || int(_dailyTask.attempts) >= 50 || !_dailyTask.repeat)
+                                dailyEndTask("动作后仍未完成，进度=" + (current ? current["proNow"] : "未知"));
+                            else { _dailyActionAt = 0; dailyState("TASK_ACT"); }
+                        }
+                        else if (now - _dailySince > 20000) dailyStop("任务刷新无4369回包");
+                        break;
+                    case "CLAIM_LOAD":
+                        if (_dailyReplies[4369] >= _dailySince) dailyState("CLAIM");
+                        else if (now - _dailySince > 20000) dailyStop("领取前刷新无4369回包");
+                        break;
+                    case "CLAIM": dailyClaim(now); break;
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("[日常异常] state=" + _dailyState + " " + err.getStackTrace());
+                dailyStop(err.message);
+            }
+        }
+
+        private function dailyNextDungeon():void
+        {
+            if (_dailyIndex >= _dailyJobs.length) { dailyOpenTasks(); return; }
+            _dailyJob = _dailyJobs[_dailyIndex];
+            var q:Object = dailyQuota(_dailyJob);
+            var ad:* = dailyInstance("data.Adventure.AdventureModel")["getDataById"](int(_dailyJob.id));
+            var rc:* = dailyInstance("control.room.RoomControl");
+            var skip:String = "";
+            if (_dailyBlocked[_dailyJob.id] || _dailyJob.done) skip = "已处理/本轮失败跳过";
+            else if (q.used >= q.max) skip = "次数已用完(非GP上限已过滤)";
+            else if (!rc["checkTime"](int(_dailyJob.id))) skip = "当前未开放";
+            else if (!rc["checkLevelEnough"](int(_dailyJob.id), true)) skip = "等级不足";
+            else if (!rc["checkGPEnough"](int(_dailyJob.id))) skip = "GP资格不足";
+            else if (ad && int(ad["vit"]) > tmVit()) skip = "活力不足";
+            else if (!rc["checkCanEnter"](int(_dailyJob.id))) skip = "客户端进入条件不满足";
+            if (skip)
+            {
+                logLine("[日常副本跳过] " + _dailyJob.name + " id=" + _dailyJob.id + " " + skip + " used/max=" + q.used + "/" + q.max);
+                _dailyIndex++;
+                if (_dailyReturnToTask)
+                {
+                    _dailyReturnToTask = false;
+                    _dailyTask.repeat = false;
+                    dailyEndTask("目标副本跳过：" + skip);
+                }
+                return;
+            }
+            _dailyJob.quota = q;
+            _dailyAction = 0;
+            tmUncheckStory();
+            logLine("[日常进本] " + (_dailyJob.tower ? "试炼塔" : "活动大厅") + " " + _dailyJob.name
+                + " id=" + _dailyJob.id + " used/max=" + q.used + "/" + q.max + " GP=" + q.gp);
+            dailyState("ENTER");
+            rc["requestAccessToOnePass"](int(_dailyJob.id));
+        }
+
+        private function dailyExitJob(success:Boolean):void
+        {
+            dailyRelease();
+            if (success)
+            {
+                _dailyCompleted++;
+                var q:Object = _dailyJob.quota;
+                _dailyUsed[q.key] = int(q.used) + 1; // 服务端计数延迟时保守计数，防止超限。
+                if (_dailyJob.once || !q.limited) _dailyJob.done = true;
+                logLine("[日常副本结束] " + _dailyJob.name + " 奖励已处理，本地已用=" + _dailyUsed[q.key]);
+            }
+            if (dailyInFight()) tmLeave();
+            dailyInstance("control.room.RoomControl")["requestLeaveRoom"]();
+            dailyState("EXIT");
+        }
+
+        private function dailyRelease():void
+        {
+            tmReleaseMove();
+            var keys:* = def("control.KeyControl");
+            if (keys) keys["doKeyUp"](int(keys["gAttack_2Code"]) > 0 ? int(keys["gAttack_2Code"]) : 73);
+            _tmCharging = false;
+        }
+
+        private function dailyRewards(now:int):Boolean
+        {
+            var panel:* = tmFindRewardPanel();
+            if (panel)
+            {
+                _dailySawReward = true;
+                var rewardControl:* = dailyInstance("ui.newReward.RewardControl");
+                if (_dailyCardAt == 0 || (!rewardControl["isItemFlip"](1) && now - _dailyCardAt > 2000))
+                {
+                    var card:* = tmFindRewardCard(panel);
+                    if (card) { card.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true)); _dailyCardAt = now; logLine("[日常奖励] 翻第一张牌"); }
+                }
+                else if (now - _dailyCardAt > 5500) dailyClick(panel, "fla_btnConfirm");
+                if (now - _dailySince > 90000 && _dailyState == "SETTLE") dailyStop("奖励弹窗90秒未消失，请检查翻牌回包");
+                return true;
+            }
+            panel = tmFindEvaluatePanel();
+            if (panel) { panel["clickToQuickEnd"](); return true; }
+            panel = dailyPanel("ui.evaluate.EvaluatePanel");
+            if (panel) { panel["toEnd"](); panel["onKeyDown"](74); return true; }
+            panel = dailyPanel("ui.room.prepareFight.PrepareFightEvaluatePanel");
+            if (panel)
+            {
+                _dailySawReward = true;
+                var view:* = zcFindChildByName(panel as DisplayObjectContainer, "fla_mcSuccess");
+                if (view) view.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
+                return true;
+            }
+            panel = dailyPanel("ui.reward.NewItemRewardPanel");
+            if (panel)
+            {
+                _dailySawReward = true;
+                if (_dailyCardAt == 0 && dailyClick(panel, "f_btnCard1")) _dailyCardAt = now;
+                else if (_dailyCardAt > 0 && now - _dailyCardAt > 5500) dailyClick(panel, "f_btnYes");
+                return true;
+            }
+            return false;
+        }
+
+        private function dailyOpenTasks():void
+        {
+            dailyInstance("control.practiceTower.PracticeTowerControl")["closePanel"]();
+            dailyInstance("control.AchieveControl")["openPanelByType"](1);
+            dailyState("TASK_LOAD");
+            dailySend("net.protocol.achieve.Send", "getActList");
+        }
+
+        private function dailyCurrentTask():*
+        {
+            if (!_dailyTask) return null;
+            for each (var t:* in dailyInstance("data.medal.MedalModel")["AchieveSortList"])
+                if (int(t["Id"]) == int(_dailyTask.Id)) return t;
+            return null;
+        }
+
+        private function dailyEndTask(reason:String):void
+        {
+            var shop:* = dailyPanel("func.secretShop.ui.SecretShopPanel");
+            if (shop) shop["hide"]();
+            var text:String = _dailyTask.Id + " " + _dailyTask.desc + "：" + reason;
+            logLine("[日常任务结果] " + text);
+            _dailySummary.push(text);
+            _dailyTaskIndex++;
+            dailyState("TASK_NEXT");
+        }
+
+        private function dailyNextTask():void
+        {
+            if (_dailyTaskIndex >= _dailyTasks.length)
+            {
+                dailyState("CLAIM_LOAD"); dailySend("net.protocol.achieve.Send", "getActList"); return;
+            }
+            _dailyTask = _dailyTasks[_dailyTaskIndex];
+            var t:* = dailyCurrentTask();
+            if (!t) { dailyEndTask("服务器列表已移除"); return; }
+            var text:String = _dailyTask.name + " " + _dailyTask.desc;
+            if (/钞能力|鈔能力|钞能|充值|充任意|竞技经验/.test(text) || _dailyTask.name == "竞技")
+            { dailyEndTask("按要求跳过主要奖励分类"); return; }
+            if (/煮酒盛宴|实际宝箱|實際寶箱|实体宝箱|实绩宝箱/.test(text))
+            { dailyEndTask("按要求跳过指定任务"); return; }
+            if (int(t["fin"]) == 0 || int(t["proNow"]) >= int(t["prog"]))
+            { dailyEndTask("已完成，进度=" + t["proNow"] + "/" + t["prog"]); return; }
+            _dailyAction = 0; _dailyActionAt = 0; _dailyTask.repeat = false;
+            _dailyTask.attempts = 0;
+            logLine("[日常任务开始] " + text + " 进度=" + t["proNow"] + "/" + t["prog"]);
+            dailyState("TASK_ACT");
+        }
+
+        private function dailyRefreshTask():void
+        {
+            dailyState("TASK_VERIFY");
+            dailySend("net.protocol.achieve.Send", "getActList");
+        }
+
+        private function dailyTaskDungeon(id:int):void
+        {
+            _dailyTask.attempts = int(_dailyTask.attempts) + 1;
+            var ad:* = dailyInstance("data.Adventure.AdventureModel")["getDataById"](id);
+            if (!ad) { dailyEndTask("未找到目标副本配置 id=" + id); return; }
+            _dailyReturnToTask = true;
+            dailyInstance("control.AchieveControl")["closePanel"]();
+            _dailyJobs.splice(_dailyIndex, 0, {id:id, name:String(ad["title"]), tower:int(ad["teamType"]) == 3, once:true});
+            dailyState("NEXT");
+        }
+
+        private function dailyTaskAction(now:int):void
+        {
+            var text:String = _dailyTask.desc;
+            if (_dailyActionAt > 0 && now - _dailyActionAt < 4000) return;
+            if (_dailyActionAt > 0) { dailyRefreshTask(); return; }
+            if (/躲猫猫/.test(text) || (_dailyTask.goType == 1 && _dailyTask.goParam == 7)) { dailyCatchCat(now); return; }
+            if (/煮酒答题/.test(text) || (_dailyTask.goType == 1 && _dailyTask.goParam == 54))
+            {
+                // answerIndex是服务器在揭晓期返回的答案，不用揭晓结果冒充可提前作答的答案。
+                dailyEndTask("跳过：未取得当前答题期可用的正确答案"); return;
+            }
+            if (_dailyTask.goType == 2 && _dailyTask.goParam > 100) { dailyTaskDungeon(int(_dailyTask.goParam)); return; }
+            if (/消耗活力/.test(text))
+            {
+                var cfg:* = dailyInstance("func.sportGameThird.data.SportGameActivityConfigData");
+                var best:* = null;
+                var model:* = dailyInstance("data.Adventure.AdventureModel");
+                for each (var aid:int in cfg["getActivityDic"]())
+                {
+                    var ac:* = cfg["getItem"](aid);
+                    var ad:* = ac ? model["getDataById"](int(ac["adventure"])) : null;
+                    if (ad && int(ad["vit"]) > 0 && int(ad["vit"]) <= tmVit() && int(ad["teamType"]) != 3
+                        && (!ad["countList"] || ad["countList"].length <= 1) && !_dailyBlocked[int(ad["id"])]
+                        && !/煮酒/.test(String(ac["activityName"])) && (!best || int(ad["vit"]) < int(best["vit"]))) best = ad;
+                }
+                if (!best) { dailyEndTask("没有可用活力副本/活力不足"); return; }
+                _dailyTask.repeat = true; _dailyAction++;
+                dailyTaskDungeon(int(best["id"])); return;
+            }
+            if (/神秘商人/.test(text) || (_dailyTask.goType == 1 && _dailyTask.goParam == 11)) { dailyShop(now); return; }
+            var sm:* = dailyInstance("data.soul.SoulModel");
+            var slot:int = int(sm["getCurSoulId"]());
+            var soul:* = sm["getSoul"](slot);
+            var bp:* = dailyInstance("control.data.DataBackpackControl");
+            if (/提升.*品质/.test(text))
+            {
+                var quality:int = int(soul["ball"]["m_soulImproveQuality"]);
+                var materials:Array = quality >= 5 ? [12058] : (quality >= 4 ? [12253,12058] : [12251,12253,12058]);
+                var material:int = 0;
+                for each (var m:int in materials) if (int(bp["getCountBySubType"](m)) > 0) { material = m; break; }
+                if (!material || quality >= 6) { dailyEndTask("品质已满/缺少品质材料"); return; }
+                dailySend("ui.soul.soulInfo.SoulShopSend", "requestSoulImproveQuality", [slot,material,1]);
+            }
+            else if (/技能灵炼/.test(text))
+            {
+                var skills:* = dailyInstance("ui.newSoulSkill.SoulSkillControl");
+                skills["initQualityCFG"]();
+                var info:* = soul["ball"]["soulSkillEnhanceInfoList"];
+                var enhance:int = 0;
+                for (var i:int = 0; info && i < info.length; i++)
+                {
+                    if (!info[i]) continue;
+                    var cost:Array = skills["getCostInfoByQualityId"](int(info[i][1]),0);
+                    if (cost && cost.length >= 2 && int(cost[1]) > 0 && int(bp["getCountBySubType"](int(cost[0]))) >= int(cost[1])) { enhance = i + 1; break; }
+                }
+                if (!enhance) { dailyEndTask("没有可灵炼槽位/材料不足"); return; }
+                dailySend("ui.newSoulSkill.EnhanceSend", "requestLottery", [slot,enhance,1,0]);
+            }
+            else if (/提升.*等级|升级.*武魂|消耗能量/.test(text))
+            {
+                var target:int = tmFindBackupSoulToUpgrade();
+                if (target <= 0 || tmEnergy() <= 0) { dailyEndTask("没有可升级武魂/能量不足"); return; }
+                tmFeedSoul(target, Math.min(tmEnergy(),1000));
+            }
+            else
+            {
+                dailyEndTask("未匹配到已核实的操作协议 goto=" + _dailyTask.goType + "," + _dailyTask.goParam); return;
+            }
+            _dailyAction++;
+            _dailyActionAt = now;
+        }
+
+        private function dailyShop(now:int):void
+        {
+            var shop:* = dailyInstance("func.secretShop.SecretShopControl");
+            if (_dailyAction == 0)
+            {
+                shop["funcData"]["isProtocal"] = false;
+                shop["openMainPanel"]();
+                _dailyAction = 1; _dailyActionAt = 0; return;
+            }
+            if (!shop["funcData"]["isProtocal"])
+            { if (now - _dailySince > 20000) dailyEndTask("神秘商人数据超时"); return; }
+            var money:* = dailyInstance("control.MoneyControl");
+            var arr:* = shop["funcData"]["shopItemArr"];
+            var index:int = -1;
+            var price:Number = Number.MAX_VALUE;
+            for (var i:int = 0; arr && i < arr.length; i++)
+            {
+                var item:* = arr[i]; var c:* = item ? item["configDataItem"] : null;
+                // 日常只购买现货中银两最便宜的一件，避免元宝/珍贵材料消耗。
+                if (item && !item["buyed"] && c && int(c["resType"]) == 83 && Number(c["resNum"]) <= Number(money["tael"]) && Number(c["resNum"]) < price)
+                { index = i; price = Number(c["resNum"]); }
+            }
+            if (index < 0) { dailyEndTask("无可购买银两商品/银两不足"); return; }
+            shop["requestShopping"](index + 1);
+            logLine("[日常商人] 购买位置=" + (index+1) + " 银两=" + price);
+            _dailyAction = 2; _dailyActionAt = now;
+            _dailyTask.repeat = false;
+        }
+
+        private function dailyCatchCat(now:int):void
+        {
+            var cats:* = dailyInstance("control.catchCat.CatchCatModule");
+            var candidate:* = null;
+            for (var i:int = 0; i < 7; i++)
+            {
+                var cat:* = cats["getCatchCatDataByIndex"](i);
+                if (!cat || _dailyCatTried[int(cat["id"])] == "done" || int(cat["info"]) <= 0) continue;
+                if (int(cat["state"]) == 3) { candidate = cat; break; }
+                if (_dailyCatTried[int(cat["id"])] == "collect") continue;
+                if (int(cat["state"]) == 1 || int(cat["state"]) == 2)
+                {
+                    if (int(cat["type"]) == 2) { candidate = cat; break; }
+                    if ((int(cat["type"]) == 1 || int(cat["type"]) == 5 || int(cat["type"]) == 6)
+                        && dailyInstance("data.Adventure.AdventureModel")["getDataById"](int(cat["info"]))) { candidate = cat; break; }
+                }
+            }
+            if (!candidate) { dailyEndTask("没有可执行的已知物品答案；副本/特殊类型答案未核实则跳过"); return; }
+            var id:int = int(candidate["id"]);
+            logLine("[日常躲猫猫] id=" + id + " type=" + candidate["type"] + " 答案ItemId=" + candidate["info"] + " state=" + candidate["state"]);
+            if (int(candidate["state"]) == 3)
+            {
+                dailySend("net.protocol.catchCat.Send", "sendGetDailyReward", [id]);
+                _dailyCatTried[id] = "done";
+            }
+            else if (int(candidate["state"]) == 1) dailySend("net.protocol.catchCat.Send", "sendAcceptHide", [id]);
+            else
+            {
+                if (int(candidate["type"]) != 2)
+                {
+                    _dailyCatTried[id] = "collect";
+                    _dailyTask.repeat = true;
+                    dailyTaskDungeon(int(candidate["info"]));
+                    return;
+                }
+                // 8206 参数是HideId；ItemId是查找到的目标映射，不是发送参数。
+                dailySend("net.protocol.catchCat.Send", "sendCollectItem", [id]);
+                _dailyCatTried[id] = "collect";
+            }
+            _dailyTask.repeat = true;
+            _dailyAction++; _dailyActionAt = now;
+            if (_dailyAction > 20) dailyEndTask("躲猫猫处理次数达到上限");
+        }
+
+        private function dailyClaimCats():void
+        {
+            var cats:* = dailyInstance("control.catchCat.CatchCatModule");
+            for (var i:int = 0; i < 7; i++)
+            {
+                var cat:* = cats["getCatchCatDataByIndex"](i);
+                if (cat && int(cat["state"]) == 3 && _dailyCatTried[int(cat["id"])] != "done")
+                {
+                    dailySend("net.protocol.catchCat.Send", "sendGetDailyReward", [int(cat["id"])]);
+                    _dailyCatTried[int(cat["id"])] = "done";
+                }
+            }
+        }
+
+        private var _dailyLastNotice:String = "";
+        private function dailyNotice():void
+        {
+            var award:* = dailyPanel("ui.achieve.base.AchieveInfo");
+            if (award) dailyClick(award, "fla_btnOk");
+            var panel:* = dailyPanel("ui.prompt.BasicPrompt");
+            if (!panel) { _dailyLastNotice = ""; return; }
+            var message:* = panel["promptMessage"];
+            var text:String = message ? String(message["content"]) : "";
+            if (text != _dailyLastNotice)
+            {
+                _dailyLastNotice = text;
+                logLine("[日常弹窗] type=" + (message ? message["type"] : "?") + " text=" + text);
+            }
+            // 只关闭纯奖励告知；购买、无奖励助战、难度确认不自动批准。
+            if (message && (int(message["type"]) == 1 || int(message["type"]) == 3)
+                && /获得|奖励|你得到了/.test(text) && !/购买|不足|是否|不会|失败/.test(text))
+            {
+                panel["windowClose"]();
+                logLine("[日常奖励弹窗] 已关闭：" + text);
+                if (_dailyState == "FIGHT" || _dailyState == "SETTLE") _dailySawReward = true;
+            }
+        }
+
+        private function dailyClaim(now:int):void
+        {
+            var model:* = dailyInstance("data.medal.MedalModel");
+            if (_dailyRewardPending)
+            {
+                var pending:Object = _dailyRewardPending;
+                var list:Array = pending.type == 1 ? model["list1"] : model["list2"];
+                for each (var reward:Array in list)
+                    if (int(reward[3]) == pending.level && int(reward[1]) == 1)
+                    {
+                        logLine("[日常领奖成功] " + (pending.type == 1 ? "今日" : "本周") + " level=" + pending.level);
+                        _dailyRewardPending = null; break;
+                    }
+                if (_dailyRewardPending && now - int(pending.at) < 10000) return;
+                if (_dailyRewardPending)
+                {
+                    _dailySummary.push("奖励领取未确认：type=" + pending.type + " level=" + pending.level);
+                    _dailyRewardPending = null;
+                }
+            }
+            for (var type:int = 1; type <= 2; type++)
+            {
+                list = type == 1 ? model["list1"] : model["list2"];
+                var value:int = type == 1 ? int(model["daily"]) : int(model["weekly"]);
+                for each (reward in list)
+                {
+                    var key:String = type + ":" + reward[3];
+                    if (int(reward[1]) == 1 || int(reward[0]) > value || _dailyRewardTried[key]) continue;
+                    _dailyRewardTried[key] = true;
+                    _dailyRewardPending = {type:type, level:int(reward[3]), at:now};
+                    dailySend("net.protocol.achieve.Send", "getActAward", [int(reward[3]),type]);
+                    logLine("[日常领奖] " + (type == 1 ? "今日" : "本周") + " 活跃度=" + value + " 门槛=" + reward[0]);
+                    return;
+                }
+            }
+            dailyStop("日常流程结束；今日活跃度=" + model["daily"] + " 本周活跃度=" + model["weekly"]);
         }
 
         // ===== Ctrl+F1 城池征战 =====
@@ -317,6 +1060,7 @@ package
                 return;
             }
             zcInstallHooks();
+            if (_dailyOn) dailyStop("切换到城池征战");
             _zcOn = true;
             _zcRounds = 0;
             _zcDonateFails = 0;
@@ -3534,7 +4278,7 @@ package
         // ===== 顶部状态条（F1/F2 任一开启时常驻显示，全关时隐藏） =====
         private function hudUpdate():void
         {
-            var active:Boolean = _tmOn || _zcOn;
+            var active:Boolean = _tmOn || _zcOn || _dailyOn;
             if (!active)
             {
                 if (_hud && _hud.parent)
@@ -3607,6 +4351,11 @@ package
                 + "　进行中的副本：" + dungeon
                 + "　当前副本次数：" + clears
                 + "　总刷图次数：" + total;
+            if (_dailyOn)
+                _hudText.text = "F2 一键日常　阶段：" + _dailyState + "　"
+                    + (_dailyJob ? _dailyJob.name + "(" + _dailyJob.id + ")" : "")
+                    + "　结束副本：" + _dailyCompleted + "　任务：" + _dailyTaskIndex + "/" + _dailyTasks.length
+                    + (_dailyTask ? "　" + _dailyTask.desc : "");
             if (_hudPollId < 0)
             {
                 _hudPollId = setInterval(hudUpdate, 500);

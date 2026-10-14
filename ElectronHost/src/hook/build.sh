@@ -30,6 +30,7 @@ mkdir -p dist
   -external-library-path+="$PLAYERGLOBAL" \
   -debug=false \
   -optimize=true \
+  -includes+=mythkF9 \
   Hook.as
 
 echo "built: $(pwd)/dist/hook.swf ($(wc -c < dist/hook.swf | tr -d ' ') bytes)"
