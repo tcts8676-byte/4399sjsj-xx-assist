@@ -151,6 +151,7 @@ package
         private var _dailySummary:Array = [];
         private var _dailyCardAt:int = 0;
         private var _dailySawReward:Boolean = false;
+        private var _dailyPassResult:int = -1;
         private var _dailyQuietAt:int = 0;
         private var _dailyRewardPending:Object;
         private var _dailyRewardTried:Object = {};
@@ -420,8 +421,16 @@ package
             dic[pid] = function(b:*):void
             {
                 var info:Array = _dailyOn ? zcPeek(b, Math.min(3, int(b["bytesAvailable"]) / 4)) : [];
+                var passResult:int = -1;
+                if (_dailyOn && pid == 5387)
+                {
+                    var position:uint = b["position"];
+                    try { passResult = int(b["readByte"]()); info = [passResult]; }
+                    finally { b["position"] = position; }
+                }
                 original(b);
                 if (!_dailyOn) return;
+                if (pid == 5387) _dailyPassResult = passResult;
                 _dailyReplies[pid] = getTimer();
                 logLine("[日常回包] pid=" + pid + " 首字段=" + info.join(",") + " state=" + _dailyState);
             };
@@ -569,6 +578,12 @@ package
                         }
                         break;
                     case "FIGHT":
+                        if (_dailyPassResult == 0)
+                        {
+                            _dailyBlocked[_dailyJob.id] = true;
+                            _dailySummary.push("服务器判定失败：" + _dailyJob.name);
+                            dailyExitJob(false); return;
+                        }
                         if (dailyRewards(now) || !dailyInFight()) { dailyRelease(); dailyState("SETTLE"); return; }
                         if (now - _dailySince > 600000)
                         {
@@ -578,7 +593,6 @@ package
                         }
                         if (now - _dailySince > 3000 && _dailyAction != 2) { _dailyAction = 2; tmSendAIStart(); }
                         // 不调用天命兽死亡状态机，避免它切换自己的副本序号。
-                        var alive:* = dailyPanel("ui.alive.PanelSOS");
                         var gd:* = def("data.GameData");
                         if (gd["me"] && Boolean(gd["me"]["isDead"]))
                         {
@@ -684,6 +698,7 @@ package
             }
             _dailyJob.quota = q;
             _dailyAction = 0;
+            _dailyPassResult = -1;
             tmUncheckStory();
             logLine("[日常进本] " + (_dailyJob.tower ? "试炼塔" : "活动大厅") + " " + _dailyJob.name
                 + " id=" + _dailyJob.id + " used/max=" + q.used + "/" + q.max + " GP=" + q.gp);
@@ -757,7 +772,11 @@ package
         private function dailyOpenTasks():void
         {
             dailyInstance("control.practiceTower.PracticeTowerControl")["closePanel"]();
-            dailyInstance("control.AchieveControl")["openPanelByType"](1);
+            var achieve:* = dailyInstance("control.AchieveControl");
+            achieve["closePanel"]();
+            achieve["openPage"] = 0;
+            // PanelAchieve.openInit(1)是勋章页；0才是日常活跃度页。
+            achieve["openPanelByType"](0);
             dailyState("TASK_LOAD");
             dailySend("net.protocol.achieve.Send", "getActList");
         }
@@ -805,6 +824,7 @@ package
 
         private function dailyRefreshTask():void
         {
+            dailyInstance("control.AchieveControl")["openPanelByType"](0);
             dailyState("TASK_VERIFY");
             dailySend("net.protocol.achieve.Send", "getActList");
         }
