@@ -1,14 +1,18 @@
 ﻿# Build 麦芽糖登录器 (Electron 11 / Chromium 87) Windows ia32 目录 + zip
 # 用法: .\build.ps1   或   npm run dist
+param(
+  [ValidatePattern('^build(?:-[a-zA-Z0-9_-]+)?$')]
+  [string]$BuildFolder = 'build'
+)
+
 $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RootDir   = Split-Path -Parent $ScriptDir
 $AppName   = '麦芽糖登录器'
-$BuildDir  = Join-Path $ScriptDir 'build'
-# PPAPI Flash 插件只有 32 位（Adobe 官方 Windows PPAPI 仅发布 ia32，
-# resources/flash/pepflashplayer.dll 为 x86），Electron 必须走 ia32 构建，
-# 保证进程内插件与浏览器同架构。
+$BuildDir  = Join-Path $ScriptDir $BuildFolder
+# 随包 resources/flash/pepflashplayer.dll 为 x86，因此保持 ia32 构建。
+# 运行时优先使用随包测试通过的 PPAPI 插件。
 $Arch      = 'ia32'
 $Version   = (Get-Content (Join-Path $ScriptDir 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
 
@@ -30,6 +34,12 @@ if (-not (Test-Path (Join-Path $ScriptDir 'resources\flash\pepflashplayer.dll'))
   Write-Warning '未找到 Flash 插件 resources\flash\pepflashplayer.dll —— 应用仍会构建，但游戏画面无法显示'
 }
 
+# Always compile the current ActionScript before packaging; the proxy loads
+# src/hook/dist/hook.swf at runtime, not Hook.as itself.
+Write-Host '==> Building Hook.as -> hook.swf'
+& (Join-Path $ScriptDir 'src\hook\build.ps1')
+if (-not $?) { throw 'Hook build failed' }
+
 Write-Host "==> Packaging (electron-packager, platform=win32, arch=$Arch, version=$Version)"
 if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }
 
@@ -43,6 +53,7 @@ $packagerArgs = @(
   '--win32metadata.ProductName=麦芽糖登录器',
   '--win32metadata.FileDescription=4399 神将世界登录启动器',
   '--ignore=^/build$',
+  '--ignore=/build-',
   '--ignore=^/vercheck\.js$',
   # 开发工具不入包；flashsource/（SWF 本地资源仓库）保持打包，进应用根目录
   '--ignore=^/tools$'
@@ -56,6 +67,30 @@ $AppDir = Get-ChildItem -Path $BuildDir -Directory -Filter "$AppName-win32-*" |
 if (-not $AppDir) { throw "打包失败: 未找到 $AppName-win32-$Arch" }
 $Exe = Join-Path $AppDir.FullName "$AppName.exe"
 if (-not (Test-Path $Exe)) { throw "打包失败: 未找到 $Exe" }
+
+# Verify both the source and runtime SWF before distributing the archive.
+foreach ($RelativePath in @('src\hook\Hook.as', 'src\hook\dist\hook.swf')) {
+  $SourceFile = Join-Path $ScriptDir $RelativePath
+  $PackagedFile = Join-Path $AppDir.FullName "resources\app\$RelativePath"
+  if (-not (Test-Path -LiteralPath $PackagedFile -PathType Leaf)) {
+    throw "Packaged hook file missing: $PackagedFile"
+  }
+  if ((Get-FileHash -LiteralPath $SourceFile -Algorithm SHA256).Hash -ne
+      (Get-FileHash -LiteralPath $PackagedFile -Algorithm SHA256).Hash) {
+    throw "Packaged hook file differs from source: $PackagedFile"
+  }
+  Write-Host "Verified: $PackagedFile"
+}
+
+foreach ($FlashFile in @('pepflashplayer.dll', 'manifest.json')) {
+  $SourceFile = Join-Path $ScriptDir "resources\flash\$FlashFile"
+  $PackagedFile = Join-Path $AppDir.FullName "resources\flash\$FlashFile"
+  if ((Get-FileHash -LiteralPath $SourceFile -Algorithm SHA256).Hash -ne
+      (Get-FileHash -LiteralPath $PackagedFile -Algorithm SHA256).Hash) {
+    throw "Packaged Flash runtime differs from source: $PackagedFile"
+  }
+  Write-Host "Verified: $PackagedFile"
+}
 
 $ZipName  = "$AppName-Chromium87-Windows.zip"
 $ZipPath  = Join-Path $BuildDir $ZipName

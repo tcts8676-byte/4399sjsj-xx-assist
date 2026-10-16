@@ -10,6 +10,7 @@ const { GameWindowManager, GAME_URL, findByWcId } = require('./game-window');
 const logger = require('./logger');
 const resourceManager = require('./resource-manager');
 const swfProxy = require('./swf-proxy');
+const localLearning = require('./local-learning');
 
 // Smoke modes: env var (mac legacy) or CLI flag (`electron . --smoke`), so the
 // same commands work in cmd/PowerShell without cross-env.
@@ -434,6 +435,12 @@ app.whenReady().then(async function () {
 
   buildMenu();
   showLoginWindow();
+  if (!SMOKE && !LOGIN_SMOKE && process.env.MAIYATANG_LEARNING !== '0') {
+    localLearning.ensureStarted({
+      log: function (m) { console.log(m); },
+      logFile: logger.tmpFile('maiyatang_local_learning.log')
+    }).catch(function (e) { console.log('[后台学习] ' + e.message); });
+  }
 
   // 每周四第一次启动 → 刷新一次文件列表（后台跑，进度推给登录窗）
   if (swfProxy.getPort()) {

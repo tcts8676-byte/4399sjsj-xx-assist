@@ -20,6 +20,7 @@ package
     import flash.utils.ByteArray;
     import flash.utils.clearInterval;
     import flash.utils.getDefinitionByName;
+    import flash.utils.getQualifiedClassName;
     import flash.utils.getTimer;
     import flash.utils.setInterval;
 
@@ -30,8 +31,12 @@ package
         private static const HELP_LINES:Array = [
             "Ctrl+F1　城池征战　开关",
             "Ctrl+F2　天命兽剧情副本　开关",
-            "F2　　　一键日常　启动 / 停止",
-            "　　　　活动大厅 → 试炼塔(非GP) → 日常 → 今日/本周奖励",
+            "F2　　　活动/试炼塔副本　启动 / 停止",
+            "　　　　活动大厅 → 试炼塔(非GP)，副本结束后停止",
+            "F3　　　手动数据采集　开始 / 停止（默认关闭）",
+            "Ctrl+F5　魂器捕捉　开关",
+            "F5　　　魂器捕捉说明面板（可拖拽）",
+            "F6　　　帧率切换：30 / 60 FPS（默认60）",
             "F1　　　关闭本面板（可拖拽）",
             "",
             "顶部状态条：功能 / 进行中副本 / 次数 / 总数"
@@ -128,8 +133,13 @@ package
         private var _ctrlF1Held:Boolean = false;
         private var _ctrlF2Held:Boolean = false;
         private var _f2Held:Boolean = false;
+        private var _f3Held:Boolean = false;
+        private var _f5Held:Boolean = false;
+        private var _ctrlF5Held:Boolean = false;
+        private var _mythk:mythkF5;
+        private var _frameRateControl:FrameRateControl;
 
-        // F2 日常：所有动作等待真实回包/场景变化，不把打开任务入口当完成。
+        // F2 活动/试炼塔副本：等待真实回包、场景变化和副本结算。
         private var _dailyOn:Boolean = false;
         private var _dailyTimer:int = -1;
         private var _dailyState:String = "OFF";
@@ -142,21 +152,63 @@ package
         private var _dailyBlocked:Object = {};
         private var _dailyHooks:Object = {};
         private var _dailyReplies:Object = {};
-        private var _dailyTasks:Array = [];
-        private var _dailyTaskIndex:int = 0;
-        private var _dailyTask:Object;
         private var _dailyAction:int = 0;
-        private var _dailyActionAt:int = 0;
         private var _dailyCompleted:int = 0;
         private var _dailySummary:Array = [];
         private var _dailyCardAt:int = 0;
         private var _dailySawReward:Boolean = false;
         private var _dailyPassResult:int = -1;
+        private var _dailyPassSource:String = "";
         private var _dailyQuietAt:int = 0;
-        private var _dailyRewardPending:Object;
-        private var _dailyRewardTried:Object = {};
-        private var _dailyCatTried:Object = {};
-        private var _dailyReturnToTask:Boolean = false;
+        private var _dailyTrackAt:int = 0;
+        private var _dailyTrackTarget:int = -1;
+        private var _dailyTrackMode:String = "";
+        private var _dailyEvalTried:Boolean = false;
+        private var _dailyPortalStuckAt:int = 0;
+        private var _tmPortalFrom28724:Boolean = false;
+        private var _battleLink:LocalBattleLink;
+        private var _battleAIRequest:uint = 0;
+        private var _battleAIControlTimer:int = -1;
+        private var _battleAIAt:int = -5000;
+        private var _battleAIUntil:int = 0;
+        private var _battleAIMap:int = -1;
+        private var _battleAIEpoch:int = 0;
+        private var _battleAIKeys:Array = [];
+        private var _battleAIMoveKeys:Array = [];
+        private var _battleAIMoveUntil:int = 0;
+        private var _battleAIControlling:Boolean = false;
+        private var _battleAIReleaseAt:int = 0;
+        private var _battleAISoul:int = -1;
+        private var _battleAISession:String = "";
+        private var _battleAILogAt:int = -10000;
+        private var _battleAILastAction:String = "";
+
+        // F3只观察真实舞台键盘事件，绝不调用作战/移动/奖励处理。
+        private var _demoOn:Boolean = false;
+        private var _demoEnabled:Boolean = false;
+        private var _demoSegment:int = 0;
+        private var _demoSceneAt:int = 0;
+        private var _demoTimer:int = -1;
+        private var _demoSession:String = "";
+        private var _demoEpisode:String = "";
+        private var _demoSeq:int = 0;
+        private var _demoEpisodeNo:int = 0;
+        private var _demoHeld:Object = {};
+        private var _demoEvents:Array = [];
+        private var _demoFocused:Boolean = true;
+        private var _demoDied:Boolean = false;
+        private var _demoPartial:Boolean = false;
+        private var _demoAwaitLeave:Boolean = false;
+        private var _demoOutsideAt:int = 0;
+        private var _demoLastState:XML;
+        private var _demoQueue:Array = [];
+        private var _demoRequest:uint = 0;
+        private var _demoPostAt:int = 0;
+        private var _demoRetryAt:int = 0;
+        private var _demoErrorAt:int = -10000;
+        private var _demoSaved:int = 0;
+        private var _demoDropped:int = 0;
+        private var _demoSessionDropped:int = 0;
 
         // ===== Ctrl+F2 天命兽剧情副本 状态 =====
         private var _tmOn:Boolean = false;
@@ -173,6 +225,7 @@ package
         private var _tmStage:int = 0;            // 当前关卡(1-3)
         private var _tmLastInRoom:Boolean = false;
         private var _tmLastSkill:int = 0;
+        private var _tmJKeyUpAt:int = 0;         // J普攻松开时间
         private var _tmChargeStart:int = 0;      // I技能蓄力开始时间
         private var _tmCharging:Boolean = false;
         private var _tmChargeCount:int = 0;      // 已完成蓄力次数
@@ -232,9 +285,13 @@ package
             stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown);
             stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp);
             stage.addEventListener(Event.DEACTIVATE, dailyDeactivate);
+            stage.addEventListener(Event.ACTIVATE, demoActivate);
+            stage.addEventListener(MouseEvent.CLICK, demoClick, true);
             stage.addEventListener(MouseEvent.MOUSE_MOVE, onDragMove);
             stage.addEventListener(MouseEvent.MOUSE_UP, onDragEnd);
             postLog("###CLEAR###\n===== Hook 启动 =====\n");
+            logLine("[后台学习] 默认关闭，按 F3 开始采集");
+            _frameRateControl = new FrameRateControl(stage, logLine);
             boot();
         }
 
@@ -286,6 +343,14 @@ package
         // ===== 按键 =====
         private function onKeyDown(e:KeyboardEvent):void
         {
+            if (e.keyCode == Keyboard.F3 && !e.ctrlKey && !e.altKey && !e.shiftKey)
+            {
+                if (!_f3Held) { _f3Held = true; toggleDemo(); }
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return;
+            }
+            demoKey(e, true);
             if (e.keyCode == Keyboard.F1)
             {
                 if (e.ctrlKey)
@@ -293,6 +358,7 @@ package
                     if (!_ctrlF1Held)
                     {
                         _ctrlF1Held = true;
+                        if (_demoOn) demoStop("切换到城池征战");
                         toggleCampaign();
                     }
                 }
@@ -312,6 +378,7 @@ package
                     if (!_ctrlF2Held)
                     {
                         _ctrlF2Held = true;
+                        if (_demoOn) demoStop("切换到 Ctrl+F2");
                         if (_dailyOn) dailyStop("切换到 Ctrl+F2");
                         toggleTM();
                     }
@@ -319,13 +386,41 @@ package
                 else if (!_f2Held && !e.altKey && !e.shiftKey)
                 {
                     _f2Held = true;
+                    if (_demoOn) demoStop("切换到 F2");
                     toggleDaily();
+                }
+            }
+            else if (e.keyCode == Keyboard.F5)
+            {
+                if (e.ctrlKey)
+                {
+                    if (!_ctrlF5Held)
+                    {
+                        _ctrlF5Held = true;
+                        if (_demoOn) demoStop("切换到魂器捕捉");
+                        ensureMythk().toggleCapture();
+                    }
+                }
+                else if (!_f5Held && !e.altKey && !e.shiftKey)
+                {
+                    _f5Held = true;
+                    ensureMythk().showHelp();
                 }
             }
         }
 
+        private function ensureMythk():mythkF5
+        {
+            if (!_mythk)
+            {
+                _mythk = new mythkF5(stage);
+            }
+            return _mythk;
+        }
+
         private function onKeyUp(e:KeyboardEvent):void
         {
+            demoKey(e, false);
             if (e.keyCode == Keyboard.F1)
             {
                 _f1Held = false;
@@ -336,13 +431,376 @@ package
                 _ctrlF2Held = false;
                 _f2Held = false;
             }
+            else if (e.keyCode == Keyboard.F5)
+            {
+                _f5Held = false;
+                _ctrlF5Held = false;
+            }
+            else if (e.keyCode == Keyboard.F3) _f3Held = false;
         }
 
-        // ===== F2 一键日常 =====
+        // ===== F2 活动大厅 / 试炼塔副本 =====
         private function dailyDeactivate(e:Event):void
         {
             _f2Held = false;
             _ctrlF2Held = false;
+            _f3Held = false;
+            _demoFocused = false;
+            _demoHeld = {};
+            _demoEvents = [];
+            _demoSegment++;
+        }
+
+        // ===== F3 手动刷图示范（只读采集 + 本地可靠队列） =====
+        private function demoActivate(e:Event):void
+        {
+            _demoFocused = true;
+        }
+
+        private function toggleDemo():void
+        {
+            _demoEnabled = !_demoEnabled;
+            if (!_demoEnabled)
+            {
+                if (_demoOn) demoStop("用户按 F3 暂停后台学习");
+                else logLine("[后台学习] 用户已暂停采集");
+            }
+            else
+            {
+                logLine("[后台学习] 用户按 F3 开启采集，进入游戏后记录手动操作");
+                if (_demoTimer < 0) _demoTimer = setInterval(demoTick, 250);
+                demoTick();
+            }
+            hudUpdate();
+        }
+
+        private function demoAutomation():Boolean
+        {
+            return _dailyOn || _tmOn || _zcOn || (_mythk && _mythk.capturing);
+        }
+
+        private function demoStart():void
+        {
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"] || Number(gd["me"]["maxHP"]) <= 0) return;
+            _demoSession = String(new Date().time) + "-" + getTimer() + "-" + int(gd["me"]["id"]);
+            _demoSeq = 0; _demoEpisodeNo = 0; _demoEpisode = "";
+            _demoSessionDropped = 0;
+            _demoHeld = {}; _demoEvents = []; _demoSegment++;
+            _demoDied = false; _demoAwaitLeave = false; _demoOutsideAt = 0;
+            _demoPartial = dailyInFight(); _demoLastState = null;
+            _demoOn = true;
+            dailyHook(5387);
+            dailyHook(5451);
+            if (_demoTimer < 0) _demoTimer = setInterval(demoTick, 250);
+            logLine("[后台学习] F3采集已开始，再按 F3 停止");
+            hudUpdate();
+        }
+
+        private function demoStop(reason:String):void
+        {
+            if (!_demoOn) return;
+            if (_demoEpisode) demoFinish("stopped", "F3");
+            demoEnqueue("session_end", null, "stopped", "F3");
+            _demoOn = false;
+            _demoHeld = {}; _demoEvents = [];
+            logLine("[F3示范] 停止采集：" + reason + "；已确认保存=" + _demoSaved
+                + " 待上传=" + _demoQueue.length + " 缓冲丢弃=" + _demoDropped);
+            demoPump();
+            hudUpdate();
+        }
+
+        private function demoInputFocus():Boolean
+        {
+            if (!_demoFocused) return false;
+            try
+            {
+                var chat:* = def("control.ui.ChatControl");
+                if (chat && chat["getInstance"]()["isInputFocus"]()) return false;
+            }
+            catch (ignored:Error) {}
+            return true;
+        }
+
+        private function demoAction(code:int):String
+        {
+            var kc:* = def("control.KeyControl");
+            if (!kc) return "";
+            var props:Array = ["gMoveUpCode", "gMoveDownCode", "gMoveLeftCode", "gMoveRightCode", "gAttack_Code", "gJump_Code"];
+            var names:Array = ["move_up", "move_down", "move_left", "move_right", "attack", "jump"];
+            for (var i:int = 0; i < props.length; i++) if (code > 0 && code == int(kc[props[i]])) return names[i];
+            for (i = 1; i <= 8; i++) if (code > 0 && code == int(kc["gAttack_" + i + "Code"])) return "skill_" + i;
+            for (i = 1; i <= 6; i++) if (code > 0 && code == int(kc["gUse_" + i + "Code"])) return "use_" + i;
+            if (code >= 48 && code <= 57) return "number_" + (code - 48);
+            return "";
+        }
+
+        private function demoKey(e:KeyboardEvent, down:Boolean):void
+        {
+            if (!_demoOn || demoAutomation() || !_demoEpisode || !dailyInFight()) return;
+            if (!demoInputFocus() || e.ctrlKey || e.altKey)
+            {
+                _demoHeld = {}; _demoEvents = [];
+                _demoSegment++;
+                return;
+            }
+            var name:String = demoAction(int(e.keyCode));
+            if (!name) return;
+            var code:int = int(e.keyCode);
+            if (down && _demoHeld[code]) return; // 操作系统长按重复不算新动作。
+            if (!down && !_demoHeld[code]) return; // 焦点/聊天重置后的松键不冒充新示范。
+            if (!down && _demoHeld[code]) name = String(_demoHeld[code].action);
+            if (down) _demoHeld[code] = {action:name, at:getTimer()};
+            else delete _demoHeld[code];
+            if (_demoEvents.length < 128)
+                _demoEvents.push({action:name, code:code, edge:down ? "down" : "up", at:getTimer(), shift:e.shiftKey});
+        }
+
+        private function demoTick():void
+        {
+            try
+            {
+                if (_demoOn && (!_demoEnabled || demoAutomation())) demoStop("自动功能运行中，暂停人工示范");
+                if (!_demoOn && _demoEnabled && !demoAutomation()) demoStart();
+                if (_demoOn)
+                {
+                    var gd:* = def("data.GameData");
+                    var me:* = gd ? gd["me"] : null;
+                    var fight:Boolean = me && dailyInFight();
+                    if (!fight)
+                    {
+                        _demoHeld = {}; _demoEvents = [];
+                        _demoAwaitLeave = false;
+                        if (_demoEpisode)
+                        {
+                            if (_demoOutsideAt == 0) _demoOutsideAt = getTimer();
+                            if (getTimer() - _demoOutsideAt >= 2000)
+                                demoFinish(me ? "left" : "disconnected", "scene");
+                        }
+                        if (me && getTimer() - _demoSceneAt >= 2000)
+                        {
+                            _demoSceneAt = getTimer();
+                            demoEnqueue("context", demoSceneState(me));
+                        }
+                    }
+                    else
+                    {
+                        _demoOutsideAt = 0;
+                        var loading:* = def("ui.loading.FightLoadingControl");
+                        if (!_demoAwaitLeave && (!loading || loading["getInstance"]()["checkLoadingComplete"]()))
+                        {
+                            if (!_demoEpisode && Number(me["HP"]) > 0)
+                            {
+                                _demoEpisode = _demoSession + ":" + (++_demoEpisodeNo);
+                                _demoDied = false;
+                                logLine("[F3示范] 开始战斗 episode=" + _demoEpisode + " 武魂=" + me["soulID"] + " 地图=" + me["mapID"]);
+                            }
+                            if (_demoEpisode)
+                            {
+                                if (!demoInputFocus()) { _demoHeld = {}; _demoEvents = []; _demoSegment++; }
+                                _demoLastState = battleSnapshot(me, _demoSession, _demoEpisode);
+                                try { _demoLastState.@dungeon = int(dailyInstance("control.room.RoomControl")["stateData"]["roomType"]); }
+                                catch (ignored:Error) {}
+                                demoEnqueue("sample", _demoLastState);
+                                if (!_demoDied && (Number(me["HP"]) <= 0 || Boolean(me["isDead"])))
+                                {
+                                    _demoDied = true;
+                                    demoEnqueue("death", _demoLastState, "death", "HP");
+                                }
+                            }
+                        }
+                    }
+                }
+                demoPump();
+            }
+            catch (err:Error)
+            {
+                if (getTimer() - _demoErrorAt > 10000)
+                {
+                    _demoErrorAt = getTimer();
+                    logLine("[F3示范] 采集异常：" + err.message);
+                }
+                demoPump();
+            }
+            if (!_demoEnabled && !_demoOn && !_demoQueue.length && !_demoRequest && _demoTimer >= 0)
+            {
+                clearInterval(_demoTimer);
+                _demoTimer = -1;
+            }
+        }
+
+        private function demoFinish(outcome:String, source:String):void
+        {
+            if (!_demoEpisode) return;
+            demoEnqueue("finish", _demoLastState, outcome, source);
+            logLine("[F3示范] 战斗结束 outcome=" + outcome + " source=" + source + " episode=" + _demoEpisode);
+            _demoEpisode = ""; _demoPartial = false;
+            _demoHeld = {}; _demoEvents = [];
+            _demoAwaitLeave = dailyInFight();
+        }
+
+        private function demoEnqueue(kind:String, state:XML, outcome:String = "", source:String = ""):void
+        {
+            var row:XML = <demo/>;
+            row.@session = _demoSession; row.@episode = (kind == "ui" || kind == "context") ? "" : _demoEpisode;
+            row.@seq = ++_demoSeq; row.@t = getTimer(); row.@type = kind;
+            row.@outcome = outcome; row.@result_source = source;
+            row.@partial = _demoPartial ? 1 : 0;
+            row.@focused = demoInputFocus() ? 1 : 0;
+            row.@segment = _demoSegment;
+            row.@controller = "human";
+            if (state) row.appendChild(state.copy());
+            var input:XML = <input/>;
+            if (kind == "sample" || kind == "finish")
+            {
+                for (var code:String in _demoHeld)
+                {
+                    var held:XML = <held/>;
+                    held.@code = code; held.@action = _demoHeld[code].action;
+                    held.@at = _demoHeld[code].at;
+                    input.appendChild(held);
+                }
+                for each (var event:Object in _demoEvents)
+                {
+                    var key:XML = <key/>;
+                    key.@code = event.code; key.@action = event.action;
+                    key.@edge = event.edge; key.@at = event.at;
+                    key.@shift = event.shift ? 1 : 0;
+                    input.appendChild(key);
+                }
+                _demoEvents = [];
+            }
+            row.appendChild(input);
+            if (_demoQueue.length >= 120)
+            {
+                // 不移除正在发送的包；重试使用相同session+seq，服务端会去重。
+                var dropAt:int = _demoRequest ? 1 : 0;
+                for (var i:int = dropAt; i < _demoQueue.length; i++)
+                    if (String(XML(_demoQueue[i]).@type) == "sample") { dropAt = i; break; }
+                _demoQueue.splice(dropAt, 1);
+                _demoDropped++;
+                _demoSessionDropped++;
+            }
+            row.@dropped = _demoSessionDropped;
+            _demoQueue.push(row);
+        }
+
+        // 主城任务上下文只读留档，不把面板点击伪装成六战术标签。
+        private function demoSceneState(me:*):XML
+        {
+            var state:XML = <state/>;
+            state.@map = int(me["mapID"]); state.@session = _demoSession; state.@episode = "";
+            var player:XML = <player/>;
+            player.@x = Number(me["x"]); player.@y = Number(me["y"]);
+            player.@hp = Math.max(0, Number(me["HP"])); player.@max_hp = Number(me["maxHP"]);
+            player.@soul = int(me["soulID"]); state.appendChild(player);
+            var tasks:XML = <tasks/>;
+            try
+            {
+                var module:* = dailyInstance("func.mission.MissionModule");
+                var data:* = module["stateData"];
+                tasks.@selected = int(data["taskInfoId"]);
+                tasks.@count = int(data["getTaskCount"]());
+                tasks.@unfinished = int(data["getUnfinishTaskCount"]());
+                tasks.@complete = data["isCurrentShowTaskComplete"] ? 1 : 0;
+                for (var i:int = 0; i < Math.min(32, int(tasks.@count)); i++)
+                {
+                    var mission:* = data["getMissionDataByIndex"](i);
+                    if (!mission) continue;
+                    var task:XML = <task/>;
+                    task.@id = int(mission["taskId"]); task.@state = int(mission["state"]);
+                    var conditions:* = mission["subTaskVec"];
+                    for (var j:int = 0; conditions && j < Math.min(8, conditions.length); j++)
+                    {
+                        var condition:* = conditions[j];
+                        var progress:XML = <condition/>;
+                        progress.@id = int(condition["id"]); progress.@state = int(condition["state"]);
+                        progress.@progress = int(condition["progress"]); progress.@total = int(condition["totalProgress"]);
+                        task.appendChild(progress);
+                    }
+                    tasks.appendChild(task);
+                }
+            }
+            catch (ignored:Error) { tasks.@available = 0; }
+            state.appendChild(tasks);
+            return state;
+        }
+
+        private function demoClick(e:MouseEvent):void
+        {
+            if (!_demoOn || demoAutomation() || !demoInputFocus()) return;
+            var target:DisplayObject = e.target as DisplayObject;
+            if (!target || target == stage) return;
+            var path:Array = [];
+            var node:DisplayObject = target;
+            while (node && node != stage && path.length < 10)
+            {
+                if (node == _hud || node == _panel) return;
+                path.unshift(getQualifiedClassName(node) + ":" + node.name);
+                node = node.parent;
+            }
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"]) return;
+            _demoSegment++; // 鼠标动作未纳入战斗标签，断开因果配对。
+            var state:XML = demoSceneState(gd["me"]);
+            var ui:XML = <ui/>;
+            ui.@target = path.join("/").substr(0, 1500);
+            ui.@x = e.stageX; ui.@y = e.stageY;
+            state.appendChild(ui);
+            demoEnqueue("ui", state);
+        }
+
+        private function demoPump():void
+        {
+            var now:int = getTimer();
+            if (_demoRequest && now - _demoPostAt > 3500)
+            {
+                battleLink().cancel(_demoRequest);
+                _demoRequest = 0; _demoRetryAt = now + 1000;
+            }
+            if (_demoRequest || !_demoQueue.length || now < _demoRetryAt) return;
+            try
+            {
+                if (!battleLink().ready)
+                {
+                    if (now - _demoErrorAt > 10000)
+                    {
+                        _demoErrorAt = now;
+                        logLine("[F3示范] 等待本地TCP 127.0.0.1:8767；待上传=" + _demoQueue.length);
+                    }
+                    return;
+                }
+                _demoPostAt = now;
+                var id:uint = battleLink().request("/observe", XML(_demoQueue[0]),
+                    function(reply:XML):void { if (_demoRequest == id) demoUploaded(reply); },
+                    function(message:String):void { if (_demoRequest == id) demoUploadError(message); }, 3000);
+                _demoRequest = id;
+            }
+            catch (err:Error) { demoUploadError(err.message); }
+        }
+
+        private function demoUploaded(ack:XML):void
+        {
+            try
+            {
+                var row:XML = _demoQueue.length ? XML(_demoQueue[0]) : null;
+                if (!row || ack.name() != "saved" || String(ack.@session) != String(row.@session)
+                    || String(ack.@seq) != String(row.@seq)) { demoUploadError("保存确认不匹配"); return; }
+                if (row.name() == "demo" && String(row.@type) == "sample") _demoSaved++;
+                _demoQueue.shift(); _demoRequest = 0;
+                demoPump();
+            }
+            catch (err:Error) { demoUploadError(err.message); }
+        }
+
+        private function demoUploadError(message:String):void
+        {
+            _demoRequest = 0; _demoRetryAt = getTimer() + 2000;
+            if (getTimer() - _demoErrorAt > 10000)
+            {
+                _demoErrorAt = getTimer();
+                logLine("[F3示范] 本地知识库未确认保存：" + message + "；待上传=" + _demoQueue.length);
+            }
         }
 
         private function dailyInstance(name:String):*
@@ -362,21 +820,31 @@ package
 
         private function dailyState(state:String):void
         {
+            if (state != "FIGHT")
+            {
+                battleAIReset();
+                if (_battleAIControlTimer >= 0) clearInterval(_battleAIControlTimer);
+                _battleAIControlTimer = -1;
+            }
             logLine("[日常阶段] " + _dailyState + " → " + state);
             _dailyState = state;
             _dailySince = getTimer();
             _dailyQuietAt = 0;
+            if (state == "FIGHT" && _battleAIControlTimer < 0)
+                _battleAIControlTimer = setInterval(battleAIControlTick, 100);
             hudUpdate();
         }
 
         private function dailyStop(reason:String):void
         {
+            battleAIReset();
+            if (_battleAIControlTimer >= 0) clearInterval(_battleAIControlTimer);
+            _battleAIControlTimer = -1;
             _dailyOn = false;
             if (_dailyTimer >= 0) clearInterval(_dailyTimer);
             _dailyTimer = -1;
             dailyRelease();
-            logLine("[日常停止] " + reason + "；结束副本=" + _dailyCompleted
-                + "；任务处理=" + _dailyTaskIndex + "/" + _dailyTasks.length);
+            logLine("[日常停止] " + reason + "；结束副本=" + _dailyCompleted);
             if (_dailySummary.length) logLine("[日常汇总]\n" + _dailySummary.join("\n"));
             _dailyState = "OFF";
             hudUpdate();
@@ -390,18 +858,18 @@ package
             if (zcIsInRoom()) { logLine("[日常] 请先退出当前队伍/副本，再按 F2"); return; }
             if (_zcOn) toggleCampaign();
             if (_tmOn) toggleTM();
-            _dailyJobs = []; _dailyTasks = []; _dailySummary = [];
+            _dailyJobs = []; _dailySummary = [];
             _dailyReplies = {};
-            _dailyIndex = 0; _dailyTaskIndex = 0; _dailyCompleted = 0;
-            _dailyUsed = {}; _dailyBlocked = {}; _dailyRewardTried = {}; _dailyCatTried = {};
-            _dailyJob = null; _dailyTask = null; _dailyRewardPending = null;
-            _dailyReturnToTask = false;
+            _dailyIndex = 0; _dailyCompleted = 0;
+            _dailyUsed = {}; _dailyBlocked = {};
+            _dailyJob = null;
             _dailyOn = true;
+            _battleAISession = String(new Date().time);
             _dailyHeartbeat = getTimer();
             try
             {
                 tmInstallHooks();
-                for each (var pid:int in [5377,4369,4373,5387,5449,5797,1615,8207,9007,9009]) dailyHook(pid);
+                for each (var pid:int in [5377,5387,5449,5451]) dailyHook(pid);
                 dailyState("BOOT");
                 dailySend("net.protocol.pass.Send", "getPassList");
                 dailyInstance("func.sportGameThird.SportGameThirdControl")["openPanel"](5);
@@ -422,15 +890,19 @@ package
             {
                 var info:Array = _dailyOn ? zcPeek(b, Math.min(3, int(b["bytesAvailable"]) / 4)) : [];
                 var passResult:int = -1;
-                if (_dailyOn && pid == 5387)
+                if ((_dailyOn || _demoOn) && pid == 5387)
                 {
                     var position:uint = b["position"];
                     try { passResult = int(b["readByte"]()); info = [passResult]; }
                     finally { b["position"] = position; }
                 }
+                // 5451 onAdventureFinish 本身表示通关；首字节不是失败码。
+                if ((_dailyOn || _demoOn) && pid == 5451) passResult = 1;
                 original(b);
+                if (_demoOn && (pid == 5387 || pid == 5451) && passResult >= 0)
+                    demoFinish(passResult == 0 ? "failed" : "success", String(pid));
                 if (!_dailyOn) return;
-                if (pid == 5387) _dailyPassResult = passResult;
+                if (pid == 5387 || pid == 5451) { _dailyPassResult = passResult; _dailyPassSource = String(pid); }
                 _dailyReplies[pid] = getTimer();
                 logLine("[日常回包] pid=" + pid + " 首字段=" + info.join(",") + " state=" + _dailyState);
             };
@@ -449,7 +921,16 @@ package
             if (!btn || !btn.visible || !btn.mouseEnabled) return false;
             // SimpleButton/F_button 的灰态由原生处理，避免点击隐藏倒计时按钮。
             try { if ("enabled" in btn && !btn["enabled"]) return false; } catch (ignored:Error) {}
-            btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
+            try
+            {
+                btn.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+            }
+            catch (eClick:Error)
+            {
+                // 游戏原生回调异常（如 #1069）不应终止F2流程
+                logLine("[日常点击异常] " + name + " " + eClick.message);
+                return true;
+            }
             logLine("[日常点击] " + name);
             return true;
         }
@@ -473,29 +954,49 @@ package
                 var id:int = int(activity["adventure"]);
                 var ad:* = model["getDataById"](id);
                 var name:String = String(activity["activityName"]);
+                var passNames:String = name + (ad ? " " + ad["title"] + " " + ad["passName"] : "");
+                if (/煮酒盛宴|异域国度/.test(passNames))
+                {
+                    logLine("[日常大厅跳过] " + name + " id=" + id + " 用户指定排除副本");
+                    continue;
+                }
                 // 大厅中的小游戏/煮酒/竞技不是普通副本；试炼塔留到第二阶段。
                 if (!ad || int(ad["teamType"]) == 3 || /煮酒|盛宴|竞技|PK/i.test(name))
                 {
                     logLine("[日常大厅跳过] " + name + " id=" + id + " 非普通活动副本/留待试炼塔");
                     continue;
                 }
-                if (!seen[id]) { seen[id] = true; _dailyJobs.push({id:id, name:name, tower:false, once:false}); }
+                if (!seen[id]) { seen[id] = true; _dailyJobs.push({id:id, name:name, tower:false}); }
             }
             for each (ad in model["getTeamListByType"](3))
             {
                 if (!ad || seen[int(ad["id"])]) continue;
                 id = int(ad["id"]);
+                name = String(ad["title"]);
+                if (/轮回莲台|卧龙塔|冰龙之灾/.test(name + " " + ad["passName"]))
+                {
+                    logLine("[日常试炼塔跳过] " + name + " id=" + id + " 用户指定排除副本");
+                    continue;
+                }
                 seen[id] = true;
-                _dailyJobs.push({id:id, name:String(ad["title"]), tower:true, once:false});
+                _dailyJobs.push({id:id, name:name, tower:true});
             }
-            logLine("[日常发现] 活动/试炼塔副本共=" + _dailyJobs.length);
+            var limitedJobs:Array = [];
             for each (var job:Object in _dailyJobs)
             {
                 var quota:Object = dailyQuota(job);
+                if (!quota.limited)
+                {
+                    logLine("[日常副本跳过] " + job.name + " id=" + job.id + " 无次数限制，排除");
+                    continue;
+                }
+                limitedJobs.push(job);
                 logLine("[日常次数] " + job.name + " id=" + job.id + " tower=" + job.tower
                     + " 配置=" + quota.counts + " GP额外=" + quota.gp + " 已用=" + quota.used
                     + " 上限=" + quota.max + " 共享键=" + quota.key);
             }
+            _dailyJobs = limitedJobs;
+            logLine("[日常发现] 有次数限制的活动/试炼塔副本共=" + _dailyJobs.length);
         }
 
         private function dailyQuota(job:Object):Object
@@ -503,7 +1004,7 @@ package
             var gd:* = def("data.GameData");
             var model:* = dailyInstance("data.Adventure.AdventureModel");
             var ad:* = model["getDataById"](int(job.id));
-            if (!ad) return {max:0, used:0, gp:0, key:"p" + job.id, counts:"无配置"};
+            if (!ad) return {max:0, used:0, gp:0, key:"p" + job.id, limited:false, counts:"无配置"};
             var counts:Array = ad["countList"] as Array;
             var pd:* = gd["g_passKeyBox"]["getValue"](int(job.id));
             var lg:* = pd && int(pd["limitGroup"]) > 0
@@ -522,10 +1023,11 @@ package
                 if (job.tower && (int(gd["me"]["vipStatus"]) == 1 || int(gd["me"]["vipStatus"]) == 3)) max -= gp;
             }
             else if (job.tower) max = pd ? int(pd["cycleCount"]) : 0;
-            else max = used + 1; // 活力型无限副本只打一遍，不会无限刷。
+            else max = 0; // 活力型无限副本排除，不再提供单次挑战额度。
             if (_dailyUsed[key] != null) used = Math.max(used, int(_dailyUsed[key]));
             return {max:Math.max(0,max), used:used, gp:gp, key:key,
-                limited:Boolean(lg || job.tower || (counts && counts.length > 1)), counts:counts ? counts.join(",") : "无"};
+                limited:Boolean(lg || (counts && counts.length > 1)
+                    || (job.tower && pd && int(pd["cycleCount"]) > 0)), counts:counts ? counts.join(",") : "无"};
         }
 
         private function dailyTick():void
@@ -539,9 +1041,9 @@ package
                     _dailyHeartbeat = now;
                     logLine("[日常心跳] state=" + _dailyState + " job=" + (_dailyJob ? _dailyJob.id : "-")
                         + " fight=" + dailyInFight() + " room=" + zcIsInRoom() + " vit=" + tmVit()
-                        + " task=" + (_dailyTask ? _dailyTask.desc : "-") + " elapsed=" + (now - _dailySince));
+                        + " elapsed=" + (now - _dailySince));
                 }
-                dailyNotice();
+                try { dailyNotice(); } catch (eNotice:Error) { logLine("[日常弹窗异常] " + eNotice.message); }
                 switch (_dailyState)
                 {
                     case "BOOT":
@@ -561,7 +1063,10 @@ package
                         {
                             _tmPortalId = -1; _tmStage = 1; _tmStageEnterAt = now;
                             _tmCharging = false; _tmChargeCount = 0; _tmLastSkill = 0;
+                            _tmRunUntil = 0;
+                            _dailyTrackAt = 0; _dailyTrackTarget = -1; _dailyTrackMode = "";
                             _dailySawReward = false; _dailyCardAt = 0;
+                            _dailyEvalTried = false;
                             dailyState("FIGHT");
                         }
                         else if (now - _dailySince > 2500 && _dailyAction == 0 && zcIsInRoom())
@@ -584,7 +1089,13 @@ package
                             _dailySummary.push("服务器判定失败：" + _dailyJob.name);
                             dailyExitJob(false); return;
                         }
-                        if (dailyRewards(now) || !dailyInFight()) { dailyRelease(); dailyState("SETTLE"); return; }
+                        // 奖励弹窗已确认（_dailySawReward）或离开战斗 → 结算，不再留在FIGHT。
+                        if (dailyRewards(now) || !dailyInFight() || _dailySawReward)
+                        {
+                            dailyRelease();
+                            dailyState("SETTLE");
+                            return;
+                        }
                         if (now - _dailySince > 600000)
                         {
                             _dailyBlocked[_dailyJob.id] = true;
@@ -592,93 +1103,77 @@ package
                             dailyExitJob(false); return;
                         }
                         if (now - _dailySince > 3000 && _dailyAction != 2) { _dailyAction = 2; tmSendAIStart(); }
-                        // 不调用天命兽死亡状态机，避免它切换自己的副本序号。
+                        // 死亡不复活，直接跳过该副本挑战下一个。
                         var gd:* = def("data.GameData");
-                        if (gd["me"] && Boolean(gd["me"]["isDead"]))
+                        if (gd && gd["me"] && Boolean(gd["me"]["isDead"]))
                         {
                             _dailyBlocked[_dailyJob.id] = true;
-                            _dailySummary.push("死亡退出：" + _dailyJob.name);
+                            _dailySummary.push("死亡跳过：" + _dailyJob.name);
+                            logLine("[日常死亡] 不复活，跳过副本 " + _dailyJob.name);
                             dailyExitJob(false); return;
                         }
-                        tmSkillTick(now); tmMoveTowardPortal(now);
+                        dailyCombatTick(now);
                         break;
                     case "SETTLE":
-                        if (now - _dailySince > 90000) { dailyStop("结算90秒未结束，请检查奖励弹窗"); return; }
+                        if (now - _dailySince > 90000)
+                        {
+                            _dailyBlocked[_dailyJob.id] = true;
+                            _dailySummary.push("结算90秒未结束：" + _dailyJob.name);
+                            dailyExitJob(_dailySawReward);
+                            return;
+                        }
                         if (dailyRewards(now)) { _dailyQuietAt = 0; return; }
                         if (_dailyQuietAt == 0) _dailyQuietAt = now;
                         if (now - _dailyQuietAt < 8000) return;
-                        if (!_dailySawReward)
-                        {
-                            _dailyBlocked[_dailyJob.id] = true;
-                            _dailySummary.push("未检测到奖励，停止重复该副本：" + _dailyJob.name);
-                        }
                         dailyExitJob(_dailySawReward);
                         break;
                     case "EXIT":
                         if (dailyInFight() || zcIsInRoom())
                         {
-                            if (now - _dailySince > 20000) dailyStop("退出超时，请检查队伍/结算弹窗");
+                            if (now - _dailySince > 15000)
+                            {
+                                if (dailyInFight()) tmLeave();
+                                dailyInstance("control.room.RoomControl")["requestLeaveRoom"]();
+                            }
+                            if (now - _dailySince > 20000)
+                            {
+                                _dailyBlocked[_dailyJob.id] = true;
+                                _dailySummary.push("退出超时，跳过该副本：" + _dailyJob.name);
+                                dailyState("NEXT");
+                            }
                             return;
                         }
                         if (now - _dailySince < 3000) return;
-                        if (_dailyReturnToTask) { _dailyReturnToTask = false; dailyRefreshTask(); }
-                        else dailyState("NEXT");
+                        dailyState("NEXT");
                         break;
-                    case "TASK_LOAD":
-                        if (_dailyReplies[4369] >= _dailySince)
-                        {
-                            var model:* = dailyInstance("data.medal.MedalModel");
-                            _dailyTasks = [];
-                            for each (var task:* in model["AchieveSortList"])
-                                _dailyTasks.push({Id:int(task["Id"]), name:String(task["name"]), desc:String(task["desc"]),
-                                    goType:int(task["goType"]), goParam:int(task["goParam"]), prog:int(task["prog"])});
-                            logLine("[日常任务列表] 共=" + _dailyTasks.length);
-                            for each (var t:Object in _dailyTasks) logLine("[日常任务配置] " + t.Id + " " + t.name + " " + t.desc + " goto=" + t.goType + "," + t.goParam);
-                            dailyState("TASK_NEXT");
-                        }
-                        else if (now - _dailySince > 20000) dailyStop("日常列表4369回包超时");
-                        break;
-                    case "TASK_NEXT": dailyNextTask(); break;
-                    case "TASK_ACT": dailyTaskAction(now); break;
-                    case "TASK_VERIFY":
-                        if (_dailyReplies[4369] >= _dailySince)
-                        {
-                            var current:* = dailyCurrentTask();
-                            if (current && (int(current["fin"]) == 0 || int(current["proNow"]) >= int(current["prog"])))
-                            {
-                                if (/躲猫猫/.test(String(_dailyTask.desc))) dailyClaimCats();
-                                dailyEndTask("完成，服务器进度=" + current["proNow"] + "/" + current["prog"]);
-                            }
-                            else if (_dailyAction >= 50 || int(_dailyTask.attempts) >= 50 || !_dailyTask.repeat)
-                                dailyEndTask("动作后仍未完成，进度=" + (current ? current["proNow"] : "未知"));
-                            else { _dailyActionAt = 0; dailyState("TASK_ACT"); }
-                        }
-                        else if (now - _dailySince > 20000) dailyStop("任务刷新无4369回包");
-                        break;
-                    case "CLAIM_LOAD":
-                        if (_dailyReplies[4369] >= _dailySince) dailyState("CLAIM");
-                        else if (now - _dailySince > 20000) dailyStop("领取前刷新无4369回包");
-                        break;
-                    case "CLAIM": dailyClaim(now); break;
                 }
             }
             catch (err:Error)
             {
-                logLine("[日常异常] state=" + _dailyState + " " + err.getStackTrace());
+                logLine("[日常异常] state=" + _dailyState + " " + err.message + " stack=" + err.getStackTrace());
+                // 战斗/结算/退出阶段的非致命异常不终止整轮，跳过当前副本继续下一个。
+                if (_dailyState == "FIGHT" || _dailyState == "SETTLE" || _dailyState == "EXIT")
+                {
+                    _dailySummary.push("异常跳过：" + (_dailyJob ? _dailyJob.name : "?") + " " + err.message);
+                    if (_dailyJob) _dailyBlocked[_dailyJob.id] = true;
+                    dailyExitJob(_dailySawReward);
+                    return;
+                }
                 dailyStop(err.message);
             }
         }
 
         private function dailyNextDungeon():void
         {
-            if (_dailyIndex >= _dailyJobs.length) { dailyOpenTasks(); return; }
+            if (_dailyIndex >= _dailyJobs.length) { dailyStop("活动大厅和试炼塔副本流程结束"); return; }
             _dailyJob = _dailyJobs[_dailyIndex];
             var q:Object = dailyQuota(_dailyJob);
             var ad:* = dailyInstance("data.Adventure.AdventureModel")["getDataById"](int(_dailyJob.id));
             var rc:* = dailyInstance("control.room.RoomControl");
             var skip:String = "";
             if (_dailyBlocked[_dailyJob.id] || _dailyJob.done) skip = "已处理/本轮失败跳过";
-            else if (q.used >= q.max) skip = "次数已用完(非GP上限已过滤)";
+            else if (!q.limited) skip = "无次数限制，排除";
+            else if (q.limited && q.used >= q.max) skip = "次数已用完(非GP上限已过滤)";
             else if (!rc["checkTime"](int(_dailyJob.id))) skip = "当前未开放";
             else if (!rc["checkLevelEnough"](int(_dailyJob.id), true)) skip = "等级不足";
             else if (!rc["checkGPEnough"](int(_dailyJob.id))) skip = "GP资格不足";
@@ -688,20 +1183,18 @@ package
             {
                 logLine("[日常副本跳过] " + _dailyJob.name + " id=" + _dailyJob.id + " " + skip + " used/max=" + q.used + "/" + q.max);
                 _dailyIndex++;
-                if (_dailyReturnToTask)
-                {
-                    _dailyReturnToTask = false;
-                    _dailyTask.repeat = false;
-                    dailyEndTask("目标副本跳过：" + skip);
-                }
                 return;
             }
+            // 用户指定只打一次的副本（如兵贵神速）：成功一次后标记done，不再重复
+            if (DAILY_ONCE[int(_dailyJob.id)]) _dailyJob.once = true;
             _dailyJob.quota = q;
             _dailyAction = 0;
             _dailyPassResult = -1;
+            _dailyPassSource = "";
             tmUncheckStory();
             logLine("[日常进本] " + (_dailyJob.tower ? "试炼塔" : "活动大厅") + " " + _dailyJob.name
-                + " id=" + _dailyJob.id + " used/max=" + q.used + "/" + q.max + " GP=" + q.gp);
+                + " id=" + _dailyJob.id + " used/max=" + q.used + "/" + q.max + " GP=" + q.gp
+                + (_dailyJob.once ? " 只打一次" : ""));
             dailyState("ENTER");
             rc["requestAccessToOnePass"](int(_dailyJob.id));
         }
@@ -714,8 +1207,9 @@ package
                 _dailyCompleted++;
                 var q:Object = _dailyJob.quota;
                 _dailyUsed[q.key] = int(q.used) + 1; // 服务端计数延迟时保守计数，防止超限。
-                if (_dailyJob.once || !q.limited) _dailyJob.done = true;
-                logLine("[日常副本结束] " + _dailyJob.name + " 奖励已处理，本地已用=" + _dailyUsed[q.key]);
+                if (!q.limited || _dailyJob.once) _dailyJob.done = true;
+                logLine("[日常副本结束] " + _dailyJob.name + " 奖励已处理，本地已用=" + _dailyUsed[q.key]
+                    + (_dailyJob.once ? "（只打一次，已完成）" : ""));
             }
             if (dailyInFight()) tmLeave();
             dailyInstance("control.room.RoomControl")["requestLeaveRoom"]();
@@ -724,10 +1218,509 @@ package
 
         private function dailyRelease():void
         {
+            battleAIRelease();
             tmReleaseMove();
             var keys:* = def("control.KeyControl");
-            if (keys) keys["doKeyUp"](int(keys["gAttack_2Code"]) > 0 ? int(keys["gAttack_2Code"]) : 73);
+            if (keys)
+            {
+                keys["doKeyUp"](int(keys["gAttack_2Code"]) > 0 ? int(keys["gAttack_2Code"]) : 73);
+                keys["doKeyUp"](int(keys["gAttack_Code"]) > 0 ? int(keys["gAttack_Code"]) : 74);
+            }
             _tmCharging = false;
+            _tmJKeyUpAt = 0;
+            _dailyAttackKeyUpAt = 0;
+        }
+
+        // F2 每tick独立追怪：技能CD好了优先释放，其次追怪/走位/传送门。
+        private var _dailyStuckX:Number = -99999;
+        private var _dailyStuckY:Number = -99999;
+        private var _dailyStuckAt:int = 0;
+        private var _dailyAttackAt:int = 0;
+        private var _dailyAttackKeyUpAt:int = 0;
+        // 只打一次的副本（用户指定，不刷满次数）
+        private static const DAILY_ONCE:Object = { 700002: true };
+
+        private function dailyCombatTick(now:int):void
+        {
+            var gd:* = def("data.GameData");
+            var me:* = gd ? gd["me"] : null;
+            if (!me) return;
+            if (_tmPortalId < 0) dailyScanPortal();
+            var target:Object = tmNearestMonster();
+            var targetId:int = target ? int(target.id) : -1;
+            // 本地策略接管战斗；已确认的28724门仍优先通行。
+            if (target && !(_tmPortalId >= 0 && _tmPortalFrom28724))
+            {
+                if (battleAITick(now, me)) return;
+            }
+            // 扫描门有怪时先清怪，避免每次清门后下一tick又扫描同一个门。
+            if (_tmPortalId >= 0 && !_tmPortalFrom28724 && target)
+            {
+                logLine("[日常传送门] 扫描门遇怪超时，先清怪 id=" + _tmPortalId);
+                _tmPortalId = -1;
+                _dailyPortalStuckAt = 0;
+            }
+            var mode:String = _tmPortalId >= 0 ? "传送门" : (target ? "攻击/走位" : "等待怪物");
+            if (_tmPortalId < 0 && target && !_tmCharging
+                && (Number(target.dist) > 180 || Math.abs(Number(target.y) - Number(me["y"])) > 70))
+                mode = "追怪";
+            if (targetId != _dailyTrackTarget || mode != _dailyTrackMode || now - _dailyTrackAt >= 3000)
+            {
+                _dailyTrackAt = now;
+                _dailyTrackTarget = targetId;
+                _dailyTrackMode = mode;
+                var portalInfo:String = "";
+                if (_tmPortalId >= 0)
+                {
+                    try
+                    {
+                        var mtcP:* = def("control.map.MapTransportControl");
+                        var instP:* = mtcP ? mtcP["getInstance"]() : null;
+                        var tdP:* = instP ? instP["m_transportDatas"][_tmPortalId] : null;
+                        if (tdP) portalInfo = " 门坐标=" + tdP["x"] + "," + tdP["y"];
+                    } catch (eP:Error) {}
+                }
+                logLine("[日常追怪] 模式=" + mode + " 目标=" + targetId
+                    + " 自身=" + me["x"] + "," + me["y"]
+                    + (target ? " 目标坐标=" + target.x + "," + target.y + " 距离=" + Number(target.dist).toFixed(1) : "")
+                    + " 怪物数=" + (gd["g_monsterList"] ? gd["g_monsterList"]["size"] : "?")
+                    + " 蓄力=" + _tmCharging + " 传送门=" + _tmPortalId + portalInfo);
+            }
+            dailyAntiStuck(now, me);
+            // 传送门模式：长时间不切图则清除重扫（门可能已失效/坐标错）
+            if (_tmPortalId >= 0)
+            {
+                if (_dailyPortalStuckAt == 0) _dailyPortalStuckAt = now;
+                else if (now - _dailyPortalStuckAt > 45000)
+                {
+                    logLine("[日常传送门] 45秒未切图，清除重扫 id=" + _tmPortalId);
+                    _tmPortalId = -1;
+                    _dailyPortalStuckAt = 0;
+                }
+            }
+            else _dailyPortalStuckAt = 0;
+            // 有怪且无传送门：优先 tmSkillTick（CD好→接近后蓄力；CD中→走位贴近）。
+            // 不再用纯追怪短路，避免技能好了还在跑却不放。
+            if (!target && _tmPortalId < 0)
+            {
+                dailyRelease();
+                return;
+            }
+            // 传送门模式：只走向门，不打怪（避免被怪牵制卡住）
+            if (_tmPortalId >= 0)
+            {
+                tmMoveTowardPortal(now);
+                return;
+            }
+            tmSkillTick(now);
+        }
+
+        private function battleLink():LocalBattleLink
+        {
+            if (!_battleLink) _battleLink = new LocalBattleLink();
+            return _battleLink;
+        }
+
+        private function battleAIRelease():void
+        {
+            var kc:* = def("control.KeyControl");
+            if (kc) for each (var key:int in _battleAIKeys) kc["doKeyUp"](key);
+            if (kc) for each (var moveKey:int in _battleAIMoveKeys) kc["doKeyUp"](moveKey);
+            _battleAIKeys = [];
+            _battleAIMoveKeys = [];
+            _battleAIReleaseAt = 0;
+            _battleAIMoveUntil = 0;
+            _battleAIControlling = false;
+            removeEventListener(Event.ENTER_FRAME, battleAIFrame);
+        }
+
+        private function battleAIReset():void
+        {
+            battleAIRelease();
+            if (_battleLink && _battleAIRequest) _battleLink.cancel(_battleAIRequest);
+            _battleAIRequest = 0;
+            _battleAIUntil = 0;
+            _battleAIAt = -5000;
+        }
+
+        private function battleAIFrame(e:Event):void
+        {
+            var gd:* = def("data.GameData");
+            var me:* = gd ? gd["me"] : null;
+            if (!_dailyOn || _dailyState != "FIGHT" || !me || Number(me["HP"]) <= 0
+                || int(me["mapID"]) != _battleAIMap || int(me["soulID"]) != _battleAISoul
+                || (_tmPortalId >= 0 && _tmPortalFrom28724))
+            {
+                battleAIRelease();
+                return;
+            }
+            var kc:* = def("control.KeyControl");
+            if (getTimer() >= _battleAIReleaseAt)
+            {
+                if (kc) for each (var key:int in _battleAIKeys) kc["doKeyUp"](key);
+                _battleAIKeys = [];
+            }
+            if (getTimer() >= _battleAIMoveUntil) battleAISetMove([], 0);
+            if (!_battleAIKeys.length && !_battleAIMoveKeys.length)
+                removeEventListener(Event.ENTER_FRAME, battleAIFrame);
+        }
+
+        private function battleAISetMove(keys:Array, until:int):void
+        {
+            var kc:* = def("control.KeyControl");
+            if (!kc) return;
+            var key:int;
+            for each (key in _battleAIMoveKeys) if (keys.indexOf(key) < 0) kc["doKeyUp"](key);
+            for each (key in keys)
+                if (key > 0 && (_battleAIMoveKeys.indexOf(key) < 0 || !kc["state"] || !kc["state"][key])) kc["doKeyDown"](key);
+            _battleAIMoveKeys = keys;
+            _battleAIMoveUntil = until;
+        }
+
+        private function battleAIControlTick():void
+        {
+            if (!_dailyOn || _dailyState != "FIGHT") return;
+            try
+            {
+                var gd:* = def("data.GameData");
+                var me:* = gd ? gd["me"] : null;
+                var loading:* = def("ui.loading.FightLoadingControl");
+                if (!me || Number(me["HP"]) <= 0 || !dailyInFight()
+                    || (loading && !loading["getInstance"]()["checkLoadingComplete"]()))
+                {
+                    battleAIReset();
+                    return;
+                }
+                if ((_tmPortalId >= 0 && _tmPortalFrom28724) || !tmNearestMonster())
+                {
+                    if (_battleAIRequest || _battleAIControlling) battleAIReset();
+                    return;
+                }
+                battleAITick(getTimer(), me);
+            }
+            catch (err:Error) { battleAIError(err.message); }
+        }
+
+        private function battleAITick(now:int, me:*):Boolean
+        {
+            if (_battleAIControlling && now >= _battleAIUntil) battleAIRelease();
+            if ((_battleAIControlling || _battleAIRequest)
+                && (int(me["mapID"]) != _battleAIMap || int(me["soulID"]) != _battleAISoul)) battleAIReset();
+            // 独立控制循环，每200ms请求；同向移动续租，不每次松手。
+            if (_battleAIRequest && now - _battleAIAt > 1300)
+            {
+                battleLink().cancel(_battleAIRequest);
+                battleAIError("TCP请求超时");
+            }
+            if (!_battleAIRequest && now - _battleAIAt >= 200)
+            {
+                try
+                {
+                    if (!battleLink().ready)
+                    {
+                        if (now - _battleAILogAt > 10000)
+                        {
+                            _battleAILogAt = now;
+                            logLine("[本地AI] 等待本地TCP 127.0.0.1:8767：" + battleLink().lastError);
+                        }
+                        return now < _battleAIUntil;
+                    }
+                    _battleAIAt = now;
+                    var state:XML = battleSnapshot(me, _battleAISession, _battleAISession + ":" + _dailySince);
+                    _battleAIMap = int(me["mapID"]);
+                    _battleAISoul = int(me["soulID"]);
+                    _battleAIEpoch = _dailySince;
+                    var id:uint = battleLink().request("/act", state,
+                        function(reply:XML):void { if (_battleAIRequest == id) battleAIResult(reply); },
+                        function(message:String):void { if (_battleAIRequest == id) battleAIError(message); });
+                    _battleAIRequest = id;
+                }
+                catch (err:Error) { battleAIError(err.message); }
+            }
+            return now < _battleAIUntil;
+        }
+
+        // F2决策和F3示范共享只读状态，采集不会触发任何游戏操作。
+        private function battleSnapshot(me:*, session:String, episode:String):XML
+        {
+            var gd:* = def("data.GameData");
+            var state:XML = <state/>;
+            state.@map = int(me["mapID"]);
+            state.@session = session; state.@episode = episode;
+            var p:XML = <player/>;
+            p.@x = Number(me["x"]); p.@y = Number(me["y"]);
+            p.@hp = Math.max(0, Number(me["HP"])); p.@max_hp = Number(me["maxHP"]);
+            p.@vitality = tmVit(); p.@max_vitality = tmMaxVit();
+            p.@soul = int(me["soulID"]);
+            p.@mp = Number(me["MP"]); p.@max_mp = Number(me["maxMP"]);
+            p.@act = int(me["actID"]); p.@skill = int(me["curSkillID"]);
+            p.@dir = int(me["dir"]); p.@facing = int(me["panelDir"]);
+            p.@height = Number(me["h"]);
+            p.@rage = Number(me["iCurAMP"]); p.@axe = Number(me["curCMP"]);
+            p.@energy = Number(me["iCurSPV"]); p.@heroism = Number(me["curEMP"]);
+            p.@unrivalled = Number(me["curGMP"]);
+            state.appendChild(p);
+            var map:* = gd["g_monsterList"] ? gd["g_monsterList"]["map"] : null;
+            var list:* = map && "content" in map ? map["content"] : map;
+            var count:int = 0;
+            for each (var m:* in list)
+            {
+                if (!m || isNaN(Number(m["HP"])) || Number(m["HP"]) <= 0) continue;
+                if (isNaN(Number(m["x"])) || isNaN(Number(m["y"]))) continue;
+                if ("social" in m && (int(m["social"]) == 0 || int(m["social"]) == int(me["social"]))) continue;
+                if (("isDeath" in m && Boolean(m["isDeath"])) || ("isDead" in m && Boolean(m["isDead"]))) continue;
+                var enemy:XML = <monster/>;
+                enemy.@id = int(m["id"]); enemy.@x = Number(m["x"]); enemy.@y = Number(m["y"]);
+                enemy.@hp = Number(m["HP"]);
+                enemy.@act = int(m["actID"]); enemy.@skill = int(m["curSkillID"]);
+                enemy.@soul = int(m["soulID"]); enemy.@dir = int(m["panelDir"]);
+                enemy.@height = Number(m["h"]);
+                var enemySkill:* = gd["g_skillAll"] ? gd["g_skillAll"]["getSkill"](int(m["curSkillID"])) : null;
+                if (enemySkill)
+                {
+                    enemy.@range_x = Number(enemySkill["rangeX"]); enemy.@range_y = Number(enemySkill["rangeY"]);
+                }
+                state.appendChild(enemy);
+                if (++count >= 128) break;
+            }
+            var kc:* = def("control.KeyControl");
+            var sc:* = def("control.player.me.SkillMeActControl");
+            for (var slot:int = 1; slot <= 6; slot++)
+            {
+                var code:int = int(kc["gAttack_" + slot + "Code"]);
+                if (code <= 0) continue;
+                var ids:* = sc["getInstance"]()["getSkillArrByKeyCode"](code, false);
+                if (!ids || !ids.length) continue;
+                var sk:* = gd["g_skillList"]["getSkill"](int(ids[0]));
+                if (!sk || !Boolean(sk["castByKey"])) continue;
+                var skill:XML = <skill/>;
+                skill.@slot = slot; skill.@id = int(ids[0]); skill.@cd = Number(sk["coolTime"]);
+                skill.@range_x = Number(sk["rangeX"]); skill.@range_y = Number(sk["rangeY"]);
+                skill.@charge = Boolean(sk["isKeepDelayBuff"]) ? 1 : 0;
+                skill.@cost = Number(sk["consumeMP"]); skill.@resource = int(sk["consumeType"]);
+                state.appendChild(skill);
+            }
+            battleAIMapState(state, me, gd);
+            return state;
+        }
+
+        // 读取碰撞网格/弹道数据，不读取屏幕图像；每次发送当前位置周围41×41格。
+        private function battleAIMapState(state:XML, me:*, gd:*):void
+        {
+            try
+            {
+                var grid:* = dailyInstance("control.map.MapGridControl");
+                var cw:int = int(grid["mapGridW"]), ch:int = int(grid["mapGridH"]);
+                if (cw > 0 && ch > 0 && grid["m_mapGridBtd"])
+                {
+                    var node:XML = <grid/>;
+                    var ox:int = Math.floor(Number(me["x"]) / cw) - 20;
+                    var oy:int = Math.floor(Number(me["y"]) / ch) - 20;
+                    node.@x = ox; node.@y = oy;
+                    node.@cw = cw; node.@ch = ch;
+                    var rows:Array = [];
+                    for (var y:int = 0; y < 41; y++)
+                    {
+                        var row:String = "";
+                        for (var x:int = 0; x < 41; x++) row += String(grid["getCellValue"](ox + x, oy + y));
+                        rows.push(row);
+                    }
+                    node.appendChild(rows.join("\n"));
+                    state.appendChild(node);
+                }
+            }
+            catch (mapError:Error) { state.@grid_error = "unavailable"; }
+            try
+            {
+                var bullets:* = gd["g_shootList"]["getValues"]();
+                var count:int = 0;
+                for each (var b:* in bullets)
+                {
+                    if (!b || int(b["social"]) == 0 || int(b["social"]) == int(me["social"])) continue;
+                    if (Number(b["showDelayTime"]) > 0) continue;
+                    if (Math.abs(Number(b["x"]) - Number(me["x"])) > 1200
+                        || Math.abs(Number(b["y"]) - Number(me["y"])) > 600) continue;
+                    var hazard:XML = <hazard/>;
+                    hazard.@id = int(b["id"]);
+                    hazard.@x = Number(b["x"]); hazard.@y = Number(b["y"]);
+                    hazard.@vx = Number(b["speedX"]) * int(b["dir"]);
+                    hazard.@vy = Number(b["speedY"]);
+                    hazard.@range_x = Number(b["rangeX"]); hazard.@range_y = Number(b["rangeY"]);
+                    hazard.@height = Number(b["h"]); hazard.@range_z = Number(b["rangeZ"]);
+                    state.appendChild(hazard);
+                    if (++count >= 64) break;
+                }
+            }
+            catch (bulletError:Error) { state.@hazard_error = "unavailable"; }
+        }
+
+        private function battleAIError(message:String):void
+        {
+            _battleAIRequest = 0;
+            _battleAIAt = getTimer() + 2500;
+            _battleAIUntil = 0;
+            battleAIRelease();
+            if (getTimer() - _battleAILogAt > 10000)
+            {
+                _battleAILogAt = getTimer();
+                logLine("[本地AI] TCP请求失败，暂用原战斗逻辑：" + message);
+            }
+        }
+
+        private function battleAIResult(a:XML):void
+        {
+            _battleAIRequest = 0;
+            try
+            {
+                var gd:* = def("data.GameData");
+                var me:* = gd ? gd["me"] : null;
+                if (!_dailyOn || _dailyState != "FIGHT" || _dailySince != _battleAIEpoch
+                    || !me || int(me["mapID"]) != _battleAIMap || int(me["soulID"]) != _battleAISoul || Number(me["HP"]) <= 0
+                    || getTimer() - _battleAIAt > 1200 || (_tmPortalId >= 0 && _tmPortalFrom28724)) return;
+                if (a.name() != "action") return;
+                if (!a.@dx.length() || !a.@dy.length() || !a.@slot.length() || !a.@hold.length()) return;
+                var dx:int = int(a.@dx), dy:int = int(a.@dy), slot:int = int(a.@slot);
+                if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || slot < -1 || slot > 6) return;
+                if (!tmNearestMonster()) return;
+                if (!_battleAIControlling)
+                {
+                    dailyRelease();
+                    _battleAIControlling = true;
+                }
+                var kc:* = def("control.KeyControl");
+                var moves:Array = [];
+                var key:int;
+                if (dx)
+                {
+                    key = int(kc[dx > 0 ? "gMoveRightCode" : "gMoveLeftCode"]);
+                    if (key > 0) moves.push(key);
+                }
+                if (dy)
+                {
+                    key = int(kc[dy > 0 ? "gMoveDownCode" : "gMoveUpCode"]);
+                    if (key > 0) moves.push(key);
+                }
+                var now:int = getTimer();
+                // 只有方向变化才松旧键/按新键；正常200ms更新会在350ms租约到期前续上。
+                var lease:int = int(a.@lease);
+                if (lease <= 0) lease = 350;
+                battleAISetMove(moves, now + Math.max(200, Math.min(450, lease)));
+                if (moves.length || slot < 0 || now >= _battleAIReleaseAt)
+                {
+                    for each (key in _battleAIKeys) kc["doKeyUp"](key);
+                    _battleAIKeys = [];
+                }
+                var face:int = int(a.@face);
+                if (slot >= 0 && !moves.length && !_battleAIKeys.length && (face == 1 || face == -1))
+                {
+                    var faceKey:int = int(kc[face > 0 ? "gMoveRightCode" : "gMoveLeftCode"]);
+                    if (faceKey > 0)
+                    {
+                        kc["doKeyDown"](faceKey);
+                        dailyInstance("control.player.me.KeyMoveMeControl")["key4DirectionMovePlayer"](faceKey);
+                        kc["doKeyUp"](faceKey);
+                    }
+                }
+                if (slot >= 0 && !moves.length && !_battleAIKeys.length)
+                {
+                    key = int(kc[slot == 0 ? "gAttack_Code" : "gAttack_" + slot + "Code"]);
+                    if (key > 0) { kc["doKeyDown"](key); _battleAIKeys.push(key); }
+                    _battleAIReleaseAt = now + Math.max(50, Math.min(slot > 0 ? 350 : 180, int(a.@hold)));
+                }
+                _battleAIUntil = now + 650;
+                addEventListener(Event.ENTER_FRAME, battleAIFrame);
+                var actionName:String = String(a.@source) + ":" + String(a.@tactic) + ":" + slot;
+                if (actionName != _battleAILastAction || getTimer() - _battleAILogAt >= 3000)
+                {
+                    _battleAILastAction = actionName;
+                    _battleAILogAt = getTimer();
+                    logLine("[本地AI] " + a.@source + " " + a.@tactic + " slot=" + slot + " move=" + dx + "," + dy);
+                }
+            }
+            catch (err:Error)
+            {
+                _battleAIUntil = 0;
+                battleAIRelease();
+                logLine("[本地AI] 执行动作失败：" + err.message);
+            }
+        }
+
+        private function dailyScanPortal():void
+        {
+            try
+            {
+                var mtc:* = def("control.map.MapTransportControl");
+                if (!mtc) return;
+                var inst:* = mtc["getInstance"]();
+                var datas:* = inst ? inst["m_transportDatas"] : null;
+                if (!datas) return;
+                for (var tid:String in datas)
+                {
+                    var td:* = datas[tid];
+                    if (!td || Number(td["x"]) <= 0) continue;
+                    // 只认已显示（未隐藏）的传送门：地图加载时 m_transportDatas 就有数据，
+                    // 但实际要等 28724 showTransport 才激活；隐藏门走过去无效会被怪牵制。
+                    try
+                    {
+                        if (inst["isTransportHide"] && Boolean(inst["isTransportHide"](int(tid)))) continue;
+                    } catch (eHide:Error) {}
+                    _tmPortalId = int(tid);
+                    _tmPortalAt = getTimer();
+                    _tmPortalFrom28724 = false;
+                    logLine("[日常传送门] 主动扫描到 id=" + _tmPortalId + " x=" + td["x"] + " y=" + td["y"]);
+                    return;
+                }
+            }
+            catch (err:Error) {}
+        }
+
+        // 位置卡住超1.5秒 → 按攻击键脱困（不用跳跃），2秒内不重复；蓄力中不触发
+        private function dailyAntiStuck(now:int, me:*):void
+        {
+            try
+            {
+                // 到时松开之前按下的攻击键
+                if (_dailyAttackKeyUpAt > 0 && now >= _dailyAttackKeyUpAt)
+                {
+                    var kcUp:* = def("control.KeyControl");
+                    if (kcUp)
+                    {
+                        var atkUp:int = int(kcUp["gAttack_Code"]);
+                        if (atkUp <= 0) atkUp = 74;
+                        kcUp["doKeyUp"](atkUp);
+                    }
+                    _dailyAttackKeyUpAt = 0;
+                }
+                // 蓄力I技能中不算卡住，避免打断蓄力
+                if (_tmCharging)
+                {
+                    _dailyStuckX = Number(me["x"]);
+                    _dailyStuckY = Number(me["y"]);
+                    _dailyStuckAt = now;
+                    return;
+                }
+                var px:Number = Number(me["x"]);
+                var py:Number = Number(me["y"]);
+                var moved:Boolean = Math.abs(px - _dailyStuckX) > 3 || Math.abs(py - _dailyStuckY) > 3;
+                if (moved)
+                {
+                    _dailyStuckX = px; _dailyStuckY = py; _dailyStuckAt = now;
+                    return;
+                }
+                if (now - _dailyStuckAt < 1500) return;
+                if (now - _dailyAttackAt < 2000) return;
+                if (_dailyAttackKeyUpAt > 0) return;
+                _dailyAttackAt = now;
+                var kc:* = def("control.KeyControl");
+                if (!kc) return;
+                var atk:int = int(kc["gAttack_Code"]);
+                if (atk <= 0) atk = 74;
+                kc["doKeyDown"](atk);
+                _dailyAttackKeyUpAt = now + 150;
+                _dailyStuckAt = now;
+                logLine("[日常脱困] 位置未变 攻击 key=" + atk + " pos=" + px + "," + py);
+            }
+            catch (err:Error) {}
         }
 
         private function dailyRewards(now:int):Boolean
@@ -737,19 +1730,74 @@ package
             {
                 _dailySawReward = true;
                 var rewardControl:* = dailyInstance("ui.newReward.RewardControl");
-                if (_dailyCardAt == 0 || (!rewardControl["isItemFlip"](1) && now - _dailyCardAt > 2000))
+                var flipped:Boolean = false;
+                try { flipped = rewardControl && Boolean(rewardControl["isItemFlip"](1)); } catch (eFlip:Error) {}
+                if (_dailyCardAt == 0 || (!flipped && now - _dailyCardAt > 2000))
                 {
                     var card:* = tmFindRewardCard(panel);
-                    if (card) { card.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true)); _dailyCardAt = now; logLine("[日常奖励] 翻第一张牌"); }
+                    if (card)
+                    {
+                        card.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                        _dailyCardAt = now;
+                        logLine("[日常奖励] 翻第一张牌");
+                    }
                 }
-                else if (now - _dailyCardAt > 5500) dailyClick(panel, "fla_btnConfirm");
-                if (now - _dailySince > 90000 && _dailyState == "SETTLE") dailyStop("奖励弹窗90秒未消失，请检查翻牌回包");
+                else if (now - _dailyCardAt > 5500)
+                {
+                    if (!dailyClick(panel, "fla_btnConfirm"))
+                    {
+                        try
+                        {
+                            if (rewardControl) rewardControl["getInstance"]()["dispatchEvent"](new Event("CLICK_CONFIRM"));
+                            logLine("[日常奖励] 已派发 CLICK_CONFIRM");
+                        }
+                        catch (eConfirm:Error) {}
+                    }
+                }
+                if (now - _dailySince > 90000 && _dailyState == "SETTLE")
+                {
+                    _dailySummary.push("奖励弹窗超时：" + (_dailyJob ? _dailyJob.name : "?"));
+                    dailyExitJob(_dailySawReward);
+                }
                 return true;
             }
             panel = tmFindEvaluatePanel();
-            if (panel) { panel["clickToQuickEnd"](); return true; }
+            if (panel)
+            {
+                // TeamEvaluatePanel：clickToQuickEnd是private(外部访问#1069)，监听在m_content(唯一子)。
+                // 直接对子显示对象派发CLICK；失败只记一次，后续交给SETTLE静默超时自动过。
+                if (!_dailyEvalTried)
+                {
+                    _dailyEvalTried = true;
+                    try
+                    {
+                        var mev:MouseEvent = new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1);
+                        var doc:DisplayObjectContainer = panel as DisplayObjectContainer;
+                        if (doc && doc.numChildren > 0)
+                        {
+                            var content:DisplayObject = doc.getChildAt(0);
+                            for (var cj:int = 0; cj < 5; cj++) content.dispatchEvent(mev);
+                            logLine("[日常评价] TeamEvaluatePanel 已对m_content连点");
+                        }
+                        else
+                        {
+                            logLine("[日常评价] TeamEvaluatePanel 无子显示对象");
+                        }
+                    }
+                    catch (eEval:Error)
+                    {
+                        logLine("[日常评价] 快进失败 " + eEval.message + " → 交给超时关闭");
+                    }
+                }
+                return true;
+            }
             panel = dailyPanel("ui.evaluate.EvaluatePanel");
-            if (panel) { panel["toEnd"](); panel["onKeyDown"](74); return true; }
+            if (panel)
+            {
+                try { panel["toEnd"](); panel["onKeyDown"](74); logLine("[日常评价] EvaluatePanel 已快进"); }
+                catch (eEval2:Error) { logLine("[日常评价] EvaluatePanel 异常 " + eEval2.message); }
+                return true;
+            }
             panel = dailyPanel("ui.room.prepareFight.PrepareFightEvaluatePanel");
             if (panel)
             {
@@ -769,241 +1817,9 @@ package
             return false;
         }
 
-        private function dailyOpenTasks():void
-        {
-            dailyInstance("control.practiceTower.PracticeTowerControl")["closePanel"]();
-            var achieve:* = dailyInstance("control.AchieveControl");
-            achieve["closePanel"]();
-            achieve["openPage"] = 0;
-            // PanelAchieve.openInit(1)是勋章页；0才是日常活跃度页。
-            achieve["openPanelByType"](0);
-            dailyState("TASK_LOAD");
-            dailySend("net.protocol.achieve.Send", "getActList");
-        }
-
-        private function dailyCurrentTask():*
-        {
-            if (!_dailyTask) return null;
-            for each (var t:* in dailyInstance("data.medal.MedalModel")["AchieveSortList"])
-                if (int(t["Id"]) == int(_dailyTask.Id)) return t;
-            return null;
-        }
-
-        private function dailyEndTask(reason:String):void
-        {
-            var shop:* = dailyPanel("func.secretShop.ui.SecretShopPanel");
-            if (shop) shop["hide"]();
-            var text:String = _dailyTask.Id + " " + _dailyTask.desc + "：" + reason;
-            logLine("[日常任务结果] " + text);
-            _dailySummary.push(text);
-            _dailyTaskIndex++;
-            dailyState("TASK_NEXT");
-        }
-
-        private function dailyNextTask():void
-        {
-            if (_dailyTaskIndex >= _dailyTasks.length)
-            {
-                dailyState("CLAIM_LOAD"); dailySend("net.protocol.achieve.Send", "getActList"); return;
-            }
-            _dailyTask = _dailyTasks[_dailyTaskIndex];
-            var t:* = dailyCurrentTask();
-            if (!t) { dailyEndTask("服务器列表已移除"); return; }
-            var text:String = _dailyTask.name + " " + _dailyTask.desc;
-            if (/钞能力|鈔能力|钞能|充值|充任意|竞技经验/.test(text) || _dailyTask.name == "竞技")
-            { dailyEndTask("按要求跳过主要奖励分类"); return; }
-            if (/煮酒盛宴|实际宝箱|實際寶箱|实体宝箱|实绩宝箱/.test(text))
-            { dailyEndTask("按要求跳过指定任务"); return; }
-            if (int(t["fin"]) == 0 || int(t["proNow"]) >= int(t["prog"]))
-            { dailyEndTask("已完成，进度=" + t["proNow"] + "/" + t["prog"]); return; }
-            _dailyAction = 0; _dailyActionAt = 0; _dailyTask.repeat = false;
-            _dailyTask.attempts = 0;
-            logLine("[日常任务开始] " + text + " 进度=" + t["proNow"] + "/" + t["prog"]);
-            dailyState("TASK_ACT");
-        }
-
-        private function dailyRefreshTask():void
-        {
-            dailyInstance("control.AchieveControl")["openPanelByType"](0);
-            dailyState("TASK_VERIFY");
-            dailySend("net.protocol.achieve.Send", "getActList");
-        }
-
-        private function dailyTaskDungeon(id:int):void
-        {
-            _dailyTask.attempts = int(_dailyTask.attempts) + 1;
-            var ad:* = dailyInstance("data.Adventure.AdventureModel")["getDataById"](id);
-            if (!ad) { dailyEndTask("未找到目标副本配置 id=" + id); return; }
-            _dailyReturnToTask = true;
-            dailyInstance("control.AchieveControl")["closePanel"]();
-            _dailyJobs.splice(_dailyIndex, 0, {id:id, name:String(ad["title"]), tower:int(ad["teamType"]) == 3, once:true});
-            dailyState("NEXT");
-        }
-
-        private function dailyTaskAction(now:int):void
-        {
-            var text:String = _dailyTask.desc;
-            if (_dailyActionAt > 0 && now - _dailyActionAt < 4000) return;
-            if (_dailyActionAt > 0) { dailyRefreshTask(); return; }
-            if (/躲猫猫/.test(text) || (_dailyTask.goType == 1 && _dailyTask.goParam == 7)) { dailyCatchCat(now); return; }
-            if (/煮酒答题/.test(text) || (_dailyTask.goType == 1 && _dailyTask.goParam == 54))
-            {
-                // answerIndex是服务器在揭晓期返回的答案，不用揭晓结果冒充可提前作答的答案。
-                dailyEndTask("跳过：未取得当前答题期可用的正确答案"); return;
-            }
-            if (_dailyTask.goType == 2 && _dailyTask.goParam > 100) { dailyTaskDungeon(int(_dailyTask.goParam)); return; }
-            if (/消耗活力/.test(text))
-            {
-                var cfg:* = dailyInstance("func.sportGameThird.data.SportGameActivityConfigData");
-                var best:* = null;
-                var model:* = dailyInstance("data.Adventure.AdventureModel");
-                for each (var aid:int in cfg["getActivityDic"]())
-                {
-                    var ac:* = cfg["getItem"](aid);
-                    var ad:* = ac ? model["getDataById"](int(ac["adventure"])) : null;
-                    if (ad && int(ad["vit"]) > 0 && int(ad["vit"]) <= tmVit() && int(ad["teamType"]) != 3
-                        && (!ad["countList"] || ad["countList"].length <= 1) && !_dailyBlocked[int(ad["id"])]
-                        && !/煮酒/.test(String(ac["activityName"])) && (!best || int(ad["vit"]) < int(best["vit"]))) best = ad;
-                }
-                if (!best) { dailyEndTask("没有可用活力副本/活力不足"); return; }
-                _dailyTask.repeat = true; _dailyAction++;
-                dailyTaskDungeon(int(best["id"])); return;
-            }
-            if (/神秘商人/.test(text) || (_dailyTask.goType == 1 && _dailyTask.goParam == 11)) { dailyShop(now); return; }
-            var sm:* = dailyInstance("data.soul.SoulModel");
-            var slot:int = int(sm["getCurSoulId"]());
-            var soul:* = sm["getSoul"](slot);
-            var bp:* = dailyInstance("control.data.DataBackpackControl");
-            if (/提升.*品质/.test(text))
-            {
-                var quality:int = int(soul["ball"]["m_soulImproveQuality"]);
-                var materials:Array = quality >= 5 ? [12058] : (quality >= 4 ? [12253,12058] : [12251,12253,12058]);
-                var material:int = 0;
-                for each (var m:int in materials) if (int(bp["getCountBySubType"](m)) > 0) { material = m; break; }
-                if (!material || quality >= 6) { dailyEndTask("品质已满/缺少品质材料"); return; }
-                dailySend("ui.soul.soulInfo.SoulShopSend", "requestSoulImproveQuality", [slot,material,1]);
-            }
-            else if (/技能灵炼/.test(text))
-            {
-                var skills:* = dailyInstance("ui.newSoulSkill.SoulSkillControl");
-                skills["initQualityCFG"]();
-                var info:* = soul["ball"]["soulSkillEnhanceInfoList"];
-                var enhance:int = 0;
-                for (var i:int = 0; info && i < info.length; i++)
-                {
-                    if (!info[i]) continue;
-                    var cost:Array = skills["getCostInfoByQualityId"](int(info[i][1]),0);
-                    if (cost && cost.length >= 2 && int(cost[1]) > 0 && int(bp["getCountBySubType"](int(cost[0]))) >= int(cost[1])) { enhance = i + 1; break; }
-                }
-                if (!enhance) { dailyEndTask("没有可灵炼槽位/材料不足"); return; }
-                dailySend("ui.newSoulSkill.EnhanceSend", "requestLottery", [slot,enhance,1,0]);
-            }
-            else if (/提升.*等级|升级.*武魂|消耗能量/.test(text))
-            {
-                var target:int = tmFindBackupSoulToUpgrade();
-                if (target <= 0 || tmEnergy() <= 0) { dailyEndTask("没有可升级武魂/能量不足"); return; }
-                tmFeedSoul(target, Math.min(tmEnergy(),1000));
-            }
-            else
-            {
-                dailyEndTask("未匹配到已核实的操作协议 goto=" + _dailyTask.goType + "," + _dailyTask.goParam); return;
-            }
-            _dailyAction++;
-            _dailyActionAt = now;
-        }
-
-        private function dailyShop(now:int):void
-        {
-            var shop:* = dailyInstance("func.secretShop.SecretShopControl");
-            if (_dailyAction == 0)
-            {
-                shop["funcData"]["isProtocal"] = false;
-                shop["openMainPanel"]();
-                _dailyAction = 1; _dailyActionAt = 0; return;
-            }
-            if (!shop["funcData"]["isProtocal"])
-            { if (now - _dailySince > 20000) dailyEndTask("神秘商人数据超时"); return; }
-            var money:* = dailyInstance("control.MoneyControl");
-            var arr:* = shop["funcData"]["shopItemArr"];
-            var index:int = -1;
-            var price:Number = Number.MAX_VALUE;
-            for (var i:int = 0; arr && i < arr.length; i++)
-            {
-                var item:* = arr[i]; var c:* = item ? item["configDataItem"] : null;
-                // 日常只购买现货中银两最便宜的一件，避免元宝/珍贵材料消耗。
-                if (item && !item["buyed"] && c && int(c["resType"]) == 83 && Number(c["resNum"]) <= Number(money["tael"]) && Number(c["resNum"]) < price)
-                { index = i; price = Number(c["resNum"]); }
-            }
-            if (index < 0) { dailyEndTask("无可购买银两商品/银两不足"); return; }
-            shop["requestShopping"](index + 1);
-            logLine("[日常商人] 购买位置=" + (index+1) + " 银两=" + price);
-            _dailyAction = 2; _dailyActionAt = now;
-            _dailyTask.repeat = false;
-        }
-
-        private function dailyCatchCat(now:int):void
-        {
-            var cats:* = dailyInstance("control.catchCat.CatchCatModule");
-            var candidate:* = null;
-            for (var i:int = 0; i < 7; i++)
-            {
-                var cat:* = cats["getCatchCatDataByIndex"](i);
-                if (!cat || _dailyCatTried[int(cat["id"])] == "done" || int(cat["info"]) <= 0) continue;
-                if (int(cat["state"]) == 3) { candidate = cat; break; }
-                if (_dailyCatTried[int(cat["id"])] == "collect") continue;
-                if (int(cat["state"]) == 1 || int(cat["state"]) == 2)
-                {
-                    if (int(cat["type"]) == 2) { candidate = cat; break; }
-                    if ((int(cat["type"]) == 1 || int(cat["type"]) == 5 || int(cat["type"]) == 6)
-                        && dailyInstance("data.Adventure.AdventureModel")["getDataById"](int(cat["info"]))) { candidate = cat; break; }
-                }
-            }
-            if (!candidate) { dailyEndTask("没有可执行的已知物品答案；副本/特殊类型答案未核实则跳过"); return; }
-            var id:int = int(candidate["id"]);
-            logLine("[日常躲猫猫] id=" + id + " type=" + candidate["type"] + " 答案ItemId=" + candidate["info"] + " state=" + candidate["state"]);
-            if (int(candidate["state"]) == 3)
-            {
-                dailySend("net.protocol.catchCat.Send", "sendGetDailyReward", [id]);
-                _dailyCatTried[id] = "done";
-            }
-            else if (int(candidate["state"]) == 1) dailySend("net.protocol.catchCat.Send", "sendAcceptHide", [id]);
-            else
-            {
-                if (int(candidate["type"]) != 2)
-                {
-                    _dailyCatTried[id] = "collect";
-                    _dailyTask.repeat = true;
-                    dailyTaskDungeon(int(candidate["info"]));
-                    return;
-                }
-                // 8206 参数是HideId；ItemId是查找到的目标映射，不是发送参数。
-                dailySend("net.protocol.catchCat.Send", "sendCollectItem", [id]);
-                _dailyCatTried[id] = "collect";
-            }
-            _dailyTask.repeat = true;
-            _dailyAction++; _dailyActionAt = now;
-            if (_dailyAction > 20) dailyEndTask("躲猫猫处理次数达到上限");
-        }
-
-        private function dailyClaimCats():void
-        {
-            var cats:* = dailyInstance("control.catchCat.CatchCatModule");
-            for (var i:int = 0; i < 7; i++)
-            {
-                var cat:* = cats["getCatchCatDataByIndex"](i);
-                if (cat && int(cat["state"]) == 3 && _dailyCatTried[int(cat["id"])] != "done")
-                {
-                    dailySend("net.protocol.catchCat.Send", "sendGetDailyReward", [int(cat["id"])]);
-                    _dailyCatTried[int(cat["id"])] = "done";
-                }
-            }
-        }
-
         private var _dailyLastNotice:String = "";
         private function dailyNotice():void
         {
-            var award:* = dailyPanel("ui.achieve.base.AchieveInfo");
-            if (award) dailyClick(award, "fla_btnOk");
             var panel:* = dailyPanel("ui.prompt.BasicPrompt");
             if (!panel) { _dailyLastNotice = ""; return; }
             var message:* = panel["promptMessage"];
@@ -1013,52 +1829,25 @@ package
                 _dailyLastNotice = text;
                 logLine("[日常弹窗] type=" + (message ? message["type"] : "?") + " text=" + text);
             }
-            // 只关闭纯奖励告知；购买、无奖励助战、难度确认不自动批准。
-            if (message && (int(message["type"]) == 1 || int(message["type"]) == 3)
-                && /获得|奖励|你得到了/.test(text) && !/购买|不足|是否|不会|失败/.test(text))
+            if (!_dailyOn) return;
+            // 购买、不足、失败等不自动批准；纯奖励/恭喜弹窗（含OK_CANCEL type=4）点确认/是。
+            if (/购买|不足|是否|不会|失败|确认开启|是否花费/.test(text)) return;
+            if (!/获得|奖励|你得到了|恭喜/.test(text)) return;
+            // type: 1=YES 2=YES_NO 3=OK 4=OK_CANCEL
+            var t:int = message ? int(message["type"]) : 0;
+            var clicked:Boolean = false;
+            if (t == 1 || t == 2) clicked = dailyClick(panel, "YES");
+            else if (t == 3 || t == 4) clicked = dailyClick(panel, "OK");
+            if (!clicked) clicked = dailyClick(panel, "OK") || dailyClick(panel, "YES");
+            if (!clicked)
             {
-                panel["windowClose"]();
-                logLine("[日常奖励弹窗] 已关闭：" + text);
-                if (_dailyState == "FIGHT" || _dailyState == "SETTLE") _dailySawReward = true;
+                try { panel["windowClose"](); clicked = true; } catch (e:Error) {}
             }
-        }
-
-        private function dailyClaim(now:int):void
-        {
-            var model:* = dailyInstance("data.medal.MedalModel");
-            if (_dailyRewardPending)
+            if (clicked)
             {
-                var pending:Object = _dailyRewardPending;
-                var list:Array = pending.type == 1 ? model["list1"] : model["list2"];
-                for each (var reward:Array in list)
-                    if (int(reward[3]) == pending.level && int(reward[1]) == 1)
-                    {
-                        logLine("[日常领奖成功] " + (pending.type == 1 ? "今日" : "本周") + " level=" + pending.level);
-                        _dailyRewardPending = null; break;
-                    }
-                if (_dailyRewardPending && now - int(pending.at) < 10000) return;
-                if (_dailyRewardPending)
-                {
-                    _dailySummary.push("奖励领取未确认：type=" + pending.type + " level=" + pending.level);
-                    _dailyRewardPending = null;
-                }
+                logLine("[日常奖励弹窗] 已确认：" + text + " type=" + t);
+                if (_dailyState == "FIGHT" || _dailyState == "SETTLE" || _dailyState == "EXIT") _dailySawReward = true;
             }
-            for (var type:int = 1; type <= 2; type++)
-            {
-                list = type == 1 ? model["list1"] : model["list2"];
-                var value:int = type == 1 ? int(model["daily"]) : int(model["weekly"]);
-                for each (reward in list)
-                {
-                    var key:String = type + ":" + reward[3];
-                    if (int(reward[1]) == 1 || int(reward[0]) > value || _dailyRewardTried[key]) continue;
-                    _dailyRewardTried[key] = true;
-                    _dailyRewardPending = {type:type, level:int(reward[3]), at:now};
-                    dailySend("net.protocol.achieve.Send", "getActAward", [int(reward[3]),type]);
-                    logLine("[日常领奖] " + (type == 1 ? "今日" : "本周") + " 活跃度=" + value + " 门槛=" + reward[0]);
-                    return;
-                }
-            }
-            dailyStop("日常流程结束；今日活跃度=" + model["daily"] + " 本周活跃度=" + model["weekly"]);
         }
 
         // ===== Ctrl+F1 城池征战 =====
@@ -2422,7 +3211,7 @@ package
             tmMoveTowardPortal(now);
         }
 
-        // I技能：冷却好→长按3.1秒蓄力→松开；冷却中→随机跑位
+        // I技能：冷却好→长按3.1秒蓄力→松开；冷却中→平砍J+跑位
         private function tmSkillTick(now:int):void
         {
             var kc:* = def("control.KeyControl");
@@ -2435,6 +3224,17 @@ package
             if (iKey <= 0)
             {
                 iKey = 73;
+            }
+            var jKey:int = int(kc["gAttack_Code"]); // J=74 普攻
+            if (jKey <= 0)
+            {
+                jKey = 74;
+            }
+            // 到时松开之前按下的J
+            if (_tmJKeyUpAt > 0 && now >= _tmJKeyUpAt)
+            {
+                kc["doKeyUp"](jKey);
+                _tmJKeyUpAt = 0;
             }
             // 查I技能CD
             var cd:int = 999;
@@ -2497,19 +3297,43 @@ package
                 _tmChargeStart = now;
                 return;
             }
-            // CD中：距离带走位（水平保持90~200，垂直贴近怪物Y上下摆动躲避）；无怪则站住（传送门由 tmMoveTowardPortal 处理）
-            if (!_tmCharging && _tmPortalId < 0 && now - _tmLastSkill > 200)
+            // I技能CD中：有怪且在攻击范围内 → 按J普攻；否则走位贴近
+            var nmCD:Object = tmNearestMonster();
+            if (nmCD && _tmPortalId < 0)
             {
-                _tmLastSkill = now;
-                var nmCD:Object = tmNearestMonster();
-                if (nmCD)
+                var distCD:Number = Number(nmCD.dist);
+                var meCD:* = def("data.GameData") ? def("data.GameData")["me"] : null;
+                var yDiffCD:Number = meCD ? Math.abs(Number(nmCD.y) - Number(meCD["y"])) : 0;
+                if (distCD <= 160 && yDiffCD <= 70)
                 {
+                    // 在J攻击范围内：停走位，按J平砍（每250ms重按一次防松开）
+                    tmReleaseMove();
+                    if (now - _tmLastSkill > 250)
+                    {
+                        _tmLastSkill = now;
+                        if (!kc["state"] || !kc["state"][jKey])
+                        {
+                            kc["doKeyDown"](jKey);
+                            _tmJKeyUpAt = now + 120;
+                        }
+                    }
+                    // 同时朝怪微调距离（太远接近）
+                    if (distCD > 90 && now - _tmRunUntil > 0)
+                    {
+                        tmChaseMonster(now);
+                    }
+                    return;
+                }
+                // 太远/太高差：走位贴近
+                if (now - _tmLastSkill > 200)
+                {
+                    _tmLastSkill = now;
                     tmKiteMonster(now, nmCD);
                 }
-                else
-                {
-                    tmReleaseMove();
-                }
+            }
+            else
+            {
+                tmReleaseMove();
             }
         }
 
@@ -2570,7 +3394,7 @@ package
             }
         }
 
-        // 找最近存活怪物；返回 {x,y,dist} 或 null
+        // 找最近存活敌方怪物；返回 {id,x,y,dist} 或 null。
         private function tmNearestMonster():Object
         {
             try
@@ -2595,35 +3419,45 @@ package
                 {
                     return null;
                 }
+                // MonsterList.map是HashMap，必须遍历content；兼容直接返回字典的版本。
+                var monsters:* = "content" in map ? map["content"] : map;
+                if (!monsters) return null;
                 var px:Number = Number(me["x"]);
                 var py:Number = Number(me["y"]);
+                if (isNaN(px) || isNaN(py)) return null;
+                var bestId:int = -1;
                 var bestX:Number = 0;
                 var bestY:Number = 0;
                 var bestD:Number = 1e18;
                 var found:Boolean = false;
-                for each (var m:* in map)
+                for each (var m:* in monsters)
                 {
                     if (!m)
                     {
                         continue;
                     }
-                    if (Boolean(m["isDeath"]))
+                    if (("isDeath" in m && Boolean(m["isDeath"]))
+                        || ("isDead" in m && Boolean(m["isDead"])))
                     {
                         continue;
                     }
                     var hp:Number = Number(m["HP"]);
-                    if (hp <= 0)
+                    if (isNaN(hp) || hp <= 0)
                     {
                         continue;
                     }
                     var mx:Number = Number(m["x"]);
                     var my:Number = Number(m["y"]);
+                    if (isNaN(mx) || isNaN(my)) continue;
+                    // 与游戏HitTestCampManage一致：中立阵营0、同阵营不能作为攻击目标。
+                    if ("social" in m && (int(m["social"]) == 0 || int(m["social"]) == int(me["social"]))) continue;
                     var dx:Number = mx - px;
                     var dy:Number = my - py;
                     var d:Number = dx * dx + dy * dy;
                     if (d < bestD)
                     {
                         bestD = d;
+                        bestId = "id" in m ? int(m["id"]) : -1;
                         bestX = mx;
                         bestY = my;
                         found = true;
@@ -2633,7 +3467,7 @@ package
                 {
                     return null;
                 }
-                return { x: bestX, y: bestY, dist: Math.sqrt(bestD) };
+                return { id: bestId, x: bestX, y: bestY, dist: Math.sqrt(bestD) };
             }
             catch (err:Error)
             {
@@ -2642,11 +3476,11 @@ package
         }
 
         // 朝最近存活怪移动（横版优先水平）
-        private function tmChaseMonster(now:int):void
+        private function tmChaseMonster(now:int, target:Object = null):void
         {
             try
             {
-                var nm:Object = tmNearestMonster();
+                var nm:Object = target ? target : tmNearestMonster();
                 if (!nm)
                 {
                     return;
@@ -2699,9 +3533,20 @@ package
 
         private var _tmRunDir:int = -1;
         private var _tmRunUntil:int = 0;
+        private var _tmPortalMoveMap:int = -1;
+
+        private function tmPortalMoveFrame(e:Event):void
+        {
+            var gd:* = def("data.GameData");
+            var me:* = gd ? gd["me"] : null;
+            if ((!_dailyOn && !_tmOn) || !me || Number(me["HP"]) <= 0
+                || int(me["mapID"]) != _tmPortalMoveMap || _tmPortalId < 0 || getTimer() >= _tmRunUntil)
+                tmReleaseMove();
+        }
 
         private function tmReleaseMove():void
         {
+            removeEventListener(Event.ENTER_FRAME, tmPortalMoveFrame);
             try
             {
                 var kc:* = def("control.KeyControl");
@@ -2758,9 +3603,13 @@ package
                 var py:Number = Number(me["y"]);
                 var dx:Number = tx - px;
                 var dy:Number = ty - py;
-                // 距离近则停（游戏会自动踏上传送格切图）
-                if (Math.abs(dx) < 25 && Math.abs(dy) < 25)
+                var adx:Number = Math.abs(dx);
+                var ady:Number = Math.abs(dy);
+                var dist:Number = Math.sqrt(dx * dx + dy * dy);
+                // 很近则松手等待自动踏上传送格（继续微调会因过冲来回横跳）
+                if (adx < 20 && ady < 16)
                 {
+                    tmReleaseMove();
                     return;
                 }
                 var kc:* = def("control.KeyControl");
@@ -2769,12 +3618,19 @@ package
                     return;
                 }
                 tmReleaseMove();
+                // 近距离短点按防过冲，远距离长按快速接近
+                var holdMs:int = dist < 80 ? 100 : (dist < 160 ? 180 : 400);
+                // 近距离两轴都修（传送门常略偏Y），远距离先主轴
                 var k:int = 0;
-                if (Math.abs(dx) > Math.abs(dy))
+                if (ady > 6 && ady >= adx * 0.4)
+                {
+                    k = dy > 0 ? int(kc["gMoveDownCode"]) : int(kc["gMoveUpCode"]);
+                }
+                else if (adx > 4)
                 {
                     k = dx > 0 ? int(kc["gMoveRightCode"]) : int(kc["gMoveLeftCode"]);
                 }
-                else
+                else if (ady > 4)
                 {
                     k = dy > 0 ? int(kc["gMoveDownCode"]) : int(kc["gMoveUpCode"]);
                 }
@@ -2782,7 +3638,9 @@ package
                 {
                     kc["doKeyDown"](k);
                     _tmRunDir = -1;
-                    _tmRunUntil = now + 300;
+                    _tmRunUntil = now + holdMs;
+                    _tmPortalMoveMap = int(me["mapID"]);
+                    addEventListener(Event.ENTER_FRAME, tmPortalMoveFrame);
                 }
             }
             catch (err:Error)
@@ -2799,8 +3657,10 @@ package
                 var tid:int = int(peek[0]);
                 if (tid > 0)
                 {
+                    if (_dailyOn) battleAIReset();
                     _tmPortalId = tid;
                     _tmPortalAt = getTimer();
+                    _tmPortalFrom28724 = true;
                     // 取消蓄力，松开I键，立即去传送门
                     if (_tmCharging)
                     {
@@ -2834,8 +3694,11 @@ package
             {
                 var peek:Array = zcPeek(b, 1);
                 var newMap:int = int(peek[0]);
+                if (_dailyOn) battleAIReset();
                 logLine("◀ 793 切图 mapId=" + newMap);
                 _tmPortalId = -1;
+                _tmPortalFrom28724 = false;
+                _dailyPortalStuckAt = 0;
                 _tmStage++;
                 _tmStageEnterAt = getTimer();
                 logLine("→ 进入关卡 " + _tmStage);
@@ -3900,9 +4763,13 @@ package
                 var name:String = item["name"] != undefined ? String(item["name"]) : "";
                 if (name.indexOf("活力") >= 0 || name.indexOf("活力果") >= 0)
                 {
+                    if (int(item["curHeapNum"]) <= 0) return false;
                     var index:int = int(item["index"]);
                     var itemId:int = int(item["itemId"]);
                     var send:* = def("net.protocol.goods.Send");
+                    var gd:* = def("data.GameData");
+                    if (gd && (int(gd["g_propCool"]["getValue"](itemId)) > 0
+                        || int(gd["g_propCool"]["getValue"]("type" + item["coolType"])) > 0)) return false;
                     if (send && index > 0)
                     {
                         send["useRenew"](index);
@@ -4372,10 +5239,9 @@ package
                 + "　当前副本次数：" + clears
                 + "　总刷图次数：" + total;
             if (_dailyOn)
-                _hudText.text = "F2 一键日常　阶段：" + _dailyState + "　"
+                _hudText.text = "F2 活动/试炼塔副本　阶段：" + _dailyState + "　"
                     + (_dailyJob ? _dailyJob.name + "(" + _dailyJob.id + ")" : "")
-                    + "　结束副本：" + _dailyCompleted + "　任务：" + _dailyTaskIndex + "/" + _dailyTasks.length
-                    + (_dailyTask ? "　" + _dailyTask.desc : "");
+                    + "　结束副本：" + _dailyCompleted;
             if (_hudPollId < 0)
             {
                 _hudPollId = setInterval(hudUpdate, 500);

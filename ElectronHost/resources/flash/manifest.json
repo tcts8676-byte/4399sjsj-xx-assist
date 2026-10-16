@@ -1,8 +1,8 @@
 {
     "description": "Pepper Flash Player", 
     "name": "Flapper", 
-    "version": "34.0.0.380", 
-    "x-flapper-revision": "7b451fa299598d81f9c1a106377b0ed601847a2e", 
+    "version": "34.0.0.376",
+    "x-flapper-revision": "4aefefb0582a58f5110b1ec58a4683c8ec8f0cb0",
     "x-ppapi-arch": "ia32", 
     "x-ppapi-os": "win", 
     "x-ppapi-required-interfaces": [

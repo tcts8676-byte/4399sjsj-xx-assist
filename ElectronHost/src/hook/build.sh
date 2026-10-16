@@ -30,6 +30,7 @@ mkdir -p dist
   -external-library-path+="$PLAYERGLOBAL" \
   -debug=false \
   -optimize=true \
+  -includes+=mythkF5 \
   -includes+=mythkF9 \
   Hook.as
 

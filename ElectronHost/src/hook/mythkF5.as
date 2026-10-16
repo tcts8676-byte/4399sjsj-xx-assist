@@ -40,15 +40,7 @@ package
         private static const POWER_ZERO_MS:int = 5000;
         private static const DEFAULT_LO:int = 350;
         private static const DEFAULT_HI:int = 650;
-
-        private static const HELP:Array = [
-            "魂器捕捉（Ctrl+F5 开关 / F5 本面板）",
-            "选魂：出战 → 备战席 → 列表第一个",
-            "自动抓 金>粉>蓝>绿，品质条窗口内自动松手",
-            "只捉本次剩余灵力，用完自动停止",
-            "灵力为0或进入失败自动停止；结算与弹窗自动点击",
-            "本面板可拖拽，再按 F5 关闭"
-        ];
+        private static const POWER_MAX:int = 5;
 
         private var _stage:Stage;
         private var _t0:int;
@@ -89,6 +81,8 @@ package
         // 次数统计
         private var _dayTotal:int = 0;
         private var _dayCatch:int = 0;
+        private var _allCatch:int = 0;
+        private var _stopReason:String = "";
 
         private var _power:int = 0;
         private var _powerZeroAt:int = 0;
@@ -138,7 +132,7 @@ package
         {
             if (_on)
             {
-                stopByScript("手动关闭");
+                stopByScript("手动关闭", false);
                 return;
             }
             resolveClasses();
@@ -146,6 +140,7 @@ package
             _on = true;
             _dayTotal = 0;
             _dayCatch = 0;
+            _stopReason = "";
             _held = null;
             _soulData = null;
             _powerZeroAt = 0;
@@ -164,13 +159,21 @@ package
             requestPower("启动");
             logLine("魂器捕捉已开启（灵力=" + _power + "）");
             _msg = "运行中";
+            showPanel();
             if (_tickId < 0)
             {
                 _tickId = setInterval(tick, TICK_MS);
             }
         }
 
-        private function stopByScript(reason:String):void
+        public function stopCapture(reason:String):void
+        {
+            stopByScript(reason, false);
+        }
+
+        public function get capturing():Boolean { return _on; }
+
+        private function stopByScript(reason:String, keepPanel:Boolean):void
         {
             if (!_on)
             {
@@ -186,7 +189,15 @@ package
             {
                 releaseHeld("脚本停止");
             }
-            hideHelp();
+            _stopReason = reason;
+            if (!keepPanel)
+            {
+                hideHelp();
+            }
+            else if (_hpShown)
+            {
+                refreshHelp();
+            }
             logLine("魂器捕捉已停止：" + reason + "（累计 " + _dayTotal + " 轮 捕获 " + _dayCatch + " 次）");
             _msg = "已停止：" + reason;
         }
@@ -198,6 +209,11 @@ package
                 hideHelp();
                 return;
             }
+            showPanel();
+        }
+
+        private function showPanel():void
+        {
             if (!_hp)
             {
                 buildHelp();
@@ -449,7 +465,7 @@ package
                 _power = readPower();
                 if (_power <= 0)
                 {
-                    stopByScript("灵力用尽(power=0)");
+                    stopByScript("灵力用尽(power=0)", true);
                     return;
                 }
                 _powerZeroAt = 0;
@@ -1544,7 +1560,7 @@ package
                 reason = "银两不足";
             }
             logLine("◀ 1131 进入失败 ret=" + ret + " " + reason);
-            stopByScript("进入失败：" + reason);
+            stopByScript("进入失败：" + reason, true);
         }
 
         private function onMkCatch(b:*):void
@@ -1558,7 +1574,8 @@ package
             if (ret == 0)
             {
                 _dayCatch++;
-                logLine("◀ 1133 捕获成功 消耗=" + int(a[1]) + " 累计捕获=" + _dayCatch + " 累计轮=" + _dayTotal);
+                _allCatch++;
+                logLine("◀ 1133 捕获成功 消耗=" + int(a[1]) + " 本次=" + _dayCatch + " 总计=" + _allCatch + " 累计轮=" + _dayTotal);
                 return;
             }
             var reason:String = "未知";
@@ -1674,34 +1691,30 @@ package
         // ===== F5 说明面板 =====
         private function buildHelp():void
         {
-            var w:int = 420;
-            var helpH:int = HELP.length * 14 + 4;
-            var top:int = 30;
-            var statusH:int = 36;
-            var h:int = top + helpH + statusH + 10;
+            var w:int = 300;
+            var top:int = 26;
+            var statusH:int = 68;
+            var h:int = top + statusH + 8;
             _hp = new Sprite();
-            _hp.graphics.lineStyle(1, 0x3d7fd6, 0.9);
-            _hp.graphics.beginFill(0x08111e, 0.93);
-            _hp.graphics.drawRoundRect(0, 0, w, h, 8, 8);
+            _hp.graphics.beginFill(0x050b16, 0.9);
+            _hp.graphics.drawRect(0, 0, w, h);
             _hp.graphics.endFill();
-            _hp.graphics.lineStyle(1, 0x3d7fd6, 0.5);
-            _hp.graphics.moveTo(8, top - 6);
-            _hp.graphics.lineTo(w - 8, top - 6);
-            _hpTitle = makeText("魂器捕捉　F5 关闭（可拖拽）", 13, 0x9fd0ff, true, "left", w - 20);
+            _hp.graphics.lineStyle(1, 0x3d7fd6, 0.85);
+            _hp.graphics.moveTo(0.5, 0.5);
+            _hp.graphics.lineTo(w - 0.5, 0.5);
+            _hp.graphics.lineTo(w - 0.5, h - 0.5);
+            _hp.graphics.lineTo(0.5, h - 0.5);
+            _hp.graphics.lineTo(0.5, 0.5);
+            _hp.graphics.moveTo(8, top - 5);
+            _hp.graphics.lineTo(w - 8, top - 5);
+            _hpTitle = makeText("魂器捕捉（可拖拽，F5 关闭）", 12, 0x9fd0ff, true, "left", w - 20);
             _hpTitle.x = 10;
-            _hpTitle.y = 6;
+            _hpTitle.y = 5;
             _hpTitle.mouseEnabled = true;
             _hp.addChild(_hpTitle);
-            var help:TextField = makeText(HELP.join("\n"), 11, 0xc8dcf0, false, "left", w - 20);
-            help.x = 10;
-            help.y = top;
-            help.height = helpH;
-            help.multiline = true;
-            help.wordWrap = true;
-            _hp.addChild(help);
-            _hpStatus = makeText("", 11, 0x9fe0a0, false, "left", w - 20);
+            _hpStatus = makeText("", 12, 0xdfeeff, false, "left", w - 20);
             _hpStatus.x = 10;
-            _hpStatus.y = top + helpH + 4;
+            _hpStatus.y = top;
             _hpStatus.height = statusH;
             _hpStatus.multiline = true;
             _hpStatus.wordWrap = true;
@@ -1719,9 +1732,24 @@ package
             {
                 _stage.addChild(_hp);
             }
-            _hpStatus.text = "状态：" + (_on ? ("运行中·" + stName()) : "已关闭")
-                + "\n灵力：" + _power + "　累计：" + _dayTotal + " 轮　捕获：" + _dayCatch
-                + (_msg ? ("　" + _msg) : "");
+            var func:String = "捕捉器魂（";
+            if (_on)
+            {
+                func += "运行中·" + stName();
+            }
+            else if (_stopReason)
+            {
+                func += "已停止：" + _stopReason;
+            }
+            else
+            {
+                func += "已停止";
+            }
+            func += "）";
+            _hpStatus.text = "功能：" + func
+                + "\n捕捉次数：" + _power + "/" + POWER_MAX
+                + "\n捕捉总数量：" + _allCatch
+                + "\n本次捕捉数量：" + _dayCatch;
         }
 
         private function hideHelp():void

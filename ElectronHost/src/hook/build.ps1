@@ -17,6 +17,6 @@ if (!(Test-Path -LiteralPath (Split-Path -Parent $Output))) {
 & $Java "-Dflexlib=$FlexSdk\frameworks" -jar $Compiler `
     '-load-config=' "-source-path+=$PSScriptRoot" "-output=$Output" `
     '-swf-version=11' "-external-library-path+=$PlayerGlobal" `
-    '-debug=false' '-optimize=true' '-includes+=mythkF9' "$PSScriptRoot\Hook.as"
+    '-debug=false' '-optimize=true' '-includes+=mythkF5' '-includes+=mythkF9' "$PSScriptRoot\Hook.as"
 if ($LASTEXITCODE -ne 0) { throw "Hook build failed: $LASTEXITCODE" }
 "Built: $Output"
