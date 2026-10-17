@@ -2,7 +2,8 @@ package
 {
     public class BattleTargets
     {
-        public static function collect(resolve:Function, me:*, includeNeutral:Boolean = true):Array
+        public static function collect(resolve:Function, me:*, includeNeutral:Boolean = true,
+            onExcluded:Function = null):Array
         {
             var result:Array = [], seen:Object = {};
             var camp:* = resolve("control.skill.HitTestCampManage");
@@ -10,20 +11,21 @@ package
             {
                 var maps:Array = camp["getEnemyMap"](int(me.social));
                 // getEnemyMap returns a reused scratch array: consume before any other camp lookup.
-                for (var i:int = 0; i < maps.length; i++) append(result, seen, maps[i], me, false);
-                if (includeNeutral) append(result, seen, camp["getNeutralMap"](), me, true);
+                for (var i:int = 0; i < maps.length; i++) append(result, seen, maps[i], me, false, resolve, onExcluded);
+                if (includeNeutral) append(result, seen, camp["getNeutralMap"](), me, true, resolve, onExcluded);
             }
             else
             {
                 var gd:* = resolve("data.GameData");
-                if (gd && gd["g_monsterList"]) append(result, seen, gd["g_monsterList"]["map"], me, false);
+                if (gd && gd["g_monsterList"]) append(result, seen, gd["g_monsterList"]["map"], me, false, resolve, onExcluded);
                 var model:* = resolve("data.player.PlayerModel");
-                if (model && model["m_playerList"]) append(result, seen, model["m_playerList"]["map"], me, false);
+                if (model && model["m_playerList"]) append(result, seen, model["m_playerList"]["map"], me, false, resolve, onExcluded);
             }
             return result;
         }
 
-        private static function append(result:Array, seen:Object, map:*, me:*, neutral:Boolean):void
+        private static function append(result:Array, seen:Object, map:*, me:*, neutral:Boolean,
+            resolve:Function, onExcluded:Function):void
         {
             if (!map) return;
             var content:* = "content" in map ? map["content"] : map;
@@ -31,10 +33,31 @@ package
             {
                 if (!DailyCombatRules.targetAllowed(role, me, neutral) || seen[int(role.id)]) continue;
                 seen[int(role.id)] = true;
+                var info:* = monsterInfo(resolve, role);
+                // 同原生isShowTransport/allBossBeKilled使用的怪物分类。
+                // 类型3不计入清场；所有共用刷图调用方都应在选目标之前忽略它。
+                if (info && int(info["bossType"]) == 3)
+                {
+                    if (onExcluded != null)
+                    {
+                        try { onExcluded({id:int(role.id), role:role, neutral:neutral, monsterInfo:info}); }
+                        catch (ignored:Error) { } // 诊断不能改变目标筛选结果。
+                    }
+                    continue;
+                }
                 var dx:Number = Number(role.x) - Number(me.x), dy:Number = Number(role.y) - Number(me.y);
                 result.push({id:int(role.id), x:Number(role.x), y:Number(role.y), dist:Math.sqrt(dx * dx + dy * dy),
-                             role:role, neutral:neutral});
+                             role:role, neutral:neutral, monsterInfo:info});
             }
+        }
+
+        private static function monsterInfo(resolve:Function, role:*):*
+        {
+            if (!role || !("classID" in role)) return null;
+            var monsterClass:* = resolve("data.MonsterData");
+            if (monsterClass && !(role is monsterClass)) return null;
+            var control:* = resolve("control.data.DataMonsterControl");
+            return control ? control["getInstance"]()["getMonInfo"](int(role["classID"])) : null;
         }
 
         public static function nearest(targets:Array, me:*, blockedAhead:Boolean = false):Object

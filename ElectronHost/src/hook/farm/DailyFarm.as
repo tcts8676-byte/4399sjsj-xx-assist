@@ -1,514 +1,327 @@
-        // F3 友谊树：沿用入口名称，以保持 Hook.as 的快捷键描述不变。
+        // F3 编排：赠心 → 检查10501 → 固定本 → 创建队伍“活动”分类动态本。
         private var _dailyOn:Boolean = false;
         private var _dailyState:String = "OFF";
-        private var _heartTimer:int = -1;
-        private var _heartSince:int = 0;
-        private var _heartAccount:int = 0;
-        private var _heartFriends:Array = [];
-        private var _heartIndex:int = 0;
-        private var _heartFriend:*;
-        private var _heartCompleted:int = 0;
-        private var _heartReplies:Object = {};
-        private var _heartHooks:Object = {};
-        private var _heartClaimAttempted:Boolean = false;
-        private var _heartBefore:int = 0;
-        private var _heartClaimBefore:int = 0;
-        private var _heartLogAt:int = 0;
-        private var _heartVisitRetried:Boolean = false;
-        private var _heartTraceTimer:int = -1;
-        private static const HEART_SEND:String = "func.MieMieYear.protocal.MieMieYearSend";
-
-        private function dailyStop(reason:String):void
-        {
-            logLine("[友谊树停止现场] " + heartContext());
-            var traceManual:Boolean = reason.indexOf("超时") >= 0;
-            _dailyOn = false;
-            if (_heartTimer >= 0) clearInterval(_heartTimer);
-            _heartTimer = -1;
-            // 超时不能把玩家留在无返回按钮的城池加载动画中。
-            try
-            {
-                var city:* = dailyInstance("func.kingdom.other.OtherKingdomModule");
-                if (_heartFriend && int(city["currentShowId"]) == int(_heartFriend["id"]))
-                {
-                    var tree:* = heartPanel();
-                    if (tree) tree["hide"]();
-                    city["closeView"]();
-                    logLine("[友谊树退出城池] 已关闭本脚本打开的城池加载界面");
-                }
-            }
-            catch (closeError:Error) { logLine("[友谊树退出异常] " + closeError.toString()); }
-            if (traceManual)
-            {
-                logLine("[友谊树手动对照] 自动操作已停止；接下来60秒只记录回包。"
-                    + "请手动查看同一好友城池并打开友谊树，便于对比；无需再次按F3。");
-                _heartTraceTimer = setInterval(heartReleaseHooks, 60000);
-            }
-            else heartReleaseHooks();
-            _dailyState = "OFF";
-            logLine("[友谊树结束] " + reason + "；本轮成功挂心=" + _heartCompleted);
-            hudUpdate();
-        }
-
-        private function heartReleaseHooks():void
-        {
-            if (_heartTraceTimer >= 0) clearInterval(_heartTraceTimer);
-            _heartTraceTimer = -1;
-            var nd:* = def("signal.NetData");
-            var dic:* = nd ? nd["g_msgDic"] : null;
-            for (var pid:String in _heartHooks)
-            {
-                var hook:Object = _heartHooks[pid];
-                if (dic && dic[int(pid)] === hook.wrapper) dic[int(pid)] = hook.original;
-            }
-            _heartHooks = {};
-        }
+        private var _dailyTimer:int = -1;
+        private var _dailySince:int = 0;
+        private var _dailyAccount:int = 0;
+        private var _dailyPassIndex:int = 0;
+        private var _dailyPassId:int = 0;
+        private var _dailyCompleted:int = 0;
+        private var _dailyRuns:Object = {};
+        private var _dailyBeforeUsed:int = 0;
+        private var _dailyBeforeRemaining:int = 0;
+        private var _dailyJobs:Array = [];
+        private var _dailyJob:Object;
+        private var _dailyBudget:Object = {};
+        private var _dailyPlanBuilt:Boolean = false;
+        private var _dailyOwnDungeon:Boolean = false;
+        private var _dailyEnterSent:Boolean = false;
+        private var _dailyResult:int = -1;
+        private var _dailyPortal:int = -1;
+        private var _dailyPortalMap:int = -1;
+        private var _dailyHooks:Object = {};
+        private var _dailyReplies:Object = {};
+        private var _dailyQuotaAt:int = 0;
+        private var _dailyLogAt:int = 0;
+        private var _dailyCombat:GuanYuCombat;
 
         private function toggleDaily():void
         {
             if (_dailyOn) { dailyStop("用户按 F3 停止"); return; }
-            heartReleaseHooks();
             if (dailyInFight() || zcIsInRoom())
-            {
-                logLine("[友谊树] 请先退出队伍/副本后再按 F3");
-                return;
-            }
-            _heartAccount = int(def("data.GameData")["me"]["id"]);
-            _heartFriends = []; _heartIndex = 0; _heartFriend = null;
-            _heartCompleted = 0; _heartClaimAttempted = false;
-            _heartReplies = {}; _dailyOn = true;
-            logLine("[友谊树启动] 诊断版本=heart-callback-v7 账号=" + _heartAccount);
-            try
-            {
-                for each (var pid:int in [8786,8792,8788,30467,30599]) heartHook(pid);
-                heartLogNetwork("启动");
-                _heartTimer = setInterval(heartTick, 300);
-                heartRefresh("CHECK");
-            }
-            catch (err:Error)
-            {
-                logLine("[友谊树启动异常] " + err.toString() + " stack=" + err.getStackTrace());
-                dailyStop(err.message);
-            }
+            { logLine("[F3] 请先退出队伍/副本后再启动"); return; }
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"]) return;
+            _dailyAccount = int(gd["me"]["id"]);
+            _dailyOn = true; _dailyPassIndex = 0; _dailyPassId = 0;
+            _dailyCompleted = 0; _dailyRuns = {}; _dailyReplies = {};
+            _dailyJobs = []; _dailyJob = null; _dailyBudget = {}; _dailyPlanBuilt = false;
+            _dailyOwnDungeon = false;
+            logLine("[F3启动] 版本=guanyu-daily-v4 出战武魂=" + gd["me"]["soulID"]
+                + "；先赠心，仅10501执行固定本+动态活动；Boss低于25%优先U二段");
+            startGiftHearts();
         }
 
-        private function heartState(state:String):void
+        private function dailyStop(reason:String):void
         {
-            logLine("[友谊树阶段] " + _dailyState + " → " + state
-                + " 上阶段耗时=" + (getTimer() - _heartSince) + "ms");
-            _dailyState = state;
-            _heartSince = getTimer();
-            _heartLogAt = _heartSince;
+            _dailyOn = false;
+            if (_dailyTimer >= 0) clearInterval(_dailyTimer);
+            _dailyTimer = -1;
+            if (_dailyCombat) _dailyCombat.reset();
+            heartCleanup(reason);
+            dailyReleaseDungeonHooks();
+            if (_dailyOwnDungeon)
+            {
+                try
+                {
+                    if (dailyInFight()) tmLeave();
+                    if (zcIsInRoom()) dailyInstance("control.room.RoomControl")["requestLeaveRoom"]();
+                }
+                catch (exitError:Error) { logLine("[F3退出异常] " + exitError.toString()); }
+            }
+            _dailyOwnDungeon = false;
+            _dailyState = "OFF";
+            logLine("[F3结束] " + reason + "；成功挂心=" + _heartCompleted
+                + "；完成副本=" + _dailyCompleted + "；分项=" + HeartProtocolObserver.format(_dailyRuns));
             hudUpdate();
         }
 
-        private function heartSend(method:String, args:Array = null):void
+        private function dailyAfterHearts():void
         {
-            var cls:* = def(HEART_SEND);
-            if (!cls) throw new Error("友谊树协议未加载");
-            logLine("[友谊树请求] " + method + "(" + (args || []).join(",") + ") " + heartContext());
-            if (method == "getPinkBagData") cls["getPinkBagData"]();
-            else throw new Error("未支持的账号查询：" + method);
-            logLine("[友谊树查询调用返回] " + method + "（是否收到服务器数据以回包为准）");
+            if (!_dailyOn) return;
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"] || int(gd["me"]["id"]) != _dailyAccount)
+            { dailyStop("赠心后账号已变化"); return; }
+            if (int(gd["me"]["soulID"]) != DailyDungeonPlan.SOUL)
+            { dailyStop("赠心完成；出战武魂=" + gd["me"]["soulID"] + "，不是10501，结束刷本流程"); return; }
+            try
+            {
+                logLine("[F3武魂检查] 10501 无双关羽；I冷却就续放，选中MonBossType=1时使用L/U");
+                _dailyCombat = new GuanYuCombat(def, logLine);
+                for each (var pid:int in [5377,5387,5451,28724,793]) dailyDungeonHook(pid);
+                _dailyTimer = setInterval(dailyDungeonTick, 100);
+                dailyRefreshQuota("D_CHECK");
+            }
+            catch (err:Error) { dailyStop("副本初始化失败：" + err.toString()); }
         }
 
-        private function heartRefresh(state:String):void
+        private function dailySetState(state:String):void
         {
-            delete _heartReplies[8786];
-            heartState(state);
-            heartSend("getPinkBagData");
+            if (state != "D_FIGHT" && _dailyCombat) _dailyCombat.reset();
+            logLine("[F3副本阶段] " + _dailyState + " → " + state + " 副本=" + _dailyPassId);
+            _dailyState = state; _dailySince = getTimer(); _dailyLogAt = _dailySince;
+            hudUpdate();
         }
 
-        // 原回调正常执行，窥探后恢复 ByteArray 位置；停止时恢复原回调。
-        private function heartHook(pid:int):void
+        private function dailyRefreshQuota(state:String):void
         {
-            var nd:* = def("signal.NetData");
-            var dic:* = nd ? nd["g_msgDic"] : null;
-            var original:* = dic ? dic[pid] : null;
-            if (!(original is Function)) throw new Error("缺少友谊树回调 pid=" + pid);
-            var size:int = 0;
-            var wrapper:Function = HeartProtocolObserver.wrap(original,
-                function(packet:ByteArray):Object
-                {
-                    size = packet.bytesAvailable;
-                    var info:Object = {};
-                    if (pid == 8786)
-                    {
-                        info.count = packet.readUnsignedInt();
-                        info.flag = packet.readUnsignedInt();
-                    }
-                    else if (pid == 30467 || pid == 30599)
-                    {
-                        info.code = packet.readInt();
-                        info.id = packet.readUnsignedInt();
-                    }
-                    else info.code = packet.readShort();
-                    return info;
-                },
-                function(info:Object):void
-                {
-                    heartSafeLog((_dailyOn ? "[友谊树回包]" : "[友谊树手动对照回包]") + " pid=" + pid
-                        + " 字节数=" + size + " 字段=" + heartInfo(info) + " 原生回调=完成"
-                        + " 阶段=" + _dailyState + " 目标=" + (_heartFriend ? _heartFriend["id"] : 0));
-                    if (!_dailyOn || !info) return;
-                    if ((pid == 30467 || pid == 30599)
-                        && (!_heartFriend || int(info.id) != int(_heartFriend["id"])))
-                    { heartSafeLog("[友谊树忽略回包] pid=" + pid + " 玩家=" + info.id + " 非当前拜访目标"); return; }
-                    _heartReplies[pid] = info;
-                    if (pid == 8788)
-                        heartSafeLog("[友谊树挂心结果] code=" + info.code + " 含义="
-                            + (int(info.code) == 0 ? "成功" : int(info.code) == 1 ? "今天已给该玩家挂过爱心"
-                                : int(info.code) == 2 ? "爱心不足" : "未知返回码"));
-                    if (pid == 8792)
-                        heartSafeLog("[友谊树领取结果] code=" + info.code + " 含义="
-                            + (int(info.code) == 0 ? "领取成功" : int(info.code) == 1 ? "今天已经领取" : "未知返回码"));
-                },
-                function(error:Error, phase:String):void
-                {
-                    heartSafeLog("[友谊树回包异常] pid=" + pid + " 阶段=" + phase
-                        + " 字节数=" + size + " " + error.toString() + " stack=" + error.getStackTrace());
-                });
-            _heartHooks[pid] = {original:original, wrapper:wrapper};
-            dic[pid] = wrapper;
-            logLine("[友谊树监听] 已安装 pid=" + pid);
+            delete _dailyReplies[5377];
+            dailySetState(state);
+            dailyRequestQuota();
         }
 
-        private function heartTick():void
+        private function dailyRequestQuota():void
+        {
+            _dailyQuotaAt = getTimer();
+            def("net.protocol.pass.Send")["getPassList"]();
+            logLine("[F3次数请求] getPassList，等待5377刷新服务器累计次数");
+        }
+
+        private function dailyBuildPlan():void
+        {
+            var model:* = dailyInstance("data.Adventure.AdventureModel");
+            var activities:Array = DungeonScan.activityJobs(model, dailyInstance("ui.adventure.AdventureMapContorl"),
+                dailyInstance("func.sportGameThird.data.SportGameActivityConfigData")["m_notAdventureIdMap"], logLine);
+            _dailyJobs = DailyDungeonPlan.jobs(model, activities);
+            _dailyPlanBuilt = true;
+            var names:Array = [];
+            for each (var job:Object in _dailyJobs) names.push(job.id + "/" + job.passId + ":" + job.name);
+            logLine("[F3副本计划] 固定5项+当前活动，共=" + _dailyJobs.length + "；" + names.join(" | "));
+        }
+
+        private function dailyQuota(job:Object):Object
+        {
+            return DailyDungeonPlan.quota(def("data.GameData"), dailyInstance("data.Adventure.AdventureModel"),
+                dailyInstance("control.room.RoomControl"), job, int(_dailyRuns[job.id]));
+        }
+
+        private function dailyChooseDungeon():void
+        {
+            while (_dailyPassIndex < _dailyJobs.length)
+            {
+                _dailyJob = _dailyJobs[_dailyPassIndex];
+                _dailyPassId = int(_dailyJob.id);
+                var quota:Object = dailyQuota(_dailyJob);
+                if (!quota)
+                { logLine("[F3副本跳过] " + _dailyPassId + " 当前版本/账号缺少副本配置"); _dailyPassIndex++; continue; }
+                _dailyJob.passId = int(quota.passId);
+                logLine("[F3副本次数] entry=" + _dailyPassId + " pass=" + quota.passId + " 来源=" + _dailyJob.source
+                    + " 共享组=" + quota.group + " 限次=" + quota.limited
+                    + " 已用=" + quota.used + " 游戏上限=" + quota.total
+                    + " 游戏剩余=" + quota.serverRemaining + " 本流程剩余=" + quota.remaining);
+                if (int(quota.remaining) <= 0)
+                {
+                    logLine("[F3副本跳过] " + _dailyPassId + (_dailyPassId == 700003
+                        ? " 当天已有消耗或剩余额度不足完整4次，无需重复刷" : " 剩余次数为0"));
+                    _dailyPassIndex++; continue;
+                }
+                if (_dailyBudget[_dailyPassId] == null) _dailyBudget[_dailyPassId] = int(quota.remaining);
+                if (int(_dailyRuns[_dailyPassId]) >= int(_dailyBudget[_dailyPassId]))
+                    throw new Error("次数未同步或已跨日，停止重复挑战：" + _dailyPassId);
+                if (enterDailyDungeon(_dailyPassId, quota)) return;
+                _dailyPassIndex++;
+            }
+            dailyStop("固定副本和本次动态活动计划已处理完成");
+        }
+
+        // 统一进本入口：校验原生资格 → 建房 → 等待原生进本，必要时从自己的房间发开始。
+        private function enterDailyDungeon(passId:int, quota:Object):Boolean
+        {
+            var rc:* = dailyInstance("control.room.RoomControl");
+            if (dailyInFight() || zcIsInRoom()) throw new Error("进入副本前仍在其他房间/副本");
+            var ad:* = dailyInstance("data.Adventure.AdventureModel")["getDataById"](passId);
+            if (!DungeonScan.visibleActivity(ad, dailyInstance("ui.adventure.AdventureMapContorl"),
+                dailyInstance("func.sportGameThird.data.SportGameActivityConfigData")["m_notAdventureIdMap"]))
+            { logLine("[F3副本跳过] " + passId + " 日期未开放或原生列表隐藏"); return false; }
+            if (!rc["checkTime"](passId) || !rc["checkLevelEnough"](passId, true)
+                || !rc["checkGPEnough"](passId) || !rc["checkCanEnter"](passId))
+            { logLine("[F3副本跳过] " + passId + " 原生等级/时间/GP/武魂资格不满足"); return false; }
+            var me:* = def("data.GameData")["me"];
+            if (ad && int(ad["vit"]) > int(me["nowVit"]))
+            { logLine("[F3副本跳过] " + passId + " 活力不足"); return false; }
+            _dailyBeforeUsed = int(quota.used);
+            _dailyBeforeRemaining = int(quota.serverRemaining);
+            _dailyEnterSent = false; _dailyResult = -1;
+            _dailyPortal = -1; _dailyPortalMap = -1;
+            _dailySawReward = false; _dailyCardAt = 0; _dailyEvalTried = false; _dailyQuietAt = 0;
+            delete _dailyReplies[5387]; delete _dailyReplies[5451];
+            _dailyOwnDungeon = true;
+            tmUncheckStory();
+            dailySetState("D_ENTER");
+            logLine("[F3进入副本] id=" + passId + " 已用=" + quota.used + " 剩余=" + quota.remaining);
+            rc["requestAccessToOnePass"](passId);
+            return true;
+        }
+
+        private function dailyDungeonTick():void
         {
             if (!_dailyOn) return;
             try
             {
-                if (getTimer() - _heartLogAt >= 3000)
-                {
-                    _heartLogAt = getTimer();
-                    logLine("[友谊树等待] " + heartContext());
-                }
+                var now:int = getTimer();
                 var gd:* = def("data.GameData");
-                if (!gd || !gd["me"] || int(gd["me"]["id"]) != _heartAccount)
-                { dailyStop("账号已切换或离线"); return; }
-                if (dailyInFight() || zcIsInRoom())
-                { dailyStop("已进入队伍/副本"); return; }
-                if (getTimer() - _heartSince > 20000)
-                { dailyStop("等待服务器/界面超时，阶段=" + _dailyState + "；再次按 F3 将重新检查服务器状态"); return; }
-                var control:* = dailyInstance("func.MieMieYear.MieMieYearControl");
-                var data:* = control["pinkBagData"];
-                var reply:Object;
-                var id:int = _heartFriend ? int(_heartFriend["id"]) : 0;
+                var me:* = gd ? gd["me"] : null;
+                if (!me || int(me["id"]) != _dailyAccount) { dailyStop("账号已切换或离线"); return; }
+                if (int(me["soulID"]) != DailyDungeonPlan.SOUL) { dailyStop("出战武魂已切换，不再是10501"); return; }
+                if (now - _dailyLogAt > 5000)
+                {
+                    _dailyLogAt = now;
+                    logLine("[F3副本心跳] state=" + _dailyState + " id=" + _dailyPassId + " map=" + me["mapID"]
+                        + " HP=" + me["HP"] + " room=" + zcIsInRoom() + " fight=" + dailyInFight()
+                        + " result=" + _dailyResult + " 战斗=" + (_dailyCombat ? _dailyCombat.status : "-"));
+                }
                 switch (_dailyState)
                 {
-                    case "CHECK":
-                        if (!_heartReplies[8786]) return;
-                        logLine("[友谊树账号数据来源] 本次8786服务器回包");
-                        logLine("[友谊树账号] 可领取=" + (int(data["giveBagFlag"]) == 1)
-                            + " 剩余爱心=" + data["giveBagCnt"]);
-                        if (int(data["giveBagFlag"]) != 1 && int(data["giveBagCnt"]) <= 0)
-                        { dailyStop("账号今天已领取且爱心已用完"); return; }
-                        var friends:Array = gd["g_friendList"]["values"]();
-                        for each (var friend:* in friends)
-                            if (friend && int(friend["id"]) > 0 && int(friend["id"]) != _heartAccount)
-                                _heartFriends.push(friend);
-                        _heartFriends.sortOn(["intimacy","id"],
-                            [Array.NUMERIC | Array.DESCENDING, Array.NUMERIC | Array.DESCENDING]);
-                        logLine("[友谊树好友] 在线及离线合并，按亲密度降序，共=" + _heartFriends.length);
-                        heartState("NEXT");
-                        break;
-                    case "NEXT":
-                        if (int(data["giveBagCnt"]) <= 0 && int(data["giveBagFlag"]) != 1)
-                        { dailyStop("爱心已用完"); return; }
-                        if (_heartIndex >= _heartFriends.length)
-                        { dailyStop("好友已遍历完成"); return; }
-                        _heartFriend = _heartFriends[_heartIndex++];
-                        id = int(_heartFriend["id"]);
-                        if (data["checkGiveRecord"](id))
-                        { logLine("[友谊树跳过] " + _heartFriend["name"] + " 今天已挂心"); heartState("NEXT"); return; }
-                        delete _heartReplies[30467]; delete _heartReplies[30599];
-                        _heartVisitRetried = false;
-                        logLine("[友谊树拜访] " + _heartFriend["name"] + " id=" + id
-                            + " 亲密度=" + _heartFriend["intimacy"] + " 在线=" + _heartFriend["online"]);
-                        heartState("VISIT");
-                        heartOpenCityNative();
-                        break;
-                    case "VISIT":
-                        reply = _heartReplies[30467];
-                        var visit:* = dailyInstance("func.kingdom.other.OtherKingdomModule");
-                        if (Boolean(visit["isPlayerKingdomNotCreate"](id))
-                            || (reply && int(reply.id) == id && int(reply.code) != 1))
+                    case "D_CHECK":
+                        if (!_dailyReplies[5377])
+                        { if (now - _dailySince > 20000) dailyStop("刷新副本次数超时"); return; }
+                        if (!_dailyPlanBuilt) dailyBuildPlan();
+                        dailyChooseDungeon(); break;
+                    case "D_ENTER":
+                        if (dailyInFight()) { dailySetState("D_FIGHT"); return; }
+                        if (!_dailyEnterSent && zcIsInRoom() && now - _dailySince > 2500)
                         {
-                            logLine("[友谊树跳过] 城池不可访问，返回=" + (reply ? reply.code : "未收复城池"));
-                            heartState("NEXT"); return;
+                            var room:* = dailyInstance("control.room.RoomControl");
+                            if (int(room["stateData"]["roomType"]) != _dailyPassId
+                                && int(room["stateData"]["roomType"]) != int(_dailyJob.passId))
+                                throw new Error("已进入非目标副本的房间");
+                            _dailyEnterSent = true;
+                            room["requestEnterPass"](_dailyPassId);
+                            logLine("[F3房间开始] requestEnterPass=" + _dailyPassId);
                         }
-                        var kingdom:* = dailyInstance("func.kingdom.PlayerKingdomControl")["getDataById"](id);
-                        // currentShowId 只是请求目标；不能据此认定已进入。
-                        // 以原生模型中正确玩家的城池状态(4=已收复)及实际树按钮为准。
-                        if (!kingdom || !kingdom["playerData"] || int(kingdom["playerData"]["id"]) != id
-                            || int(kingdom["kingdomStatus"]) != 4)
+                        if (now - _dailySince > 30000) dailyStop("进入副本超时：" + _dailyPassId);
+                        break;
+                    case "D_FIGHT":
+                        if (_dailyResult == 0)
+                        { dailyStop("服务器判定副本失败：" + _dailyPassId); return; }
+                        if (_dailyResult == 1 || dailyHandleSettlement(now))
+                        { dailySetState("D_SETTLE"); return; }
+                        if (now - _dailySince > 600000) { dailyStop("副本战斗超过10分钟"); return; }
+                        var loading:* = def("ui.loading.FightLoadingControl");
+                        if (loading && !loading["getInstance"]()["checkLoadingComplete"]())
+                        { _dailyCombat.reset(); return; }
+                        if (Boolean(me["isDead"]) || Number(me["HP"]) <= 0)
+                        { dailyStop("角色死亡：" + _dailyPassId); return; }
+                        if (!dailyInFight()) { dailyStop("未收到通关结果就离开副本"); return; }
+                        attackDailyMonstersAndAdvance(now);
+                        break;
+                    case "D_SETTLE":
+                        if (now - _dailySince > 90000) { dailyStop("副本结算超时"); return; }
+                        if (dailyHandleSettlement(now)) { _dailyQuietAt = 0; return; }
+                        if (!_dailySawReward && dailyInFight()) return;
+                        if (_dailyQuietAt == 0) _dailyQuietAt = now;
+                        if (now - _dailyQuietAt < 8000) return;
+                        dailySetState("D_EXIT");
+                        if (dailyInFight()) tmLeave();
+                        if (zcIsInRoom()) dailyInstance("control.room.RoomControl")["requestLeaveRoom"]();
+                        break;
+                    case "D_EXIT":
+                        if (dailyInFight() || zcIsInRoom())
+                        { if (now - _dailySince > 20000) dailyStop("副本退出超时"); return; }
+                        if (now - _dailySince < 1000) return;
+                        _dailyOwnDungeon = false;
+                        dailyRefreshQuota("D_VERIFY");
+                        break;
+                    case "D_VERIFY":
+                        if (!_dailyReplies[5377])
+                        { if (now - _dailySince > 20000) dailyStop("结算后刷新次数超时"); return; }
+                        var quota:Object = dailyQuota(_dailyJob);
+                        if (!quota) { dailyStop("结算后副本配置消失"); return; }
+                        if (quota.limited && int(quota.used) <= _dailyBeforeUsed
+                            && int(quota.serverRemaining) >= _dailyBeforeRemaining)
                         {
-                            if (!_heartVisitRetried && getTimer() - _heartSince >= 5000)
-                            {
-                                _heartVisitRetried = true;
-                                logLine("[友谊树城池重试] 尚无有效数据，重新执行原生好友菜单 玩家=" + id);
-                                heartOpenCityNative();
-                            }
+                            if (now - _dailySince > 20000) { dailyStop("结算后服务器次数未减少，停止重复刷本"); return; }
+                            if (now - _dailyQuotaAt >= 2000)
+                            { delete _dailyReplies[5377]; dailyRequestQuota(); }
                             return;
                         }
-                        var view:* = heartVisitView();
-                        if (!view || int(visit["currentShowId"]) != id) return;
-                        // 确保异步加载的城池附属功能已绑定到当前好友的数据。
-                        visit["update"](id);
-                        var treeButton:DisplayObject = zcFindChildByName(view as DisplayObjectContainer, "fla_btnTree");
-                        if (!treeButton || !treeButton.visible) return;
-                        logLine("[友谊树城池就绪] 玩家=" + id + " 状态=" + kingdom["kingdomStatus"]
-                            + " 数据及树按钮已就绪；点击原生友谊树");
-                        // 由游戏原生点击处理绑定 otherKingdomData 并打开面板21。
-                        treeButton.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
-                        if (!control["otherKingdomData"] || !control["otherKingdomData"]["playerData"]
-                            || int(control["otherKingdomData"]["playerData"]["id"]) != id)
-                            throw new Error("友谊树原生点击未绑定当前好友，停止以避免目标错误");
-                        heartState("TREE");
-                        break;
-                    case "TREE":
-                        var panel:* = heartPanel();
-                        if (!panel || !zcFindChildByName(panel as DisplayObjectContainer, "fla_btnHangRedBag")) return;
-                        if (int(data["giveBagFlag"]) == 1 && !_heartClaimAttempted)
-                        {
-                            _heartClaimAttempted = true;
-                            _heartClaimBefore = int(data["giveBagCnt"]);
-                            delete _heartReplies[8792];
-                            heartState("CLAIM");
-                            heartClickTreeButton("fla_btnGetRedBag1", "领取账号爱心");
-                        }
-                        else heartHang(data, id);
-                        break;
-                    case "CLAIM":
-                        reply = _heartReplies[8792];
-                        if (!reply) return;
-                        if (int(reply.code) != 0 && int(reply.code) != 1)
-                        { dailyStop("领取失败，返回=" + reply.code); return; }
-                        if (int(reply.code) == 0) heartDismissClaim();
-                        heartRefresh("CLAIM_REFRESH");
-                        break;
-                    case "CLAIM_REFRESH":
-                        // 原生界面的服务器推送可能早于主动查询返回；模型已发生
-                        // 可验证变化时无需为额外8785查询继续阻塞。
-                        if (!_heartReplies[8786] && (int(data["giveBagFlag"]) == 1
-                            || (int(_heartReplies[8792].code) == 0 && int(data["giveBagCnt"]) <= _heartClaimBefore))) return;
-                        if (int(data["giveBagFlag"]) == 1)
-                        { dailyStop("领取状态尚未确认，请稍后重新启动"); return; }
-                        heartHang(data, id);
-                        break;
-                    case "HANG":
-                        reply = _heartReplies[8788];
-                        if (!reply) return;
-                        if (int(reply.code) == 0)
-                        {
-                            _heartCompleted++;
-                            logLine("[友谊树成功] 已给 " + _heartFriend["name"] + " 挂上爱心");
-                        }
-                        else if (int(reply.code) != 1 && int(reply.code) != 2)
-                        { dailyStop("挂心失败，返回=" + reply.code); return; }
-                        if (int(reply.code) == 2) { dailyStop("服务器提示爱心不足"); return; }
-                        if (int(reply.code) == 1)
-                        {
-                            var existingTree:* = heartPanel();
-                            if (existingTree) existingTree["hide"]();
-                            heartState("NEXT"); return;
-                        }
-                        heartRefresh("HANG_REFRESH");
-                        break;
-                    case "HANG_REFRESH":
-                        if (!_heartReplies[8786] && (!data["checkGiveRecord"](id)
-                            || int(data["giveBagCnt"]) >= _heartBefore)) return;
-                        // 不用本地扣数代替服务器确认，防止刷新延迟造成重复赠送。
-                        reply = _heartReplies[8788];
-                        if (int(reply.code) == 0 && (!data["checkGiveRecord"](id)
-                            || int(data["giveBagCnt"]) >= _heartBefore))
-                        { dailyStop("挂心成功但账号数据尚未同步，请稍后重新启动"); return; }
-                        if (int(reply.code) == 2)
-                        { dailyStop("服务器提示爱心不足"); return; }
-                        var tree:* = heartPanel();
-                        if (tree) tree["hide"]();
-                        heartState("NEXT");
+                        _dailyCompleted++;
+                        _dailyRuns[_dailyPassId] = int(_dailyRuns[_dailyPassId]) + 1;
+                        if (!quota.limited) quota.remaining = 0;
+                        logLine("[F3副本完成] id=" + _dailyPassId + " 已用=" + quota.used
+                            + " 剩余=" + quota.remaining + " 游戏剩余=" + quota.serverRemaining);
+                        if (!quota.limited || _dailyPassId == 700003 || int(quota.remaining) == 0) _dailyPassIndex++;
+                        dailySetState("D_CHECK"); // 本次5377已完成，下一拍按真实剩余额度选本。
                         break;
                 }
             }
-            catch (err:Error)
-            {
-                logLine("[友谊树异常] " + err.toString() + " stack=" + err.getStackTrace());
-                dailyStop("阶段=" + _dailyState + " " + err.message);
-            }
+            catch (err:Error) { dailyStop("副本异常：" + err.toString() + " stack=" + err.getStackTrace()); }
         }
 
-        private function heartContext():String
+        // 攻击与自动下一关的统一调用点；战斗控制器只使用游戏原生按键。
+        private function attackDailyMonstersAndAdvance(now:int):void
         {
-            var text:String = "阶段=" + _dailyState + " 已等待=" + (getTimer() - _heartSince) + "ms"
-                + " 目标=" + (_heartFriend ? _heartFriend["name"] + "(" + _heartFriend["id"] + ")" : "无")
-                + " 进度=" + _heartIndex + "/" + _heartFriends.length;
-            try
-            {
-                var data:* = dailyInstance("func.MieMieYear.MieMieYearControl")["pinkBagData"];
-                text += " 剩余爱心=" + data["giveBagCnt"] + " 领取标记=" + data["giveBagFlag"]
-                    + " 已给目标挂心=" + (_heartFriend ? data["checkGiveRecord"](int(_heartFriend["id"])) : "无目标");
-                var panel:* = heartPanel();
-                text += " 树面板=" + Boolean(panel) + " 挂心按钮="
-                    + Boolean(panel && zcFindChildByName(panel as DisplayObjectContainer, "fla_btnHangRedBag"));
-                var other:* = dailyInstance("func.kingdom.other.OtherKingdomModule");
-                text += " 当前城池=" + other["currentShowId"];
-                var kingdom:* = _heartFriend ? dailyInstance("func.kingdom.PlayerKingdomControl")["getDataById"](int(_heartFriend["id"])) : null;
-                var view:* = heartVisitView();
-                text += " 城池数据=" + Boolean(kingdom)
-                    + " 城池玩家=" + (kingdom && kingdom["playerData"] ? kingdom["playerData"]["id"] : "无")
-                    + " 城池状态=" + (kingdom ? kingdom["kingdomStatus"] : "无")
-                    + " 城池界面=" + Boolean(view) + " 城池树按钮="
-                    + Boolean(view && zcFindChildByName(view as DisplayObjectContainer, "fla_btnTree"));
-                var network:* = dailyInstance("control.net.NetGameControl");
-                text += " 游戏连接=" + network["isConnected"] + " 已断开=" + network["isDisconect"];
-                var nd:* = def("signal.NetData");
-                text += " 回包监听=";
-                for (var key:String in _heartHooks)
-                    text += key + ":" + (nd["g_msgDic"][int(key)] === _heartHooks[key].wrapper ? "正常" : "已被替换") + ",";
-            }
-            catch (err:Error) { text += " 现场读取异常=" + err.toString(); }
-            text += " 已收回包=";
-            for (var pid:String in _heartReplies) text += pid + ":" + heartInfo(_heartReplies[pid]) + ";";
-            return text;
+            var me:* = def("data.GameData")["me"];
+            _dailyCombat.attackAndAdvance(now, int(_dailyJob.passId),
+                _dailyPortalMap == int(me["mapID"]) ? _dailyPortal : -1);
         }
 
-        // SWF version 11 不可访问 Flash Player 11 才引入的原生 JSON API。
-        private function heartInfo(info:Object):String
+        private function dailyDungeonHook(pid:int):void
         {
-            return HeartProtocolObserver.format(info);
-        }
-
-        private function heartSafeLog(message:String):void
-        {
-            try { logLine(message); }
-            catch (ignored:Error) { }
-        }
-
-        private function heartHang(data:*, id:int):void
-        {
-            if (int(data["giveBagCnt"]) <= 0) { dailyStop("爱心已用完"); return; }
-            if (data["checkGiveRecord"](id)) { heartState("NEXT"); return; }
-            _heartBefore = int(data["giveBagCnt"]);
-            delete _heartReplies[8788];
-            heartState("HANG");
-            heartClickTreeButton("fla_btnHangRedBag", "给玩家" + id + "挂心");
-        }
-
-        private function heartOpenCityNative():void
-        {
-            var player:* = _heartFriend["getPlayerData"]();
-            player["name"] = _heartFriend["name"];
-            heartLogNetwork("查看城池前");
-            logLine("[友谊树原生菜单] region=5 action=28 玩家=" + player["name"]
-                + " id=" + player["id"] + " rid=" + player["rid"]
-                + " online=" + player["online"] + " classID=" + player["classID"]
-                + " level=" + player["level"] + " sex=" + player["sex"]);
-            var other:* = dailyInstance("func.kingdom.other.OtherKingdomModule");
-            if (int(other["currentShowId"]) == int(player["id"])) other["closeView"]();
-            var options:* = dailyInstance("ui.options.OptionsControl");
-            options["showList"](5, player);
-            var cls:* = def("ui.options.OptionsDisplay");
-            var menu:* = cls ? zcFindChild(stage, cls) : null;
-            var item:DisplayObject = menu ? zcFindChildByName(menu as DisplayObjectContainer, "28") : null;
-            if (!(item is TextField))
-            {
-                options["hideList"]();
-                throw new Error("好友原生菜单未提供查看城池(action=28)，停止访问");
-            }
-            // 同手动点击：stage捕获监听识别菜单TextField，先hideList再selectItemHandler(28)。
-            item.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
-            logLine("[友谊树原生菜单返回] 当前城池=" + other["currentShowId"]
-                + "（仅代表入口已调用，等待实际城池数据）");
-        }
-
-        private function heartClickTreeButton(name:String, action:String):void
-        {
-            var panel:* = heartPanel();
-            var button:DisplayObject = panel ? zcFindChildByName(panel as DisplayObjectContainer, name) : null;
-            if (!button || !button.visible || !panel["isPopUp"])
-                throw new Error("原生友谊树按钮不可用：" + name);
-            if (button is flash.display.InteractiveObject && !flash.display.InteractiveObject(button).mouseEnabled)
-                throw new Error("原生友谊树按钮已禁用：" + name);
-            heartLogNetwork(action + "前");
-            logLine("[友谊树原生按钮] " + action + " name=" + name);
-            button.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
-        }
-
-        private function heartLogNetwork(action:String):void
-        {
-            var send:* = def("net.SendData");
-            var active:* = dailyInstance("control.net.NetGameControl");
-            var bound:* = send ? send["g_netGame"] : null;
-            var host:String;
-            try { host = String(active["getGameHost"]()); }
-            catch (err:Error) { host = "读取失败：" + err.toString(); }
-            logLine("[友谊树真实发送器] " + action
-                + " sender=" + (bound ? getQualifiedClassName(bound) : "null")
-                + " 与活动控制器一致=" + (bound === active)
-                + " host=" + host + " delay=" + def("control.net.NetGameControl")["delay_const"]);
-        }
-
-        private function heartPanel():*
-        {
-            var cls:* = def("func.MieMieYear.ui.MieMieYearRedBagHang");
-            return cls ? zcFindChild(stage, cls) : null;
-        }
-
-        private function heartVisitView():*
-        {
-            var cls:* = def("func.kingdom.other.OtherKingdomView");
-            return cls ? zcFindChild(stage, cls) : null;
-        }
-
-        private function heartDismissClaim():void
-        {
-            var cls:* = def("ui.prompt.BasicPrompt");
-            var prompt:* = cls ? zcFindChild(stage, cls) : null;
-            var message:* = prompt ? prompt["promptMessage"] : null;
-            if (message && String(message["content"]) == "领取完成") prompt["windowClose"]();
-        }
-
-        // 其他脚本使用的公共运行时辅助，以及手动采集的结算监听。
-        private function dailyDeactivate(e:Event):void
-        {
-            _heldKeys = {}; _demoFocused = false; _demoHeld = {};
-            _demoEvents = []; _demoSegment++;
-        }
-
-        private function dailyInstance(name:String):*
-        {
-            var cls:* = def(name);
-            if (!cls) throw new Error("模块未加载：" + name);
-            return cls["getInstance"]();
-        }
-
-        private function dailyInFight():Boolean
-        {
-            var cfg:* = def("cfg.staticCFG");
-            return cfg && int(cfg["currentFightArea"]) != 0;
-        }
-
-        private var _demoFinishHooks:Object = {};
-        private function dailyHook(pid:int):void
-        {
-            if (_demoFinishHooks[pid]) return;
-            var nd:* = def("signal.NetData");
-            var dic:* = nd ? nd["g_msgDic"] : null;
-            var original:* = dic ? dic[pid] : null;
-            if (!(original is Function)) return;
-            dic[pid] = function(b:*):void
-            {
-                var result:int = -1;
-                var pos:uint = b["position"];
-                try
+            var dictionary:* = def("signal.NetData")["g_msgDic"];
+            var original:* = dictionary[pid];
+            if (!(original is Function)) throw new Error("缺少副本回调：" + pid);
+            var wrapper:Function = HeartProtocolObserver.wrap(original,
+                function(packet:ByteArray):Object
                 {
-                    if (_demoOn && pid == 5387) result = int(b["readByte"]());
-                    if (_demoOn && pid == 5451) result = 1;
-                }
-                finally { b["position"] = pos; }
-                original(b);
-                if (_demoOn && result >= 0) demoFinish(result == 0 ? "failed" : "success", String(pid));
-            };
-            _demoFinishHooks[pid] = true;
+                    var info:Object = {at:getTimer()};
+                    if (pid == 5387) info.result = packet.readByte();
+                    else if (pid == 28724 || pid == 793) info.id = packet.readInt();
+                    return info;
+                },
+                function(info:Object):void
+                {
+                    if (!_dailyOn || !info) return;
+                    _dailyReplies[pid] = info;
+                    if (pid == 5387) _dailyResult = int(info.result) == 0 ? 0 : 1;
+                    if (pid == 5451) _dailyResult = 1;
+                    if (pid == 28724)
+                    { _dailyPortal = int(info.id); _dailyPortalMap = int(def("data.GameData")["me"]["mapID"]); }
+                    if (pid == 793) { _dailyPortal = -1; _dailyPortalMap = -1; if (_dailyCombat) _dailyCombat.reset(); }
+                    logLine("[F3副本回包] pid=" + pid + " " + HeartProtocolObserver.format(info) + " state=" + _dailyState);
+                },
+                function(err:Error, phase:String):void { heartSafeLog("[F3协议观察异常] pid=" + pid + " " + phase + " " + err.toString()); });
+            _dailyHooks[pid] = {original:original, wrapper:wrapper}; dictionary[pid] = wrapper;
+        }
+
+        private function dailyReleaseDungeonHooks():void
+        {
+            var nd:* = def("signal.NetData");
+            var dictionary:* = nd ? nd["g_msgDic"] : null;
+            for (var key:String in _dailyHooks)
+            {
+                var hook:Object = _dailyHooks[key];
+                if (dictionary && dictionary[int(key)] === hook.wrapper) dictionary[int(key)] = hook.original;
+            }
+            _dailyHooks = {};
         }

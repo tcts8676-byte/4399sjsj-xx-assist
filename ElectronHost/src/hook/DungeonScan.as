@@ -28,6 +28,37 @@ package
             return "tower-row";
         }
 
+        // 只扫描创建队伍的“活动”(4)，每次调用均读取当前模型，无固定名称/副本ID缓存。
+        public static function activityJobs(model:*, dateControl:*, hiddenMap:*, log:Function = null):Array
+        {
+            if (!model || !dateControl) throw new Error("活动列表或开放日期模块未就绪");
+            var result:Array = [], seen:Object = {};
+            var list:* = model["getTeamListByType"](4);
+            for (var i:int = 0; list && i < int(list.length); i++)
+            {
+                var ad:* = list[i];
+                if (!ad || int(ad["id"]) <= 0) continue;
+                var id:int = int(ad["id"]);
+                var passId:int = int(ad["passId"]) > 0 ? int(ad["passId"]) : id;
+                var open:Boolean = visibleActivity(ad, dateControl, hiddenMap);
+                if (log != null) log("[F3活动扫描] 行=" + (i + 1) + " entry=" + id + " pass=" + passId
+                    + " 可见=" + open + " 名称=" + ad["title"] + " " + ad["passName"]);
+                if (!open || seen["id" + id] || seen["pass" + passId]) continue;
+                seen["id" + id] = true; seen["pass" + passId] = true;
+                result.push({id:id, passId:passId, name:String(ad["title"]) + " " + String(ad["passName"]),
+                    source:"activity", group:4, row:i + 1});
+            }
+            return result;
+        }
+
+        public static function visibleActivity(ad:*, dateControl:*, hiddenMap:*):Boolean
+        {
+            if (!ad || !dateControl) return false;
+            var passId:int = int(ad["passId"]);
+            return Boolean(dateControl["checkActivityDateOpen"](passId, ad["dateList"]))
+                && (!hiddenMap || int(hiddenMap["getValue"](passId)) != 1);
+        }
+
         public static function jobs(model:*, log:Function = null):Array
         {
             var out:Array = [];
@@ -53,6 +84,7 @@ package
                     if (!ad) continue;
                     var id:int = int(ad["id"]);
                     if (id <= 0) continue;
+                    var passId:int = int(ad["passId"]);
                     // UI 按 passId 过滤（dateList/隐藏标记），id 与 passId 不一定相同，用各自字段比对。
                     if (seen[id] || seen[passId]) continue;
                     seen[id] = true;
@@ -60,7 +92,6 @@ package
                     var pos:int = i + 1;
                     var title:String = String(ad["title"]);
                     var passName:String = String(ad["passName"]);
-                    var passId:int = int(ad["passId"]);
                     var open:Boolean = true;
                     if (mapCtl) { try { open = Boolean(mapCtl["checkActivityDateOpen"](passId, ad["dateList"])); } catch (e2:Error) { open = true; } }
                     var hideFlag:int = 0;

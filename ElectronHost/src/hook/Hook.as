@@ -46,7 +46,11 @@ package
 
         include "farm/TianMingFarm.as";
 
+        include "farm/FriendshipTree.as";
+
         include "farm/DailyFarm.as";
+
+        include "farm/DailySettlement.as";
 
         // ===== 基础设施（按键状态 / 脚本实例 / 帧率控制） =====
         private var _t0:int = -1;

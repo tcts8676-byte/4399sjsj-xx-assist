@@ -200,8 +200,10 @@
             if (_dailyOn)
                 _hudText.text = "F3 刷日常本"
                     + "　阶段：" + _dailyState + "　"
-                    + (_heartFriend ? _heartFriend["name"] + "(" + _heartFriend["id"] + ")" : "检查账号")
-                    + "　成功挂心：" + _heartCompleted;
+                    + (_dailyPassId > 0 ? "副本=" + _dailyPassId
+                        : (_heartFriend ? _heartFriend["name"] + "(" + _heartFriend["id"] + ")" : "检查账号"))
+                    + "　成功挂心：" + _heartCompleted + "　完成副本：" + _dailyCompleted
+                    + (_dailyPassId > 0 && _dailyCombat ? "　" + _dailyCombat.status : "");
             if (_mythk && _mythk.capturing)
                 _hudText.text = "F5 魂器捕捉　" + _mythk.statusText;
             if (_pk && _pk.running)
