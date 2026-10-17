@@ -84,6 +84,7 @@ function showLoginWindow() {
       enableRemoteModule: false
     }
   });
+  loginWin.setMenu(null); // 移除登录窗口顶部菜单栏（文件/编辑/窗口/帮助）
   // Swift: login window sits on .floating level with the game windows.
   loginWin.setAlwaysOnTop(true, 'floating');
   loginWin.loadFile(path.join(__dirname, '..', 'renderer', 'login', 'index.html'));
@@ -242,82 +243,82 @@ function showAbout() {
 }
 
 function buildMenu() {
-  const isMac = process.platform === 'darwin';
-  const template = [];
+  // const isMac = process.platform === 'darwin';
+  // const template = [];
 
-  if (isMac) {
-    template.push({
-      label: app.name,
-      submenu: [
-        { label: '关于 ' + app.name, role: 'about' },
-        { type: 'separator' },
-        { label: '隐藏 ' + app.name, role: 'hide', accelerator: 'Cmd+H' },
-        { label: '隐藏其他', role: 'hideOthers', accelerator: 'Cmd+Alt+H' },
-        { type: 'separator' },
-        { label: '退出', role: 'quit', accelerator: 'Cmd+Q' }
-      ]
-    });
-  }
+  // if (isMac) {
+  //   template.push({
+  //     label: app.name,
+  //     submenu: [
+  //       { label: '关于 ' + app.name, role: 'about' },
+  //       { type: 'separator' },
+  //       { label: '隐藏 ' + app.name, role: 'hide', accelerator: 'Cmd+H' },
+  //       { label: '隐藏其他', role: 'hideOthers', accelerator: 'Cmd+Alt+H' },
+  //       { type: 'separator' },
+  //       { label: '退出', role: 'quit', accelerator: 'Cmd+Q' }
+  //     ]
+  //   });
+  // }
+  //
+  // template.push({
+  //   label: '文件',
+  //   submenu: [
+  //     {
+  //       label: '新开登录（多开）',
+  //       accelerator: 'CmdOrCtrl+N',
+  //       click: function () { showLoginWindow(); }
+  //     },
+  //     { type: 'separator' },
+  //     { label: '关闭当前窗口', role: 'close', accelerator: 'CmdOrCtrl+W' },
+  //     {
+  //       label: '缩到托盘',
+  //       accelerator: 'CmdOrCtrl+M',
+  //       click: function () { minimizeLoginToTray(); }
+  //     },
+  //     { type: 'separator' },
+  //     { label: '退出', role: 'quit', accelerator: isMac ? 'Cmd+Q' : null }
+  //   ]
+  // });
+  //
+  // template.push({
+  //   label: '编辑',
+  //   submenu: [
+  //     { label: '撤销', role: 'undo', accelerator: 'CmdOrCtrl+Z' },
+  //     { type: 'separator' },
+  //     { label: '剪切', role: 'cut', accelerator: 'CmdOrCtrl+X' },
+  //     { label: '拷贝', role: 'copy', accelerator: 'CmdOrCtrl+C' },
+  //     { label: '粘贴', role: 'paste', accelerator: 'CmdOrCtrl+V' },
+  //     { label: '全选', role: 'selectAll', accelerator: 'CmdOrCtrl+A' }
+  //   ]
+  // });
+  //
+  // const windowMenu = {
+  //   label: '窗口',
+  //   submenu: [
+  //     { label: '最小化', role: 'minimize' },
+  //     { label: '缩放', role: 'zoom' }
+  //   ]
+  // };
+  // if (isMac) {
+  //   windowMenu.submenu.push({ type: 'separator' });
+  //   windowMenu.submenu.push({ label: '前置全部窗口', role: 'front' });
+  // }
+  // template.push(windowMenu);
+  //
+  // template.push({
+  //   label: '帮助',
+  //   submenu: [
+  //     { label: '关于 ' + app.name, click: showAbout },
+  //     {
+  //       label: '查看日志目录',
+  //       click: function () {
+  //         shell.openPath(os.tmpdir()); // 探针日志 sjsj_win_*.log 都在这里
+  //       }
+  //     }
+  //   ]
+  // });
 
-  template.push({
-    label: '文件',
-    submenu: [
-      {
-        label: '新开登录（多开）',
-        accelerator: 'CmdOrCtrl+N',
-        click: function () { showLoginWindow(); }
-      },
-      { type: 'separator' },
-      { label: '关闭当前窗口', role: 'close', accelerator: 'CmdOrCtrl+W' },
-      {
-        label: '缩到托盘',
-        accelerator: 'CmdOrCtrl+M',
-        click: function () { minimizeLoginToTray(); }
-      },
-      { type: 'separator' },
-      { label: '退出', role: 'quit', accelerator: isMac ? 'Cmd+Q' : null }
-    ]
-  });
-
-  template.push({
-    label: '编辑',
-    submenu: [
-      { label: '撤销', role: 'undo', accelerator: 'CmdOrCtrl+Z' },
-      { type: 'separator' },
-      { label: '剪切', role: 'cut', accelerator: 'CmdOrCtrl+X' },
-      { label: '拷贝', role: 'copy', accelerator: 'CmdOrCtrl+C' },
-      { label: '粘贴', role: 'paste', accelerator: 'CmdOrCtrl+V' },
-      { label: '全选', role: 'selectAll', accelerator: 'CmdOrCtrl+A' }
-    ]
-  });
-
-  const windowMenu = {
-    label: '窗口',
-    submenu: [
-      { label: '最小化', role: 'minimize' },
-      { label: '缩放', role: 'zoom' }
-    ]
-  };
-  if (isMac) {
-    windowMenu.submenu.push({ type: 'separator' });
-    windowMenu.submenu.push({ label: '前置全部窗口', role: 'front' });
-  }
-  template.push(windowMenu);
-
-  template.push({
-    label: '帮助',
-    submenu: [
-      { label: '关于 ' + app.name, click: showAbout },
-      {
-        label: '查看日志目录',
-        click: function () {
-          shell.openPath(os.tmpdir()); // 探针日志 sjsj_win_*.log 都在这里
-        }
-      }
-    ]
-  });
-
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  // Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
 // --- IPC --------------------------------------------------------------------

@@ -30,21 +30,19 @@ package
         // ===== F12 快捷键帮助 =====
         private static const HELP_LINES:Array = [
             "【副本操作】",
-            "F1　城池征战　　　　　　开始 / 停止",
-            "F2　天命兽剧情副本　　　开始 / 停止",
-            "F3　离线规则刷日常　　　开始 / 停止（无需Python）",
-            "　　活动、灵武秘境、试炼塔第1/2/3/5项，次数打完",
-            "Ctrl+F3　活动 / 试炼塔副本　开始 / 停止（本地模型辅助）",
-            "F4　刷星魂石　　　　　　开始 / 停止",
+            "F1　城池征战",
+            "F2　天命兽剧情副本",
+            "F3　日常副本(离线版)       Ctrl+F3 日常副本(AI)",
+            "F4　刷星魂石",
             "",
             "【功能操作】",
-            "F5　魂器捕捉　　　　　　开始 / 停止",
-            "F6　校场PK　　　　　　　开始 / 停止（1V1初级频道循环）",
+            "F5　魂器捕捉",
+            "F6　校场PK",
             "Ctrl+F7　过关斩将探查　　开始 / 停止（读副本配置）",
             "",
             "【登录器操作】",
-            "F9　手动数据采集　　　　开始 / 停止（默认关闭）",
-            "F10 帧率切换　　　　　　30 / 60 / 120 / 180"
+            "F9　开启采集上报AI模型",
+            "F10 帧率切换"
         ];
 
         // ===== F1 城池征战 常量 =====
@@ -137,6 +135,7 @@ package
         private var _heldKeys:Object = {};
         private var _mythk:mythkF5;
         private var _pk:mythkF9;
+        private var _farm:FarmFight;
         private var _frameRateControl:FrameRateControl;
 
         // F3 活动/试炼塔副本：等待真实回包、场景变化和副本结算。
@@ -440,6 +439,13 @@ package
         {
             if (!_pk) _pk = new mythkF9(stage, hudUpdate);
             return _pk;
+        }
+
+        // F1/F2/F3 共用的离线刷图战斗核心（技能CD/怪物位置/传送门 异步感知 + 优先级仲裁）
+        private function farm():FarmFight
+        {
+            if (!_farm) _farm = new FarmFight(def, logLine, stage);
+            return _farm;
         }
 
         private function onKeyUp(e:KeyboardEvent):void

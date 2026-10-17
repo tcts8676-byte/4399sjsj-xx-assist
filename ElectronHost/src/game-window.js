@@ -141,15 +141,13 @@ class GameWindow {
   open() {
     const partition = 'persist:acc_' + accountStoreId(this.username);
     // 内容区必须正好 1000x560，否则 Flash 舞台底部会被裁掉（对等 Swift contentRect）。
-    // 注意：不要给本窗口加 resizable:false / setMinimumSize / will-resize 等任何
-    // 尺寸锁 —— Electron 11 下锁窗会在创建或拖拽时把高度悄悄改掉 -20（游戏缺底边）。
-    // 不加锁（与老版一致的可缩放窗口）几何才是准的、拖拽/移动全程稳定。
     const win = new BrowserWindow({
       width: CONTENT_W,
-      height: CONTENT_H,
+      height: CONTENT_H + 20,  // Electron 11 Windows: resizable:false 时外框少算约 20px，补偿避免底部被裁
       useContentSize: true,           // width/height 按内容区解释（外框另加标题栏/边框）
       title: windowTitle(this.username),
       backgroundColor: '#000000',
+      resizable: false,               // 锁定窗口大小，不允许调整
       webPreferences: {
         partition: partition,
         plugins: true,               // Pepper Flash (PPAPI) must be enabled
@@ -165,7 +163,8 @@ class GameWindow {
     });
     this.win = win;
 
-    win.setContentSize(CONTENT_W, CONTENT_H);
+    win.setContentSize(CONTENT_W, CONTENT_H + 20); // 补偿外框计算误差，确保内容区完整
+    win.setMenu(null); // 移除游戏窗口顶部菜单栏（文件/编辑/窗口/帮助）
 
     const wa = screen.getPrimaryDisplay().workArea;
     const bounds = win.getBounds(); // window frame (includes title bar)
