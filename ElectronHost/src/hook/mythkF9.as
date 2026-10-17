@@ -74,11 +74,14 @@ package
         private var _leaveRetryAt:int = 0;
         private var _leaveTries:int = 0;
         private var _idleSince:int = 0;
+        private var _log:Function;
+        private var _showLogAt:int = -10000;
 
-        public function mythkF9(stage:Stage, statusChanged:Function = null)
+        public function mythkF9(stage:Stage, statusChanged:Function = null, log:Function = null)
         {
             _stage = stage;
             _statusChanged = statusChanged;
+            _log = log;
             _stage.addEventListener(Event.DEACTIVATE, onDeactivate);
         }
 
@@ -699,12 +702,29 @@ package
         {
             _message = message;
             if (getTimer() >= _renderAt) { notifyStatus(); _renderAt = getTimer() + 250; }
+            // 战斗中的高频状态最多 5 秒打一条，足够排查问题又不刷屏
+            if (_log != null && getTimer() - _showLogAt > 5000)
+            {
+                _showLogAt = getTimer();
+                _log("[F6校场] " + message + (enemyId() >= 0 ? "　目标=" + enemyId() : "")
+                    + "　已开" + _matchCount + "场");
+            }
+        }
+
+        private function enemyId():int
+        {
+            return _enemy ? int(read(_enemy, "id", -1)) : -1;
         }
 
         private function status(message:String):void
         {
             _message = message;
             notifyStatus();
+            if (_log != null)
+            {
+                _log("[F6校场] " + message + "　已开" + _matchCount + "场");
+                return;
+            }
             try
             {
                 var log:URLLoader = new URLLoader();

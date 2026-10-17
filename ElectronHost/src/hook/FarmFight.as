@@ -31,7 +31,7 @@ package
         private static const DRIVE_MS:int = 50;     // 自驱动节拍（键位/松手必须快）
         private static const WATCHDOG_MS:int = 1200; // 没人续命就自动松手，防止面板期乱按键
         private static const SENSE_MS:int = 80;      // 怪物位置感知
-        private static const SKILL_MS:int = 50;      // 技能CD / 长按状态
+        private static const SKILL_MS:int = 40;      // 技能CD / 长按状态
         private static const PORTAL_MS:int = 200;    // 传送门坐标
         private static const CAST_GAP_MS:int = 350;  // 两次按I的最小间隔
         private static const HOLD_MAX_MS:int = 4000; // 引擎自动松手的兜底超时
@@ -139,6 +139,20 @@ package
             move(0, 0);
         }
 
+        // 让位给别的控制器（F11 开启 AI 托管时调用）：立刻松键停机，只保留状态展示。
+        public function standby(status:String = "AI托管战斗"):void
+        {
+            var wasActive:Boolean = _action != ACT_NONE || _timer >= 0;
+            halt();
+            _action = ACT_NONE;
+            if (_status != status)
+            {
+                _status = status;
+                _lastStatus = "";
+            }
+            if (wasActive && _log != null) _log("[刷图核心] 本地离线让位 → " + status);
+        }
+
         // 立刻刷新目标（Hook 的 tmNearestMonster 会调它）
         public function refreshTargets():void
         {
@@ -160,7 +174,7 @@ package
             }
             catch (err:Error)
             {
-                if (_log) _log("[刷图核心] 异常 " + err.message);
+                if (_log != null) _log("[刷图核心] 异常 " + err.message);
             }
         }
 
@@ -279,9 +293,10 @@ package
                 setAction(ACT_CAST, "保持I技能", now);
                 return;
             }
-            // [2 传送门] 没有怪但有门 → 直接传送
+            // [2 传送门] 没有怪但有门 → 松开蓄力直接传送
             if (portalReady && !t)
             {
+                if (_held > 0) releaseCast();
                 moveToPortal(me, _portalPos);
                 setAction(ACT_PORTAL, "传送门(无怪)", now);
                 return;
@@ -346,7 +361,7 @@ package
             {
                 _lastStatus = note;
                 _logAt = now;
-                if (_log) _log("[刷图核心] " + ACT_NAME[value] + " " + note);
+                if (_log != null) _log("[刷图核心] " + ACT_NAME[value] + " " + note);
             }
         }
 
@@ -365,7 +380,7 @@ package
             _releaseAt = hold < 0 ? 0 : now + hold;
             kc["doKeyDown"](_iKey);
             _castCount++;
-            if (_log && _castCount <= 9999)
+            if (_log != null && _castCount <= 9999)
                 _log("[刷图核心] 按I id=" + int(_skill["id"]) + (hold < 0
                     ? " 长按(引擎松手)" : (hold > 250 ? " 长按" + hold + "ms" : " 瞬发" + hold + "ms"))
                     + " 第" + _castCount + "次");
@@ -519,21 +534,28 @@ package
 
         private function canMove(me:*, tx:Number, ty:Number):Boolean
         {
+            var ok:Boolean = true;
             try
             {
                 var cls:* = _resolve("control.map.MapGridControl");
                 var grid:* = cls ? cls["getInstance"]() : null;
-                if (!grid || !grid["m_mapGridBtd"]) return true;
-                var steps:int = 4;
-                var px:Number = Number(me["x"]), py:Number = Number(me["y"]);
-                for (var i:int = 1; i <= steps; i++)
+                if (grid && grid["m_mapGridBtd"])
                 {
-                    var f:Number = i / steps;
-                    if (!grid["checkCanMove"](px + (tx - px) * f, py + (ty - py) * f)) return false;
+                    var steps:int = 4;
+                    var px:Number = Number(me["x"]), py:Number = Number(me["y"]);
+                    for (var i:int = 1; i <= steps; i++)
+                    {
+                        var step:Number = i / steps;
+                        if (!grid["checkCanMove"](px + (tx - px) * step, py + (ty - py) * step))
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
                 }
-                return true;
             }
-            catch (err:Error) { return true; }
+            catch (err:Error) { ok = true; }
+            return ok;
         }
 
         // ===== 距离 / 屏幕 =====
@@ -642,11 +664,12 @@ package
         // 返回该闪的方向 [dx,dy]，没有威胁返回 null
         private function dodgeShot(me:*):Array
         {
+            var best:Array = null;
+            var bestGap:Number = 260;
             try
             {
                 var gd:* = _resolve("data.GameData");
                 var shots:* = gd && gd["g_shootList"] ? gd["g_shootList"]["getValues"]() : [];
-                var best:Array = null, bestGap:Number = 260;
                 for (var i:int = 0; i < shots.length; i++)
                 {
                     var shot:* = shots[i];
@@ -684,9 +707,9 @@ package
                         }
                     }
                 }
-                return best;
             }
-            catch (err:Error) { return null; }
+            catch (err:Error) { best = null; }
+            return best;
         }
     }
 }

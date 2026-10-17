@@ -1,7 +1,7 @@
 param(
     [string]$FlexSdk = "$env:USERPROFILE\SDKs\flex416",
     [string]$PlayerGlobal = "$env:USERPROFILE\SDKs\playerglobal32_0.swc",
-    [string]$Java = "$env:USERPROFILE\SDKs\jre8\jdk8u504-b01-jre\bin\java.exe",
+    [string]$Java = "D:\path\jre8\bin\java.exe",
     [string]$Output = "$PSScriptRoot\dist\hook.swf"
 )
 

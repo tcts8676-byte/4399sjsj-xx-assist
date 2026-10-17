@@ -70,7 +70,7 @@ package
                 _reportAt = now + 3000;
                 _stage.frameRate = _target;
                 showRate();
-                _log("[帧率] 进入游戏，已自动设为 60 FPS");
+                _log("[F10帧率] 进入游戏，已自动设为 60 FPS");
                 return;
             }
             enforceRate(e);
@@ -84,7 +84,7 @@ package
             if (_reportAt >= 0 && now >= _reportAt)
             {
                 _reportAt = -1;
-                _log("[帧率采样] target=" + _target + " stage=" + _stage.frameRate
+                _log("[F10帧率采样] target=" + _target + " stage=" + _stage.frameRate
                     + " actual=" + _actual.toFixed(1));
             }
         }
@@ -103,7 +103,7 @@ package
             _actual = -1;
             _reportAt = _since + 3000;
             showRate();
-            _log("[帧率切换] target=" + _target);
+            _log("[F10帧率切换] target=" + _target);
         }
 
         private function onKeyUp(e:KeyboardEvent):void
@@ -121,6 +121,11 @@ package
             _frames = 0;
             _since = getTimer();
             _actual = -1;
+        }
+
+        public function refresh():void
+        {
+            if (_enabled) showRate();
         }
 
         private function showRate():void

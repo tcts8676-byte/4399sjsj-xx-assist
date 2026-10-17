@@ -109,12 +109,14 @@ package
         private var _mapPrev:Boolean = false;
 
         private var _statusChanged:Function;
+        private var _log:Function;
 
-        public function mythkF5(stage:Stage, statusChanged:Function = null)
+        public function mythkF5(stage:Stage, statusChanged:Function = null, log:Function = null)
         {
             super();
             _stage = stage;
             _statusChanged = statusChanged;
+            _log = log;
             _t0 = getTimer();
         }
 
@@ -1657,6 +1659,7 @@ package
         // ===== 基础设施 =====
         private function logLine(msg:String):void
         {
+            if (_log != null) { _log("[F5魂器] " + msg); return; }
             var ts:String = _t0 < 0 ? "" : ((getTimer() - _t0) / 1000).toFixed(1) + "s ";
             postLog(ts + "[魂捕捉] " + msg + "\n");
         }

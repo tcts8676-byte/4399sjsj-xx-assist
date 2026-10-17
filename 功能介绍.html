@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>麦芽糖登录器 · 功能介绍</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2431; --line:#30363d;
+    --fg:#e6edf3; --muted:#9da7b3; --accent:#4da3ff; --accent2:#7ee787;
+    --warn:#f0b429; --danger:#ff7b72; --code:#0b0f14;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:15px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{display:flex;align-items:flex-start;gap:24px;max-width:1360px;margin:0 auto;padding:24px}
+  nav{position:sticky;top:16px;flex:0 0 250px;background:var(--panel);border:1px solid var(--line);
+      border-radius:10px;padding:14px 16px;max-height:calc(100vh - 32px);overflow:auto}
+  nav h3{margin:0 0 8px;font-size:13px;color:var(--muted);letter-spacing:.08em}
+  nav a{display:block;padding:4px 6px;border-radius:6px;font-size:13.5px;color:var(--fg)}
+  nav a:hover{background:var(--panel2);text-decoration:none}
+  nav .sub{padding-left:16px;color:var(--muted);font-size:13px}
+  main{flex:1;min-width:0}
+  header.hero{background:linear-gradient(135deg,#16283f,#101822);border:1px solid var(--line);
+      border-radius:12px;padding:26px 28px;margin-bottom:24px}
+  header.hero h1{margin:0 0 6px;font-size:27px}
+  header.hero p{margin:6px 0 0;color:var(--muted)}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+          padding:22px 26px;margin-bottom:22px}
+  h2{font-size:21px;margin:0 0 14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+  h3{font-size:17px;margin:24px 0 8px;color:#cfe4ff}
+  h4{font-size:15px;margin:18px 0 6px;color:#b7d6ff}
+  p{margin:8px 0}
+  ul,ol{margin:8px 0;padding-left:22px}
+  li{margin:4px 0}
+  code{background:var(--code);border:1px solid var(--line);border-radius:5px;
+       padding:1px 6px;font-family:Consolas,Monaco,monospace;font-size:13px}
+  pre{background:var(--code);border:1px solid var(--line);border-radius:8px;padding:14px 16px;
+      overflow:auto;font-family:Consolas,Monaco,monospace;font-size:13px;line-height:1.6}
+  table{border-collapse:collapse;width:100%;margin:12px 0;font-size:14px}
+  th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);color:#cfe4ff;font-weight:600}
+  tr:nth-child(even) td{background:rgba(255,255,255,.018)}
+  .tag{display:inline-block;padding:1px 8px;border-radius:20px;font-size:12px;
+       border:1px solid var(--line);background:var(--panel2);color:var(--muted);margin-right:6px}
+  .tag.key{border-color:#2b5c92;color:#8fc2ff}
+  .tag.ai{border-color:#2f6b45;color:#7ee787}
+  .tag.warn{border-color:#7a5b17;color:var(--warn)}
+  .box{border-left:3px solid var(--accent);background:var(--panel2);padding:10px 14px;
+       border-radius:0 8px 8px 0;margin:12px 0}
+  .box.warn{border-left-color:var(--warn)}
+  .box.ok{border-left-color:var(--accent2)}
+  .box.danger{border-left-color:var(--danger)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:12px 0}
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .card h4{margin-top:0}
+  .muted{color:var(--muted)}
+  .kbd{display:inline-block;min-width:44px;text-align:center;background:#232b36;border:1px solid #3c4553;
+       border-bottom-width:3px;border-radius:6px;padding:2px 8px;font-family:Consolas,monospace;
+       font-size:13px;color:#e6edf3}
+  footer{text-align:center;color:var(--muted);font-size:13px;padding:20px 0 40px}
+  @media (max-width:980px){ .wrap{flex-direction:column} nav{position:static;width:100%;flex:none} }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav>
+  <h3>目录</h3>
+  <a href="#top">顶部</a>
+  <a href="#launcher">一、麦芽糖登录器</a>
+  <a href="#env" class="sub">环境与目录</a>
+  <a href="#build" class="sub">构建 / 运行 / 冒烟</a>
+  <a href="#impl" class="sub">实现要点</a>
+  <a href="#hook">二、游戏内 Hook 脚本</a>
+  <a href="#hook-how" class="sub">注入原理与更新</a>
+  <a href="#hook-files" class="sub">源码文件结构</a>
+  <a href="#keys">三、快捷键总览</a>
+  <a href="#scripts">四、脚本功能详解</a>
+  <a href="#f1" class="sub">F1 城池征战</a>
+  <a href="#f2" class="sub">F2 天命兽剧情</a>
+  <a href="#f3" class="sub">F3 刷日常本</a>
+  <a href="#f4" class="sub">F4 星魂石</a>
+  <a href="#f11" class="sub">F11 AI辅助 ★</a>
+  <a href="#f5" class="sub">F5 魂器捕捉</a>
+  <a href="#f6" class="sub">F6 校场PK</a>
+  <a href="#f7" class="sub">Ctrl+F7 过关斩将</a>
+  <a href="#f9" class="sub">F9 采集上报</a>
+  <a href="#f10" class="sub">F10 帧率 / F12 帮助</a>
+  <a href="#farm">五、统一战斗核心 FarmFight</a>
+  <a href="#ai">六、AI 托管系统</a>
+  <a href="#log">七、日志与排查</a>
+  <a href="#faq">八、常见问题</a>
+</nav>
+
+<main>
+<header class="hero" id="top">
+  <h1>麦芽糖登录器 · 功能介绍</h1>
+  <p>4399《神将世界》Windows 登录启动器 + 游戏内自动化脚本框架（Hook）+ 本地 AI 托管战斗系统</p>
+  <p class="muted">本文档按「登录器 → 脚本框架 → 快捷键 → 每个脚本 → 战斗核心 → AI系统 → 日志排查」的顺序，尽量覆盖所有细节。</p>
+</header>
+
+<!-- ============================ 一、登录器 ============================ -->
+<section id="launcher">
+<h2>一、麦芽糖登录器</h2>
+
+<p><strong>麦芽糖登录器</strong>是一个仅支持 <strong>Windows</strong>（32 位 / ia32）的桌面启动器，
+用来登录并运行 4399《神将世界》。它不是浏览器插件，而是一个独立的 Electron 程序，
+自带能跑 Flash 的旧内核和真实的 Adobe Flash PPAPI 插件，所以现在主流浏览器早已不支持 Flash
+也不影响它。</p>
+
+<div class="grid">
+  <div class="card"><h4>内核</h4><p>Electron 11.5.0 = Chromium 87.0.4280.141，这是最后一个原生支持 Flash 的 Chromium。</p></div>
+  <div class="card"><h4>Flash</h4><p>Adobe Flash Player <strong>34.0.0.380</strong>（PPAPI / <code>pepflashplayer.dll</code>，ia32，签名有效），随安装包分发。</p></div>
+  <div class="card"><h4>登录</h4><p>4399 ptlogin HTTP + AES 流程，登录后把 Cookie 注入会话再进游戏。</p></div>
+  <div class="card"><h4>多开</h4><p>菜单「文件 → 新开登录（多开）」或 <span class="kbd">Ctrl</span>+<span class="kbd">N</span>，可同时开多个游戏窗。</p></div>
+</div>
+
+<h3 id="env">1.1 环境要求</h3>
+<ul>
+  <li>Windows 10 及以上，x64 系统（登录器本身 32 位）。</li>
+  <li>开发/打包需要 <strong>Node.js 16+</strong>（仓库用 Node 20 / npm 10 验证）。</li>
+  <li>npm 已通过 <code>.npmrc</code> 固定 <code>arch=ia32</code>，<strong>不要删</strong>，必须和 Flash 插件同架构。</li>
+  <li>编译游戏内脚本（Hook）需要 Apache Flex SDK（<code>mxmlc</code>）、<code>playerglobal32_0.swc</code>、JRE8，默认路径
+      <code>%USERPROFILE%\SDKs\flex416</code>、<code>%USERPROFILE%\SDKs\playerglobal32_0.swc</code>、<code>D:\path\jre8</code>。</li>
+  <li>AI 托管/采集训练需要 Python（<code>maiyatang-ai/requirements.txt</code>）。</li>
+</ul>
+
+<h3>1.2 目录结构</h3>
+<table>
+<tr><th>路径</th><th>说明</th></tr>
+<tr><td><code>ElectronHost/</code></td><td><strong>主实现</strong>：Electron 11 + 真实 PPAPI Flash 插件；游戏窗口、代理、脚本都在这里。</td></tr>
+<tr><td><code>ElectronHost/src/</code></td><td>主进程源码：<code>main.js</code>（窗口/菜单）、<code>game-window.js</code>、<code>swf-proxy.js</code>（把游戏页代理到本地以便注入 hook.swf）、<code>login-service.js</code>、<code>accounts.js</code>、<code>local-learning.js</code>（启动本地 AI 服务）、<code>pk-ai-bridge.js</code> 等。</td></tr>
+<tr><td><code>ElectronHost/src/hook/</code></td><td><strong>游戏内脚本框架源码（ActionScript 3）</strong>，见第二章。</td></tr>
+<tr><td><code>launcher.ps1</code></td><td>启动入口（优先打包版，其次开发树）。</td></tr>
+<tr><td><code>build.ps1</code> / <code>build.bat</code></td><td>打包入口（根目录，含前置检查与产物校验）。</td></tr>
+<tr><td><code>icon.ico</code> / <code>icon.jpg</code></td><td>应用图标。</td></tr>
+<tr><td><code>ElectronHost/build/</code></td><td>打包产物目录。</td></tr>
+</table>
+
+<h3>1.3 账号存储位置</h3>
+<p>账号列表（明文）统一存放在 C 盘 AppData，<strong>不在应用目录下</strong>：</p>
+<ul>
+  <li><code>%APPDATA%\麦芽糖登录器\accounts.json</code> —— 运行期唯一存储，登录窗的增删改、▲▼排序都读写这里。</li>
+  <li><code>%APPDATA%\麦芽糖登录器\</code> 同目录还放各账号的 Cookie / 缓存（<code>Partitions\</code>、<code>Cache\</code> 等）。</li>
+  <li>应用目录下的旧明文种子已删除；升级时若 AppData 还没有账号文件而应用目录还留着旧种子，
+      <code>src/accounts.js</code> 会自动复制过去（一次性迁移）。</li>
+</ul>
+
+<h3 id="build">1.4 构建与运行</h3>
+<pre># 仓库根目录（推荐，带前置检查和产物校验）
+.\build.ps1                 # 产物 -&gt; ElectronHost\build\
+.\build.ps1 -SkipHook       # 跳过 Hook.as 编译，复用已有的 hook.swf
+.\build.bat                 # 双击版，日志留在窗口里
+
+# 或者进入 ElectronHost
+cd ElectronHost
+npm install                 # .npmrc 固定 arch=ia32，勿删
+.\build.ps1                 # 等价于 npm run dist
+npm start                   # 直接以开发树运行</pre>
+<p>打包产物：</p>
+<ul>
+  <li><code>ElectronHost\build\麦芽糖登录器-win32-ia32\麦芽糖登录器.exe</code></li>
+  <li><code>ElectronHost\build\麦芽糖登录器-Chromium87-Windows.zip</code>（仓库根目录也有同名 zip）</li>
+</ul>
+
+<h4>冒烟测试</h4>
+<pre>npm run smoke          # 加载游戏页 32 秒后截图 -&gt; %TEMP%\maiyatang_smoke.png
+npm run login-smoke    # 真实账号端到端：ptlogin-&gt;cookie-&gt;进服-&gt;点「开始」-&gt;截图
+                       #   用的是账号列表第一个账号，新机器要先在登录器里加账号</pre>
+<p>探针日志在 <code>%TEMP%\sjsj_win_&lt;uid&gt;_&lt;n&gt;.log</code>（<code>probe[top]</code> / <code>probe[game]</code> / <code>probe[live]</code>，
+<code>alive:true</code> 表示 SWF 的 <code>GetLogoutTip</code> 已注册、ExternalInterface 正常）；
+菜单「帮助 → 查看日志目录」可直接打开该目录。</p>
+
+<h3 id="impl">1.5 实现要点（排错时最有用的部分）</h3>
+<table>
+<tr><th>模块</th><th>要点</th></tr>
+<tr><td>游戏加载</td><td><code>game.html</code> 包在 <code>data:</code> 全屏 iframe 中（SWF 要求 <code>self != top</code>）；探针由 <code>game-preload.js</code> 注入各 frame。</td></tr>
+<tr><td>本地代理</td><td><code>swf-proxy.js</code> 把游戏页代理到本地，用来改写 embed 注入 <code>hook.swf</code>，并提供
+  <code>/www_sjsj/myt/hook-log</code>（脚本日志落盘）、<code>pathfind</code>、<code>pk-ai</code> 等同源接口，避免 Flash 跨域限制。</td></tr>
+<tr><td>验证码</td><td>4399 风控要求验证码时，登录窗弹出验证码对话框（图片取自 <code>captcha.do</code>，保留会话 cookie），
+  手动输入后带 <code>sessionId</code>+<code>inputCaptcha</code> 重试，支持「换一张」。</td></tr>
+<tr><td>Cookie</td><td>ptlogin 验证通过后用 <code>ses.cookies.set</code> 注入，再跳转 check URL 进游戏。</td></tr>
+<tr><td>窗口</td><td>游戏窗内容区固定 1000×560，右下角逐窗级联；登录窗置顶；标题 <code>麦芽糖 [备注]</code>。</td></tr>
+<tr><td>退出</td><td>忽略游戏内 <code>onbeforeunload</code> 阻止关闭；退出只由「登录窗关闭且无游戏窗」或菜单退出决定。</td></tr>
+<tr><td>托盘</td><td>可缩到托盘；<code>window-all-closed</code> 不直接退出。</td></tr>
+</table>
+</section>
+
+<!-- ============================ 二、Hook ============================ -->
+<section id="hook">
+<h2>二、游戏内 Hook 脚本框架</h2>
+
+<p>登录器在加载游戏页时会把 <code>ElectronHost\src\hook\dist\hook.swf</code> 注入进去。这个 SWF 会：</p>
+<ol>
+  <li>自己下载原始 <code>Loading_*.swf</code>，解析字节后挂到同一个 <code>ApplicationDomain</code> 里（这样脚本能直接拿到游戏内部的类）；</li>
+  <li>在舞台键盘事件上挂高优先级监听（捕获阶段、优先级 500），把 F1~F12 等按键拦截成脚本开关；</li>
+  <li>通过 <code>def("类全名")</code> 反射访问游戏内部模块（<code>data.GameData</code>、<code>control.KeyControl</code>、
+     <code>control.map.MapTransportControl</code> 等），实现读状态与按键；</li>
+  <li>把运行状态画成顶部的一条 HUD，并把所有日志 POST 到 <code>/www_sjsj/myt/hook-log</code> 落盘。</li>
+</ol>
+
+<div class="box">
+<strong>注意：</strong>脚本是打进 <code>dist\hook.swf</code> 的，<strong>改完源码必须重新 <code>build.ps1</code>，
+并且重新刷新游戏页面</strong>（代理每次请求都从磁盘读 swf，但已加载的页面不会自己换 SWF）。
+<strong>永远不要重启游戏进程去“让它生效”，刷新页面即可。</strong>
+</div>
+
+<h3 id="hook-how">2.1 怎么改代码并生效</h3>
+<pre>cd ElectronHost\src\hook
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1   # 生成 dist\hook.swf
+node ..\..\tools\test-hook.js                                     # 15 项代理/改写测试
+# 然后在登录器里刷新游戏页面（或重开一个游戏窗）</pre>
+
+<h3 id="hook-files">2.2 源码文件结构</h3>
+<p><code>Hook.as</code> 现在<strong>只负责按键触发和装配</strong>，其余每个功能都拆成一个独立脚本，
+用 <code>include</code> 在编译期内联进同一个 <code>Hook</code> 类（成员互不重名即可互相调用）：</p>
+
+<table>
+<tr><th>文件</th><th>职责</th></tr>
+<tr><td><code>Hook.as</code></td><td>入口：构造、挂键盘监听、<code>onKeyDown/onKeyUp/isScriptKey/stopOtherScripts/ensureX/farm</code>、全部 include。</td></tr>
+<tr><td><code>farm/Support.as</code></td><td>基础设施：<code>logLine/postLog/def/makeText/fpsExtraText</code>。</td></tr>
+<tr><td><code>farm/BootLoader.as</code></td><td>下载并加载游戏本体 Loading.swf。</td></tr>
+<tr><td><code>farm/HudPanel.as</code></td><td>F12 帮助面板、顶部运行状态条 HUD、面板拖拽。</td></tr>
+<tr><td><code>farm/ProtoBridge.as</code></td><td><code>hookProto()</code>：把回调包装进 <code>signal.NetData</code> 协议分发表。</td></tr>
+<tr><td><code>farm/AIBattle.as</code></td><td><strong>F11 AI 托管</strong>：100ms 战斗节拍、AI/本地接管仲裁、只读战斗快照、本地 TCP 通道。</td></tr>
+<tr><td><code>farm/CampaignFarm.as</code></td><td><strong>F1 城池征战</strong>全部流程（含城池维护、升级、捐粮、修墙）。</td></tr>
+<tr><td><code>farm/TianMingFarm.as</code></td><td><strong>F2 天命兽剧情副本 / F4 星魂石</strong>全部流程（含 GP 升级武魂、活力、评价抽牌）。</td></tr>
+<tr><td><code>farm/DailyFarm.as</code></td><td><strong>F3 刷日常本</strong>全部流程（副本扫描、次数、进出本、奖励），战斗模式由 F11 统一选择。</td></tr>
+<tr><td><code>farm/ManualCapture.as</code></td><td><strong>F9</strong> 只读采集上报（键盘/鼠标/状态快照，本地可靠队列）。</td></tr>
+<tr><td><code>farm/ConquerProbe.as</code></td><td><strong>Ctrl+F7</strong> 过关斩将只读探查。</td></tr>
+<tr><td><code>FarmFight.as</code></td><td><strong>独立类</strong>：F1/F2/F3/F4 共用的离线刷图战斗核心（第五章）。</td></tr>
+<tr><td><code>BattleTargets.as</code></td><td>目标枚举：敌营怪物 / 敌对玩家 / 中立可打烂障碍，按距离排序。</td></tr>
+<tr><td><code>DailyCombatRules.as</code></td><td>战斗规则：技能长按/瞬发时长、次数上限计算等。</td></tr>
+<tr><td><code>DailyCombatControl.as</code></td><td>老的 I 技能控制（仍用于状态展示与脱困兜底）。</td></tr>
+<tr><td><code>DungeonScan.as</code> / <code>DungeonScanCache.as</code></td><td>日常副本列表扫描与缓存。</td></tr>
+<tr><td><code>StarSoulDungeon.as</code></td><td>星魂石（远航）副本信息读取。</td></tr>
+<tr><td><code>FrameRateControl.as</code></td><td>F10 帧率切换与采样。</td></tr>
+<tr><td><code>LocalBattleLink.as</code></td><td>连接本地 AI 服务 <code>127.0.0.1:8767</code> 的 TCP 客户端。</td></tr>
+<tr><td><code>mythkF5.as</code></td><td><strong>F5</strong> 魂器捕捉（独立类）。</td></tr>
+<tr><td><code>mythkF9.as</code></td><td><strong>F6</strong> 校场 PK 一键挂机（独立类）。</td></tr>
+<tr><td><code>build.ps1</code> / <code>build.sh</code></td><td>Windows / Linux-macOS 构建脚本。</td></tr>
+<tr><td><code>dist\hook.swf</code></td><td>编译产物，被代理直接提供给游戏页。</td></tr>
+</table>
+</section>
+
+<!-- ============================ 三、快捷键 ============================ -->
+<section id="keys">
+<h2>三、快捷键总览</h2>
+<p>按 <span class="kbd">F12</span> 会在游戏里弹出可拖拽的快捷键帮助面板（内容与下表一致）。</p>
+
+<table>
+<tr><th>按键</th><th>功能</th><th>说明</th></tr>
+<tr><td><span class="kbd">F1</span></td><td>城池征战</td><td>自动刷城池：找人、挑战、打本、结算、维护（升级/捐献/修墙），循环。</td></tr>
+<tr><td><span class="kbd">F2</span></td><td>天命兽剧情副本</td><td>自动进本打本、评价、抽牌、退出，按次数刷完一轮再来一轮。</td></tr>
+<tr><td><span class="kbd">F3</span></td><td>刷日常本</td><td>活动大厅 + 其他秘境 + 试炼塔，打完所有可用次数；默认离线战斗，F11 开启后使用 AI 托管。</td></tr>
+<tr><td><span class="kbd">F4</span></td><td>刷星魂石</td><td>循环「远航」指定剧情副本（渡口 / 远航昆仑丘 / 玄冥谷第 3 个），持续不断。</td></tr>
+<tr><td><span class="kbd">F5</span></td><td>魂器捕捉</td><td>同步灵力 → 打开捕捉面板 → 选魂进入 → 自动抓取 → 结算确认。</td></tr>
+<tr><td><span class="kbd">F6</span></td><td>校场 PK</td><td>自动进初级频道 → 建房/匹配 → 战斗 → 结算 → 离开 → 下一场。</td></tr>
+<tr><td><span class="kbd">F9</span></td><td>采集上报</td><td>只读记录你的手动操作（键盘/鼠标/战斗快照）并上报给本地知识库，用于训练 AI。</td></tr>
+<tr><td><span class="kbd">F10</span></td><td>帧率切换</td><td>30 → 60 → 120 → 180 循环，并打印实测帧率。</td></tr>
+<tr><td><span class="kbd">F11</span></td><td><strong>AI战斗托管（登录器操作）</strong></td><td><strong>默认关闭</strong>：F1/F2/F3/F4 使用离线战斗；连接成功开启后由 AI 托管。端口不可用会提示并关闭；FPS 栏后追加“已开启AI托管战斗”。</td></tr>
+<tr><td><span class="kbd">F12</span></td><td>快捷键帮助</td><td>显示/隐藏帮助面板（可拖拽）。</td></tr>
+<tr><td><span class="kbd">Ctrl</span>+<span class="kbd">F7</span></td><td>过关斩将探查</td><td>只读打印该玩法的配置、剩余次数、协议注册与当前场景（<strong>不进本、不改客户端</strong>）。</td></tr>
+</table>
+
+<div class="box">
+<strong>互斥规则：</strong>同一时间只跑一个脚本。按新脚本的键会自动先停掉别的脚本
+（<code>stopOtherScripts</code>）。<strong>F11 不会停任何脚本</strong>，它只切换“战斗由谁指挥”。
+</div>
+</section>
+
+<!-- ============================ 四、脚本详解 ============================ -->
+<section id="scripts">
+<h2>四、脚本功能详解</h2>
+
+<h3 id="f1">4.1 <span class="tag key">F1</span> 城池征战</h3>
+<p class="muted">源码：<code>farm/CampaignFarm.as</code></p>
+<p>自动完成城池攻防的整套循环，节拍 500ms。状态机：</p>
+<pre>ZC_OFF → ZC_PREP → ZC_REPAIR → ZC_SEARCH → ZC_CHALLENGE → ZC_FIGHT
+       → ZC_COOLDOWN → ZC_RETRY → ZC_MAINTAIN → 回到 SEARCH</pre>
+<ul>
+  <li><strong>准备</strong>：拉取城池全量数据（协议 30466），挂协议钩子（30509 匹配回包、30501 城池回包、
+      30481 修墙捐赠、30469 升级、30525 军营捐献）。</li>
+  <li><strong>修墙</strong>：城墙耐久低于阈值且石料够就自动捐赠维修。</li>
+  <li><strong>搜索 / 挑战</strong>：打开征战界面 → 发起挑战（<code>requestAccessToOnePass(117501)</code>）→ 进入副本。</li>
+  <li><strong>战斗</strong>：<code>zcCastSkills()</code> 每 500ms 喂给统一战斗核心 <code>FarmFight</code>
+      （或者由 AI 托管，见 F11）；扫不到目标时退回“全技能键快按一次”。</li>
+  <li><strong>结算</strong>：自动确认「获得战斗奖励」面板（找不到按钮时用 <code>windowClose + leaveInstance</code> 兜底）。</li>
+  <li><strong>维护</strong>：资源仓库满时进入 4 步维护——升级建筑 → 神军营捐献 → 修墙 → 最后兜底升产粮坊/采石场。</li>
+  <li><strong>超时保护</strong>：匹配 5 秒无回包会兜底点击「继续寻找」；各种异常只记日志并进入重试，不会卡死。</li>
+</ul>
+<p><strong>日志前缀</strong>：<code>[F1城池]</code>（状态/协议/维护）、<code>[F1战斗]</code>（战斗托管与目标）。</p>
+
+<h3 id="f2">4.2 <span class="tag key">F2</span> 天命兽剧情副本</h3>
+<p class="muted">源码：<code>farm/TianMingFarm.as</code></p>
+<p>自动刷天命兽剧情副本，节拍 500ms。状态机：</p>
+<pre>TM_OFF → TM_PREP → TM_MAP → TM_SELECT → TM_ENTER → TM_LOADING → TM_FIGHT
+       → TM_EVALUATE（评价） → TM_REWARD（抽牌） → TM_EXIT → 回到 TM_SELECT
+       └ 另有 TM_GP（GP能量升级武魂）、TM_RETRY、TM_CLOSE_POPUP</pre>
+<ul>
+  <li><strong>准备</strong>：检查体力/能量（<code>TM_VIT_MIN</code> 阈值），能量满时自动走 GP 升级流程；
+      体力不足会尝试用活力果。</li>
+  <li><strong>开图 / 选本</strong>：打开天命兽地图 → 从 <code>adventureList</code> / 图点按钮发现剧情副本列表 →
+      按索引选择下一个（读不到就用兜底列表）。</li>
+  <li><strong>进本</strong>：<code>requestAccessToOnePass</code> → <code>requestEnterPass</code>，失败自动重试。</li>
+  <li><strong>战斗</strong>：<code>tmSkillTick()</code> 每 500ms 喂给 <code>FarmFight</code>（或由 AI 托管）；
+      服务端推的 28724 传送门、793 切图都有独立处理。</li>
+  <li><strong>结算</strong>：检测评价面板 / 抽牌面板 → 自动点卡牌 → 退出副本（<code>leaveInstance</code>）。</li>
+  <li><strong>GP 升级</strong>：能量满时按优先级喂养备选武魂，满级后封印并从背包装备新武魂。</li>
+  <li><strong>死亡处理</strong>：自动使用复活币复活。</li>
+  <li><strong>弹窗</strong>：持续关闭断线重连 BasicPrompt、武魂解放等弹窗。</li>
+</ul>
+<p><strong>日志前缀</strong>：<code>[天命兽]</code>（流程）、<code>[F2战斗]</code>（托管）、<code>[星魂石]</code>（F4 启动信息）。</p>
+
+<h3 id="f3">4.3 <span class="tag key">F3</span> 刷日常本</h3>
+<p class="muted">源码：<code>farm/DailyFarm.as</code></p>
+<p>把「活动大厅 + 其他秘境 + 试炼塔第 1/2/3/5 项」全部可用次数打完。节拍：流程 500ms，
+战斗驱动 100ms。</p>
+<ul>
+  <li><strong>副本发现</strong>：<code>DungeonScan.jobs()</code> 扫描 <code>AdventureModel</code>，结果缓存在
+      <code>DungeonScanCache</code>（下一轮直接复用，日志写「复用缓存副本列表」）。</li>
+  <li><strong>次数控制</strong>：读 <code>g_passKeyBox</code> / <code>g_limitGroupBox</code> /
+      <code>g_comPassList</code>，按 VIP、GP 加成、假日加成算出真实上限；
+      每个副本的 <code>used/max</code> 都会打印成 <code>[日常次数]</code>。</li>
+  <li><strong>进本</strong>：检查开放时间、等级、GP 资格、活力、客户端进入条件，不满足就打印跳过原因。</li>
+  <li><strong>战斗</strong>：见「F11 / FarmFight」——四个副本脚本共用同一套战斗指挥。</li>
+  <li><strong>结算</strong>：读协议回包判断过关/失败，处理奖励面板、评价面板，退出房间。</li>
+  <li><strong>脱困</strong>：<code>dailyAntiStuck</code> 位置卡住超过 1.5 秒会按攻击键脱困（2 秒内不重复）。</li>
+  <li><strong>异常</strong>：战斗/结算/退出阶段的非致命异常不终止整轮，会跳过当前副本继续下一个。</li>
+</ul>
+<table>
+<tr><th>F11 状态</th><th>F3 战斗模式（同样适用于 F1/F2/F4）</th></tr>
+<tr><td><strong>关闭（默认）</strong></td><td>离线战斗托管，由 <code>FarmFight</code> 控制。</td></tr>
+<tr><td><strong>开启</strong></td><td>本地 AI 战斗托管。F3 只启动/停止日常流程，不自动打开 AI；进本、奖励、结算流程由日常脚本负责。</td></tr>
+</table>
+<p><strong>日志前缀</strong>：<code>[日常阶段] [日常进本] [日常次数] [日常发现] [日常扫描] [日常副本结束] [日常奖励]
+[日常评价] [日常回包] [日常钩子] [日常请求] [日常弹窗] [日常脱困] [日常心跳] [日常汇总] [日常停止]
+[F3战斗] [F3传送门] [F3异常]</code></p>
+
+<h3 id="f4">4.4 <span class="tag key">F4</span> 刷星魂石</h3>
+<p class="muted">源码：<code>farm/TianMingFarm.as</code>（复用 F2 状态机，<code>toggleTM(true)</code>）</p>
+<ul>
+  <li>只循环远航系的一个指定剧情副本（渡口 / 远航昆仑丘 / 玄冥谷第 3 个，争夺元神下）。</li>
+  <li><strong>持续循环</strong>：不按“次数打完就停”，而是无限刷（HUD 显示「持续循环」）。</li>
+  <li>战斗同样交给 <code>FarmFight</code> 或 F11 的 AI。</li>
+  <li>与 F2 共用所有结算/退出/弹窗处理。</li>
+</ul>
+<p><strong>日志前缀</strong>：同 F2，启动行带 <code>[星魂石]</code>。</p>
+
+<h3 id="f11">4.5 <span class="tag ai">F11</span> AI战斗托管（登录器操作）★</h3>
+<p class="muted">源码：<code>farm/AIBattle.as</code></p>
+<p><strong>F11 是这四个副本脚本（F1 / F2 / F3 / F4）战斗模式的总开关，四个按键的战斗模式完全一致：</strong></p>
+<table>
+<tr><th>F11 状态</th><th>F1 / F2 / F3 / F4 的战斗由谁指挥</th><th>行为</th></tr>
+<tr><td><strong>开启</strong></td><td>本地 AI（Python 模型，TCP <code>127.0.0.1:8767</code>）</td>
+    <td>每 100ms 发一次只读战斗快照（玩家、怪物/障碍、技能 CD、41×41 碰撞网格、附近弹道），
+    模型回一个动作 <code>&lt;action dx dy slot hold lease/&gt;</code>，脚本按租约按下/松开移动与技能键。</td></tr>
+<tr><td><strong>关闭</strong></td><td>本地离线规则核心 <code>FarmFight</code></td>
+    <td>CD 好 → 贴近目标按 I（需要长按的长按，否则瞬发）；CD 中 → 保持约 1/3 屏距离走位躲避；
+    被围 → 找安全位；没怪有门 → 直接过图。</td></tr>
+</table>
+
+<div class="box ok">
+<strong>默认关闭，连接成功才开启：</strong>手动按 F11 后先检查 <code>127.0.0.1:8767</code>（最长约 3.5 秒），检查期间继续离线战斗。
+连接失败或运行中连接断开时，关闭 AI 开关，在 FPS 栏提示 8 秒并记录日志；需要再次手动按 F11 才会重新开启。<br>
+开启成功后，FPS 显示栏后追加<strong>“已开启AI托管战斗”</strong>，关闭时移除。
+只剩传送门或服务端 28724 推门时，由本地逻辑推进副本，不改变 F11 开关。
+</div>
+
+<h4>接管 / 让位的细节</h4>
+<ul>
+  <li><code>aiOwnsCombat()</code> = 开了 AI <strong>且</strong> 有副本在战斗阶段 <strong>且</strong> TCP 已连
+      <strong>且</strong> 有怪可打 <strong>且</strong> 不是“必须马上走门”。</li>
+  <li>AI 接管时 <code>aiStandby()</code> 会把本地的方向键、I/J 键<strong>全部松开</strong>，避免两套逻辑抢按键；
+      <code>FarmFight</code> 进入 <code>standby</code>（显示「AI托管战斗」）。</li>
+  <li>AI 停手 / 换场 / 结算时 <code>battleAIReset()</code> 立刻松键并取消未完成的请求。</li>
+  <li>每开一个副本脚本都会 <code>aiNewSession()</code> 换一个<strong>场次号</strong>，
+      回包里的场次/纪元对不上就直接丢弃，防止上一场的动作在下一场生效。</li>
+  <li>AI 只在<strong>有战斗脚本在跑</strong>时工作；脚本停了它也停。</li>
+</ul>
+
+<h4>相关日志</h4>
+<pre>[AI托管] 用户按 F11；正在检查 127.0.0.1:8767，连接成功后开启
+[AI托管] 已开启AI托管战斗；F1/F2/F3/F4 共用本地TCP 127.0.0.1:8767
+[本地AI] 新战斗场次 session=...
+[本地AI] 已接管战斗 地图=... 武魂=... 场次=... 纪元=...
+[本地AI] python:cast:3 slot=3 move=0,1 hold=260 lease=350
+[AI托管] AI端口127.0.0.1:8767不可用，已关闭AI托管战斗；...
+[刷图核心] 本地离线让位 → AI托管战斗</pre>
+
+<h3 id="f5">4.6 <span class="tag key">F5</span> 魂器捕捉</h3>
+<p class="muted">源码：<code>mythkF5.as</code>（独立类）</p>
+<pre>ST_SYNC(1128 同步灵力) → ST_OPEN(打开捕捉面板) → ST_SELECT(选魂并进入)
+→ ST_WAITMAP(等 1131 回包开图) → ST_PLAY(地图内自动抓取) → ST_EVAL(结算确认) → 循环</pre>
+<ul>
+  <li>节拍 50ms，面板扫描 250ms；带同步等待与失败重试。</li>
+  <li>所有日志前缀 <code>[F5魂器]</code>（带秒级时间戳）。</li>
+  <li>按 F5 再按一次即停止；切换到别的脚本会自动停掉它。</li>
+</ul>
+
+<h3 id="f6">4.7 <span class="tag key">F6</span> 校场 PK</h3>
+<p class="muted">源码：<code>mythkF9.as</code>（独立类）</p>
+<ul>
+  <li>自动进入校场 1V1 初级频道（房间类型固定），找不到频道就等待。</li>
+  <li>大厅阶段：建房 / 匹配 → 等待房主开始 → 进入战斗；每一步都有超时兜底（建房超时、匹配超时会重新开始）。</li>
+  <li>战斗阶段：找最近敌人 → 进射程 → 朝向 → 释放技能（技能键轮转） → J 普攻 4 连 → 循环；
+      已阵亡时等待结算。</li>
+  <li>结算：评价面板自动关闭；离场用 <code>CompeteModule.requestLeave()</code>(28711)，
+      失败退回 <code>RoomControl.requestLeaveRoom()</code>(28684)，最多重试 6 次。</li>
+  <li>空闲保护：20 秒没目标、45 秒死亡都会主动离开回大厅；一直失败则直接停止。</li>
+  <li>窗口失焦（<code>DEACTIVATE</code>）会自动停止，避免后台乱按。</li>
+  <li>日志前缀 <code>[F6校场]</code>：状态切换全打，战斗中的高频状态最多 5 秒打一条。</li>
+</ul>
+
+<h3 id="f7">4.8 <span class="tag key">Ctrl+F7</span> 过关斩将探查</h3>
+<p class="muted">源码：<code>farm/ConquerProbe.as</code></p>
+<ul>
+  <li><strong>只读</strong>：只打印信息，不进本、不改客户端数据。</li>
+  <li>打印内容：当前 mapID/scene、是否在玩法内、玩法类型、配置是否就绪、conquerLevel、完成状态；
+      副本 900001 的剩余/已用/isPass；三种 type 的第 1 关 passID / sceneId / bossId / bossName / soulID；
+      以及 5424、5427、5430、5433、5434、5435、5436、5442、5444 这些协议是否已注册。</li>
+  <li>开启后每 5 秒打一次心跳，HUD 会显示「Ctrl+F7 过关斩将探查中（见日志）」。</li>
+  <li>日志前缀 <code>[过关斩将]</code>。</li>
+</ul>
+
+<h3 id="f9">4.9 <span class="tag key">F9</span> 采集上报（训练 AI 的数据来源）</h3>
+<p class="muted">源码：<code>farm/ManualCapture.as</code></p>
+<ul>
+  <li><strong>只读观察</strong>：只监听真实舞台键盘/鼠标事件，绝不调用任何作战、移动、奖励处理函数。</li>
+  <li>进入战斗后按 250ms 采样：玩家状态 + 怪物/障碍 + 技能 CD + 碰撞网格 + 弹道（与 AI 收到的是同一份快照格式）。</li>
+  <li>记录你按下的键（<code>down/up</code> 边沿，长按重复不算新动作）、鼠标点击的 UI 路径。</li>
+  <li>本地可靠队列：最多缓冲 120 条，超了丢最老的 sample；上传失败按相同 session+seq 重试（服务端去重）。</li>
+  <li>任何自动脚本（F1~F6）运行时会<strong>自动暂停采集</strong>，停了再自动恢复。</li>
+  <li>日志前缀 <code>[F9采集]</code> / <code>[后台学习]</code>。</li>
+</ul>
+
+<h3 id="f10">4.10 <span class="tag key">F10</span> 帧率切换 · <span class="tag key">F12</span> 帮助</h3>
+<ul>
+  <li><strong>F10</strong>：<code>FrameRateControl</code> 在进游戏时自动设 60 FPS，按 F10 在
+      30 → 60 → 120 → 180 之间循环，并打印实测帧率采样。日志前缀 <code>[F10帧率]</code>。</li>
+  <li><strong>F12</strong>：显示/隐藏快捷键帮助面板，面板可拖拽，1 秒刷新一次保持在最上层。</li>
+</ul>
+</section>
+
+<!-- ============================ 五、FarmFight ============================ -->
+<section id="farm">
+<h2>五、统一战斗核心 FarmFight</h2>
+<p class="muted">源码：<code>FarmFight.as</code>（独立类，F1/F2/F3/F4 共用）</p>
+
+<p>四个副本脚本过去各有一套“怎么打”的逻辑，现在<strong>全部合并成一个核心</strong>，
+它有三路互相独立的<strong>异步感知</strong>和一个<strong>单一优先级仲裁器</strong>：</p>
+
+<table>
+<tr><th>感知</th><th>节拍</th><th>内容</th></tr>
+<tr><td>怪物位置</td><td>80ms</td><td>从阵营地图枚举敌对怪物/玩家 + 中立可打烂障碍，算最近目标、视野内数量、是否受威胁</td></tr>
+<tr><td>技能 CD</td><td>40ms</td><td>I 技能是否冷却好、资源够不够、是否正在持续施放、什么时候该松手</td></tr>
+<tr><td>传送门</td><td>200ms</td><td>读 <code>MapTransportControl</code> 坐标，过滤隐藏门</td></tr>
+</table>
+
+<p><strong>每一拍只挑一个动作</strong>，优先级固定：</p>
+<pre>释放技能  &gt;  传送门  &gt;  攻击怪物  &gt;  躲避攻击  &gt;  跟踪怪物</pre>
+
+<table>
+<tr><th>动作</th><th>触发条件</th><th>行为</th></tr>
+<tr><td><strong>释放技能</strong></td><td>I 技能 CD 好且资源够</td><td>先贴到射程内，再按 I：
+  <code>DailyCombatRules.holdTime()</code> 返回 <code>-1</code> → 长按到引擎自动松手；
+  <code>&gt;250ms</code> → 按给定时长长按；否则 <strong>130ms 瞬发</strong>。</td></tr>
+<tr><td><strong>传送门</strong></td><td>服务端推的门（最高优先，可打断蓄力）；或场上没怪了</td><td>直接走门过图。</td></tr>
+<tr><td><strong>攻击怪物</strong></td><td>目标还没进射程</td><td>朝目标移动，靠近后转“释放技能”。</td></tr>
+<tr><td><strong>躲避攻击</strong></td><td>技能 CD 中 / 被弹道瞄准</td><td>不贴脸，保持<strong>约 1/3 屏</strong>（<code>stageWidth/3</code>，夹在 130~470px）距离带，
+  上下摆动，并优先横向闪避敌方弹道。</td></tr>
+<tr><td><strong>找安全位</strong></td><td>视野内怪物 ≥ 4 或受威胁</td><td>8 个方向里挑敌人势能最低且<strong>可走</strong>的点（用 <code>MapGridControl</code> 校验），
+  450ms 内不中途改向，避免被连招致死。</td></tr>
+<tr><td><strong>跟踪怪物</strong></td><td>目标超过约 0.6 屏</td><td>朝目标长距离移动。</td></tr>
+</table>
+
+<ul>
+  <li><strong>键位只有一个输出口</strong> <code>move()</code>，先用 <code>MapGridControl.checkCanMove</code> 校验；
+      走不动就松手，把挡路的障碍当成目标打掉。</li>
+  <li><strong>自驱动</strong>：核心自己有 50ms 定时器，靠各脚本每 ≤500ms <code>kick()</code> 续命；
+      <strong>1.2 秒没人续命就自动松开所有按键停机</strong>（所以弹窗/结算期绝不会乱按键）。</li>
+  <li><strong>CD 期间默认不打 J 普攻</strong>（<code>useJDuringCD = false</code>，按你的要求 CD 就是走位躲避）；
+      需要提高击杀速度时可改成 <code>true</code>。</li>
+  <li>目标里<strong>包含不同阵营可打烂的障碍物</strong>，挡路就打烂。</li>
+  <li>每次动作切换或 5 秒都会打一条 <code>[刷图核心]</code> 日志；每次按 I 也会打（带技能 id、长按/瞬发、第几次）。</li>
+</ul>
+</section>
+
+<!-- ============================ 六、AI ============================ -->
+<section id="ai">
+<h2>六、AI 托管系统（F11 背后）</h2>
+<p class="muted">源码：<code>maiyatang-ai/</code>（Python） + <code>ElectronHost/src/local-learning.js</code>（启动器侧）</p>
+
+<div class="grid">
+  <div class="card">
+    <h4>怎么起来的</h4>
+    <p>登录器启动时 <code>local-learning.js</code> 会拉起一个<strong>只监听回环地址</strong>的本地服务；
+    已经在跑就复用（先探 <code>http://127.0.0.1:8766/health</code>）。</p>
+  </div>
+  <div class="card">
+    <h4>端口</h4>
+    <p><code>127.0.0.1:8767</code> —— 战斗 TCP（Flash 侧连它）<br>
+       <code>127.0.0.1:8766</code> —— 诊断 HTTP（健康检查、统计）</p>
+  </div>
+  <div class="card">
+    <h4>数据</h4>
+    <p><code>demonstrations.sqlite3</code> —— 采集到的示范；<br>
+       <code>policy.npz</code> —— 训练好的策略；<br>
+       <code>telemetry.jsonl</code> —— 遥测流水。</p>
+  </div>
+  <div class="card">
+    <h4>测试</h4>
+    <p><code>python -m unittest test_battle test_demonstrations test_socket_bridge
+       test_learning test_rollouts test_simulate</code> → <strong>38 项</strong>。</p>
+  </div>
+</div>
+
+<h4>一次 AI 托管的完整链路</h4>
+<pre>F11 开启
+  └─ Hook 每 100ms: aiTick() → aiOwnsCombat() 通过
+       └─ battleSnapshot(): 玩家 + 怪物/障碍 + 技能CD + 41×41 网格 + 附近弹道  （只读，不读屏幕）
+            └─ LocalBattleLink → TCP 127.0.0.1:8767 /act
+                 └─ Python 模型返回 &lt;action dx dy slot hold lease/&gt;
+                      └─ battleAIResult(): 校验场次/纪元/地图/武魂/超时 → 按下或松开移动键与技能键
+                           └─ 650ms 租约到期自动松手；ENTER_FRAME 帧循环负责超时清理</pre>
+
+<h4>安全边界</h4>
+<ul>
+  <li>只监听 <code>127.0.0.1</code>，不对外网开放。</li>
+  <li>Flash 与本地服务的所有请求都由代理转成<strong>同源</strong>（<code>/www_sjsj/myt/pk-ai</code> 等），
+      避免跨域；服务不可用时<strong>不会</strong>把对局数据发到游戏域名。</li>
+  <li>AI 每一步都要先过 <code>aiOwnsCombat()</code> 与一堆守卫（血量、加载中、房间、纪元、超时），
+      任何一个不满足就松手回退。</li>
+</ul>
+</section>
+
+<!-- ============================ 七、日志 ============================ -->
+<section id="log">
+<h2>七、日志与排查</h2>
+
+<h3>7.1 日志文件在哪</h3>
+<pre>ElectronHost\src\hook\dist\hook-log-&lt;端口&gt;.txt</pre>
+<ul>
+  <li>每次游戏会话一个文件（端口不同），<code>###CLEAR###</code> 表示新会话开始。</li>
+  <li>每行前面有<strong>秒级时间戳</strong>（相对 Hook 启动，如 <code>12.4s [F3战斗] …</code>）。</li>
+  <li>日志只写本地文件，<strong>不在页面上弹窗</strong>，也不会上报给游戏服务器。</li>
+  <li>启动器侧的探针日志另在 <code>%TEMP%\sjsj_win_*.log</code>；菜单「帮助 → 查看日志目录」可打开。</li>
+</ul>
+
+<h3>7.2 按前缀过滤（排查时最常用）</h3>
+<table>
+<tr><th>前缀</th><th>来源</th></tr>
+<tr><td><code>[按键]</code> / <code>[快捷键]</code></td><td>每个热键被按下的那一刻，以及“请先进入游戏”等提示</td></tr>
+<tr><td><code>[F1城池]</code> / <code>[F1战斗]</code></td><td>F1 城池征战的流程、协议回包、维护、战斗托管</td></tr>
+<tr><td><code>[天命兽]</code> / <code>[F2战斗]</code> / <code>[星魂石]</code></td><td>F2 / F4 的流程与战斗托管</td></tr>
+<tr><td><code>[日常*]</code> / <code>[F3战斗]</code> / <code>[F3传送门]</code> / <code>[F3异常]</code></td><td>F3 日常全流程</td></tr>
+<tr><td><code>[AI托管]</code> / <code>[本地AI]</code></td><td>F11 开关、接管/让位、TCP 状态、模型返回的每条动作</td></tr>
+<tr><td><code>[刷图核心]</code></td><td>FarmFight 的动作切换、每次按 I、让位、异常</td></tr>
+<tr><td><code>[F5魂器]</code></td><td>F5 魂器捕捉</td></tr>
+<tr><td><code>[F6校场]</code></td><td>F6 校场 PK（状态全打，战斗细节 5 秒一条）</td></tr>
+<tr><td><code>[F9采集]</code> / <code>[后台学习]</code></td><td>F9 采集上报</td></tr>
+<tr><td><code>[F10帧率*]</code></td><td>帧率切换与采样</td></tr>
+<tr><td><code>[过关斩将]</code></td><td>Ctrl+F7 探查</td></tr>
+<tr><td><code>[脚本提示]</code></td><td>HUD 状态条开/关</td></tr>
+</table>
+
+<h3>7.3 常用排查命令</h3>
+<pre># 看最新的日志（PowerShell，控制台用 UTF-8）
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$p = Get-ChildItem ElectronHost\src\hook\dist\hook-log-*.txt | Sort LastWriteTime | Select -Last 1
+[IO.File]::ReadAllLines($p.FullName,[Text.Encoding]::UTF8) | Select-String 'AI托管|刷图核心|F3战斗'
+
+# 只看 AI 是否接管成功
+Select-String -Path $p.FullName -Pattern '\[本地AI\]'
+
+# 重新编译脚本
+cd ElectronHost\src\hook; powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+# 代理/改写单元测试（15 项）
+node ..\..\tools\test-hook.js
+
+# Python 侧测试（38 项）
+cd ..\..\..\maiyatang-ai
+$env:MAIYATANG_TEST_TMP=$env:TEMP\opencode
+python -B -m unittest test_battle test_demonstrations test_socket_bridge test_learning test_rollouts test_simulate</pre>
+</section>
+
+<!-- ============================ 八、FAQ ============================ -->
+<section id="faq">
+<h2>八、常见问题</h2>
+
+<h4>1. 改了脚本代码，游戏里没变化？</h4>
+<p>必须先 <code>build.ps1</code> 重新生成 <code>dist\hook.swf</code>，再<strong>刷新游戏页面</strong>。
+代理每次请求都从磁盘读 swf，但已经加载的页面不会自己换 SWF。<strong>不要重启游戏进程。</strong></p>
+
+<h4>2. F11 提示端口不可用并关闭？</h4>
+<p>说明本地 AI 服务没连接成功或已经断开（<code>127.0.0.1:8767</code>）。此时 AI 开关已关闭，战斗使用
+本地离线规则。想用 AI：确认登录器已启动本地学习服务（日志里会有
+<code>[后台学习] 本地采集/训练服务已启动，TCP 8767</code>），或手动跑
+<code>maiyatang-ai</code> 的服务，然后再次按 F11 开启。</p>
+
+<h4>3. 日常本入口与战斗模式怎么选择？</h4>
+<p>统一按 F3 启动/停止日常本。默认使用离线战斗；F11 手动开启成功后改为 AI 战斗托管。
+F1/F2/F3/F4 共用这个开关；F11 放在快捷键帮助的“登录器操作”分类。</p>
+
+<h4>4. 四个副本脚本能同时跑吗？</h4>
+<p>不能，按了新的会自动停掉旧的。但 <strong>F11 可以随时按</strong>，它只切换战斗指挥，不停脚本。</p>
+
+<h4>5. 卡在某个面板/结算不动怎么办？</h4>
+<p>看 <code>hook-log</code> 里最后的 <code>[日常阶段]</code> / <code>[天命兽]</code> / <code>[F1城池]</code>
+状态行，就能定位卡在哪一步；<code>[日常异常]</code> 会带异常信息与堆栈。FarmFight 有 1.2 秒看门狗，
+所以面板期不会乱按键——真“不动”通常是流程在等回包。</p>
+
+<h4>6. 想让它别打那么激进 / 想提高击杀速度？</h4>
+<p>核心默认「CD 中只走位不普攻」。要更快可以打开
+<code>FarmFight.useJDuringCD = true</code>（CD 中距离够近时补 J 普攻）。</p>
+
+<h4>7. Hook 目录里哪些文件能删？</h4>
+<p>源码与构建脚本都要保留。<code>dist\hook-log-*.txt</code> 是历史日志（已 <code>.gitignore</code>），
+确认不再需要可以删；<code>dist\dungeon-list.txt</code> 是副本列表参考数据，
+<code>dist\pathfind.json</code> <strong>被代理使用，不能删</strong>。</p>
+
+</section>
+
+<footer>
+  麦芽糖登录器 · 功能介绍 ｜ 文档源：<code>maiyatang/README.md</code>、<code>ElectronHost/src/hook</code>、<code>maiyatang-ai/README.md</code>
+</footer>
+</main>
+</div>
+</body>
+</html>

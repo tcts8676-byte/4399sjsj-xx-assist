@@ -50,6 +50,19 @@ package
             return false;
         }
 
+        // 状态查询不隐式重连；F11 关闭后不再探测战斗端口。
+        public function get connectedNow():Boolean
+        {
+            return _socket != null && _socket.connected;
+        }
+
+        public function beginConnect():void
+        {
+            lastError = "";
+            _retryAt = 0;
+            var started:Boolean = ready;
+        }
+
         public function request(route:String, payload:XML, complete:Function, error:Function, timeout:int = 1200):uint
         {
             if (!ready) return 0;
