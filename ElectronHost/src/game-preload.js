@@ -49,12 +49,15 @@ if (loc.indexOf('data:') === 0) {
   });
   later(12000, function () {
     send('live', evalJS(probes.gameLivenessJS));
-    // Dense only while the game is loading, then back off to keep the main
-    // process and the Flash plugin quiet during long sessions.
+    // Adaptive liveness check:
+    // - First 30s (6 ticks): every 5s while game loads (dense)
+    // - After that: every 2 minutes (sparse, reduces CPU for multi-instance)
+    // - Stop after 10 minutes (game is stable)
     let ticks = 0;
     (function loop() {
       ticks++;
-      const wait = ticks < 24 ? 5000 : 30000;
+      if (ticks > 11) return;  // ~10 minutes total, then stop
+      const wait = ticks <= 6 ? 5000 : 120000;
       const t = setTimeout(function () {
         send('live', evalJS(probes.gameLivenessJS));
         loop();
