@@ -10,10 +10,14 @@
     "start-dev": "powershell -NoProfile -ExecutionPolicy Bypass -File start-dev.ps1",
     "smoke": "electron . --smoke",
     "login-smoke": "electron . --login-smoke",
-    "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1"
+    "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1",
+    "dist-plain": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -NoEncrypt",
+    "obfuscate": "node obfuscate.js",
+    "restore": "node obfuscate.js --restore"
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",
-    "electron": "11.5.0"
+    "electron": "11.5.0",
+    "javascript-obfuscator": "^5.9.0"
   }
 }
