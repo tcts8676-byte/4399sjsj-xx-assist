@@ -412,6 +412,7 @@
   }
 
   resBtn.addEventListener('click', updateResources);
+  $('trayBtn').addEventListener('click', function () { api.minimizeToTray(); });
 
   api.onResProgress(function (p) {
     if (!p || resUpdating) return; // 手动更新由自身流程负责显示
@@ -476,6 +477,27 @@
   });
 
   api.onWindowsChanged(updateCount);
+
+  // 托盘里点账号直接登录的反馈（登录窗被最小化到托盘时也能回来看到结果）
+  api.onTrayLoginEvent(function (ev) {
+    if (!ev) return;
+    if (ev.type === 'success') {
+      setMessage('托盘登录成功：' + ev.username + '，正在进入游戏...', 'ok');
+      passField.value = '';
+    } else if (ev.type === 'failed') {
+      setMessage('托盘登录失败 (' + ev.username + '): ' + (ev.error || '未知错误'), 'err');
+    } else if (ev.type === 'captcha') {
+      selectedIndex = accounts.findIndex(function (a) { return a.Username === ev.username; });
+      userField.value = ev.username;
+      passField.value = ev.password;
+      renderList();
+      openCaptchaModal(ev.username, ev.password, {
+        captchaId: ev.captchaId,
+        image: ev.image,
+        error: ev.error
+      });
+    }
+  });
 
   (async function init() {
     await refreshAccounts();

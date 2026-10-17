@@ -11,6 +11,7 @@ const logger = require('./logger');
 const resourceManager = require('./resource-manager');
 const swfProxy = require('./swf-proxy');
 const localLearning = require('./local-learning');
+const trayModule = require('./tray');
 
 // Smoke modes: env var (mac legacy) or CLI flag (`electron . --smoke`), so the
 // same commands work in cmd/PowerShell without cross-env.
@@ -52,6 +53,9 @@ app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 const manager = new GameWindowManager();
 let loginWin = null;
+let loginHiddenToTray = false;
+let tray = null;
+const trayBusyUsers = new Set();
 
 function delay(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
@@ -62,6 +66,7 @@ function delay(ms) {
 function showLoginWindow() {
   if (quitting) return null;
   if (loginWin && !loginWin.isDestroyed()) {
+    loginHiddenToTray = false;
     loginWin.show();
     loginWin.focus();
     return loginWin;
@@ -84,10 +89,108 @@ function showLoginWindow() {
   loginWin.loadFile(path.join(__dirname, '..', 'renderer', 'login', 'index.html'));
   loginWin.on('closed', function () {
     loginWin = null;
+    loginHiddenToTray = false;
     // Quit only when no game windows remain (multi-open keeps app alive).
     if (manager.isEmpty && !quitting) app.quit();
   });
+  // 关闭/最小化按钮 → 缩到系统托盘（不再退出进程），从托盘图标可继续登录或退出。
+  // 托盘不可用（图标缺失）时退回原逻辑：真正关闭窗口。
+  loginWin.on('close', function (e) {
+    if (quitting || !tray) return;
+    e.preventDefault();
+    loginHiddenToTray = true;
+    loginWin.hide();
+  });
+  loginWin.on('minimize', function () {
+    if (!tray) return;
+    loginHiddenToTray = true;
+    loginWin.hide();
+  });
   return loginWin;
+}
+
+// --- 系统托盘 ---------------------------------------------------------------
+
+function minimizeLoginToTray() {
+  if (!loginWin || loginWin.isDestroyed() || quitting) return;
+  loginHiddenToTray = true;
+  loginWin.hide();
+}
+
+function openCountFor(username) {
+  let n = 0;
+  for (let i = 0; i < manager.windows.length; i++) {
+    if (manager.windows[i].username === username) n++;
+  }
+  return n;
+}
+
+// 登录窗隐藏时仍要能看到登录反馈 → 通过托盘气泡提示。
+function trayBalloon(title, content) {
+  if (tray) tray.balloon(title, content);
+}
+
+function notifyLoginWindow(payload) {
+  if (loginWin && !loginWin.isDestroyed()) {
+    loginWin.webContents.send('tray:login-event', payload);
+  }
+}
+
+// 托盘菜单里点账号 → 直接走 ptlogin → 开游戏窗口。
+// 需要验证码时把登录窗拉回来交给人工输入。
+async function trayLogin(acc) {
+  const username = String(acc && acc.Username || '').trim();
+  const password = String(acc && acc.Password || '');
+  if (!username || !password) {
+    trayBalloon('麦芽糖登录器', '账号或密码为空');
+    return;
+  }
+  if (trayBusyUsers.has(username)) return;
+  trayBusyUsers.add(username);
+  if (tray) tray.rebuild();
+  if (tray) tray.balloon('麦芽糖登录器', '正在登录 ' + username + ' ...');
+
+  try {
+    const result = await loginService.invokePtlogin(username, password);
+    if (result.ok) {
+      manager.open({ username: username, uid: username, cookies: result.cookies });
+      trayBalloon('登录成功', username + ' 已进入游戏');
+      notifyLoginWindow({ type: 'success', username: username });
+      return;
+    }
+    if (result.needCaptcha) {
+      // 必须人工输验证码 → 拉回登录窗，由登录窗内的验证码弹窗接管。
+      showLoginWindow();
+      notifyLoginWindow({
+        type: 'captcha',
+        username: username,
+        password: password,
+        captchaId: result.captchaId || null,
+        image: result.image || null,
+        error: result.error || null
+      });
+      return;
+    }
+    trayBalloon('登录失败', username + '：' + (result.error || '未知错误'));
+    notifyLoginWindow({ type: 'failed', username: username, error: result.error || '未知错误' });
+  } catch (e) {
+    trayBalloon('登录异常', username + '：' + (e && e.message ? e.message : String(e)));
+  } finally {
+    trayBusyUsers.delete(username);
+    if (tray) tray.rebuild();
+  }
+}
+
+function createTray() {
+  tray = trayModule.createTray({
+    getAccounts: function () { return accounts.load(); },
+    getOpenCount: openCountFor,
+    getBusy: function (u) { return trayBusyUsers.has(u); },
+    onShowLogin: function () { showLoginWindow(); },
+    onLoginAccount: trayLogin,
+    onQuit: function () { app.quit(); }
+  });
+  if (!tray) console.log('[maiyatang] no tray icon — 缩到托盘功能不可用');
 }
 
 function sendWindowCount() {
@@ -106,8 +209,10 @@ resourceManager.onProgress = sendResProgress;
 
 manager.onChange = function () {
   sendWindowCount();
-  // When the last game window closes, bring login back so multi-open can continue.
-  if (manager.isEmpty && !quitting) showLoginWindow();
+  if (tray) tray.rebuild();
+  // When the last game window closes, bring login back so multi-open can continue
+  //（除非用户主动把登录窗缩进了托盘）。
+  if (manager.isEmpty && !quitting && !loginHiddenToTray) showLoginWindow();
 };
 
 // Probes reported by game-preload.js (per-frame) → per-window log file.
@@ -164,6 +269,11 @@ function buildMenu() {
       },
       { type: 'separator' },
       { label: '关闭当前窗口', role: 'close', accelerator: 'CmdOrCtrl+W' },
+      {
+        label: '缩到托盘',
+        accelerator: 'CmdOrCtrl+M',
+        click: function () { minimizeLoginToTray(); }
+      },
       { type: 'separator' },
       { label: '退出', role: 'quit', accelerator: isMac ? 'Cmd+Q' : null }
     ]
@@ -232,6 +342,7 @@ ipcMain.handle('accounts:add', function (e, acc) {
     list.push({ Username: username, Password: password, Note: note });
   }
   accounts.save(list);
+  if (tray) tray.rebuild();
   return list;
 });
 
@@ -241,6 +352,7 @@ ipcMain.handle('accounts:delete', function (e, index) {
     list.splice(index, 1);
     accounts.save(list);
   }
+  if (tray) tray.rebuild();
   return list;
 });
 
@@ -256,6 +368,7 @@ ipcMain.handle('accounts:update', function (e, args) {
     };
     accounts.save(list);
   }
+  if (tray) tray.rebuild();
   return list;
 });
 
@@ -270,6 +383,7 @@ ipcMain.handle('accounts:move', function (e, args) {
     list.splice(index + delta, 0, item);
     accounts.save(list);
   }
+  if (tray) tray.rebuild();
   return list;
 });
 
@@ -279,6 +393,16 @@ ipcMain.handle('windows:count', function () {
 
 ipcMain.handle('flash:status', function () {
   return { path: flashPath, candidates: flash.candidates() };
+});
+
+// 登录窗右上角「缩到托盘」按钮
+ipcMain.handle('app:minimize-to-tray', function () {
+  minimizeLoginToTray();
+  return { tray: !!tray };
+});
+
+ipcMain.handle('app:quit', function () {
+  app.quit();
 });
 
 // --- 本地 SWF 资源 -----------------------------------------------------------
@@ -434,6 +558,7 @@ app.whenReady().then(async function () {
   }
 
   buildMenu();
+  if (!SMOKE && !LOGIN_SMOKE) createTray();
   showLoginWindow();
   if (!SMOKE && !LOGIN_SMOKE && process.env.MAIYATANG_LEARNING !== '0') {
     localLearning.ensureStarted({

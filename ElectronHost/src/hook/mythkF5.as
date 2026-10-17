@@ -3,7 +3,6 @@ package
     import flash.display.DisplayObject;
     import flash.display.DisplayObjectContainer;
     import flash.display.MovieClip;
-    import flash.display.Sprite;
     import flash.display.Stage;
     import flash.events.MouseEvent;
     import flash.net.URLLoader;
@@ -11,7 +10,6 @@ package
     import flash.net.URLRequest;
     import flash.net.URLRequestMethod;
     import flash.text.TextField;
-    import flash.text.TextFormat;
     import flash.utils.clearInterval;
     import flash.utils.getDefinitionByName;
     import flash.utils.getTimer;
@@ -110,20 +108,13 @@ package
         private var _energyMC:DisplayObject = null;
         private var _mapPrev:Boolean = false;
 
-        // F5 说明面板
-        private var _hp:Sprite = null;
-        private var _hpTitle:TextField = null;
-        private var _hpStatus:TextField = null;
-        private var _hpShown:Boolean = false;
-        private var _hpPoll:int = -1;
-        private var _hpDragging:Boolean = false;
-        private var _hpDragX:Number = 0;
-        private var _hpDragY:Number = 0;
+        private var _statusChanged:Function;
 
-        public function mythkF5(stage:Stage)
+        public function mythkF5(stage:Stage, statusChanged:Function = null)
         {
             super();
             _stage = stage;
+            _statusChanged = statusChanged;
             _t0 = getTimer();
         }
 
@@ -132,7 +123,7 @@ package
         {
             if (_on)
             {
-                stopByScript("手动关闭", false);
+                stopByScript("手动关闭");
                 return;
             }
             resolveClasses();
@@ -159,21 +150,32 @@ package
             requestPower("启动");
             logLine("魂器捕捉已开启（灵力=" + _power + "）");
             _msg = "运行中";
-            showPanel();
             if (_tickId < 0)
             {
                 _tickId = setInterval(tick, TICK_MS);
             }
+            notifyStatus();
         }
 
         public function stopCapture(reason:String):void
         {
-            stopByScript(reason, false);
+            stopByScript(reason);
         }
 
         public function get capturing():Boolean { return _on; }
 
-        private function stopByScript(reason:String, keepPanel:Boolean):void
+        public function get statusText():String
+        {
+            return "阶段：" + stName() + "　剩余次数：" + _power + "/" + POWER_MAX
+                + "　本次捕获：" + _dayCatch + "　总捕获：" + _allCatch;
+        }
+
+        private function notifyStatus():void
+        {
+            if (_statusChanged != null) _statusChanged();
+        }
+
+        private function stopByScript(reason:String):void
         {
             if (!_on)
             {
@@ -190,45 +192,9 @@ package
                 releaseHeld("脚本停止");
             }
             _stopReason = reason;
-            if (!keepPanel)
-            {
-                hideHelp();
-            }
-            else if (_hpShown)
-            {
-                refreshHelp();
-            }
             logLine("魂器捕捉已停止：" + reason + "（累计 " + _dayTotal + " 轮 捕获 " + _dayCatch + " 次）");
             _msg = "已停止：" + reason;
-        }
-
-        public function showHelp():void
-        {
-            if (_hpShown)
-            {
-                hideHelp();
-                return;
-            }
-            showPanel();
-        }
-
-        private function showPanel():void
-        {
-            if (!_hp)
-            {
-                buildHelp();
-            }
-            _hp.x = 560;
-            _hp.y = 60;
-            _stage.addChild(_hp);
-            _hpShown = true;
-            refreshHelp();
-            if (_hpPoll < 0)
-            {
-                _hpPoll = setInterval(refreshHelp, 1000);
-            }
-            _stage.addEventListener(MouseEvent.MOUSE_MOVE, onHpDragMove);
-            _stage.addEventListener(MouseEvent.MOUSE_UP, onHpDragEnd);
+            notifyStatus();
         }
 
         // ===== 主循环 =====
@@ -465,7 +431,7 @@ package
                 _power = readPower();
                 if (_power <= 0)
                 {
-                    stopByScript("灵力用尽(power=0)", true);
+                    stopByScript("灵力用尽(power=0)");
                     return;
                 }
                 _powerZeroAt = 0;
@@ -1560,7 +1526,7 @@ package
                 reason = "银两不足";
             }
             logLine("◀ 1131 进入失败 ret=" + ret + " " + reason);
-            stopByScript("进入失败：" + reason, true);
+            stopByScript("进入失败：" + reason);
         }
 
         private function onMkCatch(b:*):void
@@ -1688,109 +1654,6 @@ package
             return "?";
         }
 
-        // ===== F5 说明面板 =====
-        private function buildHelp():void
-        {
-            var w:int = 300;
-            var top:int = 26;
-            var statusH:int = 68;
-            var h:int = top + statusH + 8;
-            _hp = new Sprite();
-            _hp.graphics.beginFill(0x050b16, 0.9);
-            _hp.graphics.drawRect(0, 0, w, h);
-            _hp.graphics.endFill();
-            _hp.graphics.lineStyle(1, 0x3d7fd6, 0.85);
-            _hp.graphics.moveTo(0.5, 0.5);
-            _hp.graphics.lineTo(w - 0.5, 0.5);
-            _hp.graphics.lineTo(w - 0.5, h - 0.5);
-            _hp.graphics.lineTo(0.5, h - 0.5);
-            _hp.graphics.lineTo(0.5, 0.5);
-            _hp.graphics.moveTo(8, top - 5);
-            _hp.graphics.lineTo(w - 8, top - 5);
-            _hpTitle = makeText("魂器捕捉（可拖拽，F5 关闭）", 12, 0x9fd0ff, true, "left", w - 20);
-            _hpTitle.x = 10;
-            _hpTitle.y = 5;
-            _hpTitle.mouseEnabled = true;
-            _hp.addChild(_hpTitle);
-            _hpStatus = makeText("", 12, 0xdfeeff, false, "left", w - 20);
-            _hpStatus.x = 10;
-            _hpStatus.y = top;
-            _hpStatus.height = statusH;
-            _hpStatus.multiline = true;
-            _hpStatus.wordWrap = true;
-            _hp.addChild(_hpStatus);
-            _hp.addEventListener(MouseEvent.MOUSE_DOWN, onHpDragStart);
-        }
-
-        private function refreshHelp():void
-        {
-            if (!_hp || !_hpStatus)
-            {
-                return;
-            }
-            if (_hp.parent === _stage && _stage.getChildIndex(_hp) < _stage.numChildren - 1)
-            {
-                _stage.addChild(_hp);
-            }
-            var func:String = "捕捉器魂（";
-            if (_on)
-            {
-                func += "运行中·" + stName();
-            }
-            else if (_stopReason)
-            {
-                func += "已停止：" + _stopReason;
-            }
-            else
-            {
-                func += "已停止";
-            }
-            func += "）";
-            _hpStatus.text = "功能：" + func
-                + "\n捕捉次数：" + _power + "/" + POWER_MAX
-                + "\n捕捉总数量：" + _allCatch
-                + "\n本次捕捉数量：" + _dayCatch;
-        }
-
-        private function hideHelp():void
-        {
-            if (_hp && _hp.parent)
-            {
-                _hp.parent.removeChild(_hp);
-            }
-            if (_hpPoll >= 0)
-            {
-                clearInterval(_hpPoll);
-                _hpPoll = -1;
-            }
-            _hpShown = false;
-            _hpDragging = false;
-            _stage.removeEventListener(MouseEvent.MOUSE_MOVE, onHpDragMove);
-            _stage.removeEventListener(MouseEvent.MOUSE_UP, onHpDragEnd);
-        }
-
-        private function onHpDragStart(e:MouseEvent):void
-        {
-            _hpDragging = true;
-            _hpDragX = _stage.mouseX - _hp.x;
-            _hpDragY = _stage.mouseY - _hp.y;
-        }
-
-        private function onHpDragMove(e:MouseEvent):void
-        {
-            if (!_hpDragging || !_hp)
-            {
-                return;
-            }
-            _hp.x = _stage.mouseX - _hpDragX;
-            _hp.y = _stage.mouseY - _hpDragY;
-        }
-
-        private function onHpDragEnd(e:MouseEvent):void
-        {
-            _hpDragging = false;
-        }
-
         // ===== 基础设施 =====
         private function logLine(msg:String):void
         {
@@ -1813,18 +1676,6 @@ package
             catch (err:Error)
             {
             }
-        }
-
-        private function makeText(text:String, size:int, color:int, bold:Boolean, align:String, width:Number):TextField
-        {
-            var tf:TextField = new TextField();
-            tf.defaultTextFormat = new TextFormat(null, size, color, bold, null, null, null, null, align);
-            tf.text = text;
-            tf.selectable = false;
-            tf.mouseEnabled = false;
-            tf.width = width;
-            tf.height = size + 7;
-            return tf;
         }
 
         private function zcFindChild(root:DisplayObjectContainer, cls:*):*

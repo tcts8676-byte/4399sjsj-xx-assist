@@ -116,22 +116,18 @@ async function clickScan(gw, points) {
   }
 }
 
-async function pressCtrlF2(gw) {
+async function pressStoryF2(gw) {
   const wc = gw.win.webContents;
-  wc.sendInputEvent({ type: 'keyDown', keyCode: 'Control', modifiers: ['control'] });
+  wc.sendInputEvent({ type: 'keyDown', keyCode: 'F2' });
   await delay(60);
-  wc.sendInputEvent({ type: 'keyDown', keyCode: 'F2', modifiers: ['control'] });
-  await delay(60);
-  wc.sendInputEvent({ type: 'keyUp', keyCode: 'F2', modifiers: ['control'] });
-  await delay(60);
-  wc.sendInputEvent({ type: 'keyUp', keyCode: 'Control', modifiers: [] });
-  console.log('[test-farm] sent Ctrl+F2');
+  wc.sendInputEvent({ type: 'keyUp', keyCode: 'F2' });
+  console.log('[test-farm] sent F2');
 }
 
-async function pressF2(gw) {
+async function pressF3(gw) {
   const wc = gw.win.webContents;
-  const key = 'F2';
-  const keyCode = 113;
+  const key = 'F3';
+  const keyCode = 114;
   // CDP 按键（Flash PPAPI 对 sendInputEvent 键事件经常不响应）
   try {
     if (!gw._cdpOn) {
@@ -148,7 +144,7 @@ async function pressF2(gw) {
     console.log('[test-farm] cdp ' + key);
     return;
   } catch (e) {
-    console.log('[test-farm] cdp F2 failed: ' + e.message);
+    console.log('[test-farm] cdp F3 failed: ' + e.message);
   }
   wc.sendInputEvent({ type: 'keyDown', keyCode: key });
   await delay(80);
@@ -264,8 +260,8 @@ app.whenReady().then(async () => {
   await delay(5000);
   await shot('tf-5-ingame.png');
 
-  // 开启日常副本脚本（F2）
-  await pressF2(gw);
+  // 开启日常副本脚本（F3）
+  await pressF3(gw);
   await delay(8000);
   await shot('tf-6-script.png');
 

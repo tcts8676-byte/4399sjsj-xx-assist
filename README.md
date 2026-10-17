@@ -8,6 +8,7 @@
 |------|------|
 | `ElectronHost/` | **主实现**：Electron 11（Chromium 87）+ 真实 PPAPI Flash 插件 |
 | `launcher.ps1` | 启动入口（优先打包版，其次开发树；`auto_test/` 也调用它） |
+| `build.ps1` / `build.bat` | 打包入口（根目录，含前置检查+产物校验；转发到 `ElectronHost\build.ps1`） |
 | `auto_test/` | Python 自动化脚本（可独立使用） |
 | `icon.ico` | 应用图标（打包成 exe 图标） |
 
@@ -32,6 +33,12 @@ PPAPI `.plugin` 包）已从本分支移除，需要时见 `mac-master` 分支�
 需要：Windows 10+（登录器 32 位，x64 系统即可）、Node.js 16+（本仓库用 Node 20 / npm 10 验证）。
 
 ```powershell
+# 仓库根目录入口（推荐，含前置检查与产物校验）:
+.\build.ps1                    # 产物 -> ElectronHost\build\
+.\build.ps1 -SkipHook          # 跳过 Hook.as 编译，复用已有 hook.swf
+.\build.bat                    # 双击版，日志留在窗口里
+
+# 或直接用 ElectronHost 内的脚本:
 cd ElectronHost
 npm install          # .npmrc 已固定 arch=ia32（勿删，需与插件同架构）
 .\build.ps1          # 或 npm run dist

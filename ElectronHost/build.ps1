@@ -2,7 +2,11 @@
 # 用法: .\build.ps1   或   npm run dist
 param(
   [ValidatePattern('^build(?:-[a-zA-Z0-9_-]+)?$')]
-  [string]$BuildFolder = 'build'
+  [string]$BuildFolder = 'build',
+
+  # 跳过 Hook.as 重编译，直接用 src/hook/dist/hook.swf 现有产物打包。
+  # Hook.as 没改时可用，省掉 mxmlc 编译；改过 Hook.as 时必须编译（否则包内 hook 是旧的）。
+  [switch]$SkipHook
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,11 +38,24 @@ if (-not (Test-Path (Join-Path $ScriptDir 'resources\flash\pepflashplayer.dll'))
   Write-Warning '未找到 Flash 插件 resources\flash\pepflashplayer.dll —— 应用仍会构建，但游戏画面无法显示'
 }
 
-# Always compile the current ActionScript before packaging; the proxy loads
+# Compile the current ActionScript before packaging; the proxy loads
 # src/hook/dist/hook.swf at runtime, not Hook.as itself.
-Write-Host '==> Building Hook.as -> hook.swf'
-& (Join-Path $ScriptDir 'src\hook\build.ps1')
-if (-not $?) { throw 'Hook build failed' }
+# -SkipHook 复用已有 hook.swf（Hook.as 未改时省一次 mxmlc 编译）。
+if ($SkipHook) {
+  $HookSwf = Join-Path $ScriptDir 'src\hook\dist\hook.swf'
+  if (-not (Test-Path $HookSwf)) {
+    throw "SkipHook 需要已有的 src\hook\dist\hook.swf"
+  }
+  # hook.swf 比 Hook.as 旧说明 ActionScript 改了但没重编译 —— 包里的 hook 会是旧逻辑。
+  if ((Get-Item (Join-Path $ScriptDir 'src\hook\Hook.as')).LastWriteTime -gt (Get-Item $HookSwf).LastWriteTime) {
+    Write-Warning 'src\hook\Hook.as 比 src\hook\dist\hook.swf 新 —— 包内 hook 是旧版本，建议去掉 -SkipHook 重新编译'
+  }
+  Write-Host '==> Skipping Hook.as build (reusing src\hook\dist\hook.swf)'
+} else {
+  Write-Host '==> Building Hook.as -> hook.swf'
+  & (Join-Path $ScriptDir 'src\hook\build.ps1')
+  if (-not $?) { throw 'Hook build failed' }
+}
 
 Write-Host "==> Packaging (electron-packager, platform=win32, arch=$Arch, version=$Version)"
 if (Test-Path $BuildDir) { Remove-Item $BuildDir -Recurse -Force }

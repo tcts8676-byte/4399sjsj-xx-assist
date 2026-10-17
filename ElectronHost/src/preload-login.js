@@ -27,5 +27,10 @@ contextBridge.exposeInMainWorld('api', {
   },
   onWindowsChanged: function (cb) {
     ipcRenderer.on('windows:changed', function (e, n) { cb(n); });
+  },
+  minimizeToTray: function () { return ipcRenderer.invoke('app:minimize-to-tray'); },
+  quitApp: function () { return ipcRenderer.invoke('app:quit'); },
+  onTrayLoginEvent: function (cb) {
+    ipcRenderer.on('tray:login-event', function (e, p) { cb(p); });
   }
 });

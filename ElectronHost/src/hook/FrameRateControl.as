@@ -11,7 +11,7 @@ package
     import flash.utils.getDefinitionByName;
     import flash.utils.getTimer;
 
-    // Start at 60 after login; F6 toggles 30/60. Measure ENTER_FRAME updates,
+    // Start at 60 after login; F10 cycles 30/60/120/180. Measure ENTER_FRAME updates,
     // not display presentation, and preserve the target across scene resets.
     public class FrameRateControl
     {
@@ -27,11 +27,14 @@ package
         private var _actual:Number = -1;
         private var _overlay:Sprite;
         private var _text:TextField;
+        private var _info:Function;
 
-        public function FrameRateControl(stage:Stage, log:Function)
+        // info 返回追加在 FPS 后面的文本（出战武魂编号 / 进行中的副本编号）。
+        public function FrameRateControl(stage:Stage, log:Function, info:Function = null)
         {
             _stage = stage;
             _log = log;
+            _info = info;
             stage.addEventListener(Event.ENTER_FRAME, onFrame, false, 1000);
             stage.addEventListener(Event.EXIT_FRAME, enforceRate);
             stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown, true, 1000);
@@ -88,12 +91,12 @@ package
 
         private function onKeyDown(e:KeyboardEvent):void
         {
-            if (!_enabled || e.keyCode != Keyboard.F6 || e.ctrlKey || e.altKey || e.shiftKey) return;
+            if (!_enabled || e.keyCode != Keyboard.F10 || e.ctrlKey || e.altKey || e.shiftKey) return;
             e.preventDefault();
             e.stopImmediatePropagation();
             if (_held) return;
             _held = true;
-            _target = _target == 60 ? 30 : 60;
+            _target = _target == 30 ? 60 : (_target == 60 ? 120 : (_target == 120 ? 180 : 30));
             _stage.frameRate = _target;
             _frames = 0;
             _since = getTimer();
@@ -105,7 +108,7 @@ package
 
         private function onKeyUp(e:KeyboardEvent):void
         {
-            if (e.keyCode != Keyboard.F6) return;
+            if (e.keyCode != Keyboard.F10) return;
             _held = false;
             if (!_enabled || e.ctrlKey || e.altKey || e.shiftKey) return;
             e.preventDefault();
@@ -130,19 +133,26 @@ package
                 _overlay.y = 4;
                 _overlay.mouseEnabled = false;
                 _overlay.mouseChildren = false;
-                _overlay.graphics.beginFill(0x000000, 0.22);
-                _overlay.graphics.drawRoundRect(0, 0, 116, 20, 4, 4);
-                _overlay.graphics.endFill();
                 _text = new TextField();
                 _text.defaultTextFormat = new TextFormat("_sans", 11, 0xffffff);
                 _text.x = 4;
                 _text.y = 1;
-                _text.width = 108;
                 _text.height = 18;
                 _text.selectable = false;
                 _overlay.addChild(_text);
             }
-            _text.text = "FPS " + (_actual < 0 ? "--" : _actual.toFixed(1)) + " / " + _target;
+            var extra:String = "";
+            if (_info != null)
+            {
+                try { extra = String(_info()); }
+                catch (e:Error) { extra = ""; }
+            }
+            _text.text = "FPS " + (_actual < 0 ? "--" : _actual.toFixed(1)) + " / " + _target + extra;
+            _text.width = Math.ceil(_text.textWidth) + 8;
+            _overlay.graphics.clear();
+            _overlay.graphics.beginFill(0x000000, 0.22);
+            _overlay.graphics.drawRoundRect(0, 0, _text.width + 8, 20, 4, 4);
+            _overlay.graphics.endFill();
             if (_overlay.parent != _stage || _stage.getChildIndex(_overlay) != _stage.numChildren - 1)
                 _stage.addChild(_overlay);
         }

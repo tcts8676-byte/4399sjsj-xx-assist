@@ -1,6 +1,7 @@
 package
 {
-    import flash.display.Sprite;
+    import flash.display.DisplayObject;
+    import flash.display.DisplayObjectContainer;
     import flash.display.Stage;
     import flash.events.Event;
     import flash.events.IOErrorEvent;
@@ -9,20 +10,25 @@ package
     import flash.net.URLRequest;
     import flash.net.URLRequestMethod;
     import flash.text.TextField;
-    import flash.text.TextFormat;
     import flash.utils.clearInterval;
     import flash.utils.getDefinitionByName;
+    import flash.utils.getQualifiedClassName;
     import flash.utils.getTimer;
     import flash.utils.setInterval;
 
-    // Local one-key PK controller. Game classes are resolved after loading.
+    // 校场 1V1 一键循环：进频道 -> 建房 -> 匹配 -> 战斗 -> 下一场。
     public class mythkF9
     {
         private static const NORMAL_ATTACK:int = 74; // J
         private static const TICK_MS:int = 25;
         private static const DEFAULT_DISTANCE:Number = 45;
-        private static const X_TOLERANCE:Number = 8;
-        private static const Y_TOLERANCE:Number = 6;
+        private static const X_TOLERANCE:Number = 12;
+        private static const Y_TOLERANCE:Number = 12;
+        private static const PK_ROOT:int = 1;   // 1V1频道
+        private static const PK_SUB:int = 2;    // 第2项
+        private static const PK_ROOM_TYPE:int = 2; // 副本编号2 = 初级频道
+        private static const MATCH_TIMEOUT:int = 90000;
+        private static const CREATE_TIMEOUT:int = 30000;
         private var _stage:Stage;
         private var _on:Boolean = false;
         private var _tick:int = -1;
@@ -33,6 +39,9 @@ package
         private var _skill:*;
         private var _loading:*;
         private var _move:*;
+        private var _rc:*;
+        private var _cm:*;
+        private var _cvc:*;
         private var _me:*;
         private var _enemy:*;
         private var _map:int;
@@ -46,30 +55,61 @@ package
         private var _retry:Object = {};
         private var _distance:Number = DEFAULT_DISTANCE;
         private var _yOffset:Number = 0;
+        private var _jCombo:int = 0;
         private var _soul:int;
-        private var _panel:Sprite;
-        private var _text:TextField;
+        private var _statusChanged:Function;
+        private var _inFight:Boolean = false;
         private var _message:String = "已关闭";
         private var _renderAt:int;
+        private var _nextActionAt:int = 0;
+        private var _matchSince:int = 0;
+        private var _createAt:int = 0;
+        private var _guideScanAt:int = 0;
+        private var _closeEvaluateAt:int = 0;
+        private var _eventHooked:Boolean = false;
+        private var _matchCount:int = 0;
+        private var _evalFound:Boolean = false;
+        private var _evalSince:int = 0;
+        private var _leaveAt:int = 0;
+        private var _leaveRetryAt:int = 0;
+        private var _leaveTries:int = 0;
+        private var _idleSince:int = 0;
 
-        public function mythkF9(stage:Stage)
+        public function mythkF9(stage:Stage, statusChanged:Function = null)
         {
             _stage = stage;
+            _statusChanged = statusChanged;
             _stage.addEventListener(Event.DEACTIVATE, onDeactivate);
         }
 
         public function get running():Boolean { return _on; }
 
+        public function get statusText():String
+        {
+            var extra:String = _matchCount > 0 ? "　已开" + _matchCount + "场" : "";
+            if (_enemy) extra += "　目标：" + int(_enemy["id"]);
+            return _message + extra;
+        }
+
         public function togglePK():void
         {
             if (_on) { stop("已关闭"); return; }
             _on = true;
+            _inFight = false;
             _me = _enemy = null;
             _retry = {};
             _skillCursor = 0;
+            _jCombo = 0;
             _turnUntil = _nextAttackAt = 0;
+            _nextActionAt = _matchSince = _createAt = _closeEvaluateAt = _guideScanAt = 0;
+            _evalSince = 0;
+            _evalFound = false;
+            _leaveAt = _leaveRetryAt = _idleSince = 0;
+            _leaveTries = 0;
+            _matchCount = 0;
             if (_tick < 0) _tick = setInterval(tick, TICK_MS);
-            status("已开启，等待进入 PK");
+            hookEvaluateEvent();
+            status("已开启，自动进入校场1V1初级频道");
         }
 
         private function resolve():Boolean
@@ -94,27 +134,270 @@ package
                 cls = def("control.player.me.KeyMoveMeControl");
                 if (cls) _move = cls["getInstance"]();
             }
+            if (!_rc)
+            {
+                cls = def("control.room.RoomControl");
+                if (cls) _rc = cls["getInstance"]();
+            }
+            if (!_cm)
+            {
+                cls = def("control.compete.CompeteModule");
+                if (cls) _cm = cls["getInstance"]();
+            }
             return _gd && _kc && _pm && _cfg && _skill && _loading && _move;
         }
 
         private function tick():void
         {
             try { update(); }
-            catch (error:Error) { stop("运行异常: " + error.message); }
+            catch (error:Error) { status("运行异常: " + error.message); }
         }
 
         private function update():void
         {
             if (!_on || !resolve()) return;
             var now:int = getTimer();
+            if (!_eventHooked) hookEvaluateEvent();
+            killGuideOverlay(now);
             if (_attackKey && now >= _attackReleaseAt) releaseAttack();
-            var me:* = _gd["me"];
-            if (!me || !Boolean(_cfg["isPkMode"]) || !Boolean(_loading["checkLoadingComplete"]()) || dead(me))
+            if (_closeEvaluateAt && now >= _closeEvaluateAt)
             {
-                clearTarget();
-                show("等待进入 PK");
+                _closeEvaluateAt = 0;
+                closeEvaluatePanel();
+            }
+            if (_leaveAt && now >= _leaveAt)
+            {
+                _leaveAt = 0;
+                _leaveTries++;
+                _leaveRetryAt = now + 10000;
+                sendCompeteLeave();
+            }
+            else if (_leaveRetryAt && now >= _leaveRetryAt)
+            {
+                _leaveRetryAt = 0;
+                if (Boolean(_cfg["isPkMode"]))
+                {
+                    if (_leaveTries >= 6)
+                    {
+                        stop("多次离开竞技场失败，请手动退出");
+                        return;
+                    }
+                    _leaveTries++;
+                    _leaveRetryAt = now + 10000;
+                    try { if (_rc) _rc["requestLeaveRoom"](); } catch (error:Error) { }
+                    status("再次离开竞技场(第" + _leaveTries + "次)");
+                }
+            }
+            var me:* = _gd["me"];
+            var inFight:Boolean = Boolean(_cfg["isPkMode"]) && me != null
+                && Boolean(_loading["checkLoadingComplete"]());
+            if (inFight)
+            {
+                if (!_inFight)
+                {
+                    _inFight = true;
+                    _matchCount++;
+                    _idleSince = 0;
+                    status("进入战斗");
+                }
+                if (dead(me))
+                {
+                    releaseKeys();
+                    show("已阵亡，等待结算");
+                    bumpIdle(now, true);
+                    return;
+                }
+                fightTick(now, me);
+                if (!_enemy) bumpIdle(now, false);
+                else _idleSince = 0;
                 return;
             }
+            if (_inFight)
+            {
+                _inFight = false;
+                clearTarget();
+                _nextActionAt = now + 1500;
+                _matchSince = 0;
+                _leaveAt = _leaveRetryAt = 0;
+                _leaveTries = 0;
+                _idleSince = 0;
+                status("本场结束，准备下一场");
+            }
+            lobbyTick(now);
+        }
+
+        // 战斗卡死（长时间没有可打目标）时主动离开竞技场，避免循环停摆
+        private function bumpIdle(now:int, deadFlag:Boolean):void
+        {
+            // 阵亡可能只是回合间歇，给更长的容忍时间。
+            var limit:int = deadFlag ? 45000 : 20000;
+            if (!_idleSince) _idleSince = now;
+            else if (now - _idleSince > limit)
+            {
+                _idleSince = 0;
+                scheduleLeave(now, 0);
+            }
+        }
+
+        private function scheduleLeave(now:int, delay:int):void
+        {
+            if (_leaveAt || _leaveRetryAt) return;
+            _leaveAt = now + delay;
+        }
+
+        private function sendCompeteLeave():void
+        {
+            var sent:Boolean = false;
+            try
+            {
+                if (!_cm)
+                {
+                    var cls:* = def("control.compete.CompeteModule");
+                    if (cls) _cm = cls["getInstance"]();
+                }
+                if (_cm) { _cm["requestLeave"](); sent = true; }
+            }
+            catch (error:Error) { }
+            if (!sent)
+            {
+                try { if (_rc) _rc["requestLeaveRoom"](); } catch (error2:Error) { }
+            }
+            status("离开竞技场(第" + _leaveTries + "次)");
+        }
+
+        // ===== 大厅循环 =====
+        private function lobbyTick(now:int):void
+        {
+            if (!_rc) return;
+            var sd:* = _rc["stateData"];
+            if (!sd) return;
+            if (Boolean(sd["isStartMatch"]))
+            {
+                if (!_matchSince) _matchSince = now;
+                if (now - _matchSince > MATCH_TIMEOUT)
+                {
+                    _matchSince = 0;
+                    try { _rc["requestStopMatch"](); } catch (error:Error) { }
+                    _nextActionAt = now + 4000;
+                    status("匹配超时，重新开始");
+                    return;
+                }
+                show("匹配中…");
+                return;
+            }
+            _matchSince = 0;
+            if (Boolean(sd["nowIsInRoom"]) || Boolean(sd["isInRoom"]))
+            {
+                if (!Boolean(sd["isInRoom"]))
+                {
+                    if (!_createAt) _createAt = now;
+                    if (now - _createAt > CREATE_TIMEOUT)
+                    {
+                        try { sd["isInRoom"] = false; } catch (error2:Error) { }
+                        _createAt = 0;
+                        _nextActionAt = now + 5000;
+                        status("建房超时，重新尝试");
+                        return;
+                    }
+                    show("等待建房确认");
+                    return;
+                }
+                _createAt = 0;
+                if (now < _nextActionAt) { show("房间就绪"); return; }
+                if (Boolean(sd["isRoomOwner"]))
+                {
+                    if (_cm && !Boolean(_cm["isPKOpen"]))
+                    {
+                        show("校场维护中，等待开放");
+                        return;
+                    }
+                    if (!canEnterChannel())
+                    {
+                        show("擂台等级不符合该频道");
+                        return;
+                    }
+                    try { _rc["requestStartMatch"](); } catch (error3:Error) { }
+                    _nextActionAt = now + 4000;
+                    status("已开始匹配");
+                    return;
+                }
+                _nextActionAt = now + 3000;
+                show("等待房主开始");
+                return;
+            }
+            if (now < _nextActionAt) { show("准备进入校场"); return; }
+            if (!canEnterChannel())
+            {
+                show("擂台等级不符合初级频道");
+                return;
+            }
+            _nextActionAt = now + 6000;
+            try
+            {
+                _rc["openAllPkRoomListPanel"](PK_ROOT, PK_SUB);
+                _rc["setRoomType"](PK_ROOM_TYPE);
+                _rc["requestCreatRoom"](PK_ROOM_TYPE, String(_gd["me"]["name"]) + "的房间", "");
+            }
+            catch (error4:Error) { }
+            status("创建初级频道房间(副本" + PK_ROOM_TYPE + ")");
+        }
+
+        private function canEnterChannel():Boolean
+        {
+            var cls:* = def("control.compete.CompeteChannelDataControl");
+            if (!cls) return true;
+            var cdc:* = cls["getInstance"]();
+            if (!cdc) return true;
+            var ok:Boolean = true;
+            try
+            {
+                if (!cdc["checkCanEnter"](PK_ROOM_TYPE)) ok = false;
+                else if (!cdc["curSoulCanEnter"](PK_ROOM_TYPE)) ok = false;
+            }
+            catch (error:Error) { return true; }
+            return ok;
+        }
+
+        private function hookEvaluateEvent():void
+        {
+            if (_eventHooked) return;
+            var g:* = def("cfg.Global");
+            if (!g) return;
+            var bus:* = g["g_LocalEvents"];
+            if (!bus) return;
+            try
+            {
+                bus.addEventListener("EVALUATE_PANEL_OPEN", onEvaluateOpen);
+                _eventHooked = true;
+            }
+            catch (error:Error) { }
+        }
+
+        private function onEvaluateOpen(event:Event):void
+        {
+            if (!_on) return;
+            var now:int = getTimer();
+            _closeEvaluateAt = now + 1500;
+            scheduleLeave(now, 3500);
+        }
+
+        private function closeEvaluatePanel():void
+        {
+            try
+            {
+                if (!_cvc)
+                {
+                    var cls:* = def("control.compete.CompeteViewControl");
+                    if (cls) _cvc = cls["getInstance"]();
+                }
+                if (_cvc) _cvc["hideCompeteEvaluate"]();
+            }
+            catch (error:Error) { }
+        }
+
+        // ===== 战斗 =====
+        private function fightTick(now:int, me:*):void
+        {
             if (_me !== me || _map != int(me["mapID"]) || _soul != int(me["soulID"]))
             {
                 clearTarget();
@@ -128,6 +411,7 @@ package
             {
                 releaseKeys();
                 _enemy = null;
+                _jCombo = 0;
             }
             if (!_enemy) _enemy = nearestEnemy();
             if (!_enemy) { releaseKeys(); show("等待敌人"); return; }
@@ -135,29 +419,31 @@ package
             if (_turnUntil > now) return;
             if (_turnUntil) { setMove(0); _turnUntil = 0; }
 
-            // panelDir is facing (-1 left / +1 right); dir is a movement bitmask.
-            var facing:int = Number(_enemy["panelDir"]) < 0 ? -1 : 1;
-            var desiredX:Number = Number(_enemy["x"]) - facing * _distance;
-            var desiredY:Number = Number(_enemy["y"]) + _yOffset;
-            var dx:Number = desiredX - Number(me["x"]);
-            var dy:Number = desiredY - Number(me["y"]);
+            var mx:Number = Number(me["x"]);
+            var my:Number = Number(me["y"]);
+            var ex:Number = Number(_enemy["x"]);
+            var ey:Number = Number(_enemy["y"]);
+            var facing:int = ex > mx ? 1 : (ex < mx ? -1 : (Number(_enemy["panelDir"]) < 0 ? -1 : 1));
+            var desiredX:Number = ex - facing * _distance;
+            var desiredY:Number = ey - _yOffset;
+            var dx:Number = desiredX - mx;
+            var dy:Number = desiredY - my;
             if (Math.abs(dy) > Y_TOLERANCE)
             {
                 setMove(int(_kc[dy > 0 ? "gMoveDownCode" : "gMoveUpCode"]));
-                show("跟随敌人后方");
+                show("追进射程");
                 return;
             }
             if (Math.abs(dx) > X_TOLERANCE)
             {
                 setMove(int(_kc[dx > 0 ? "gMoveRightCode" : "gMoveLeftCode"]));
-                show("跟随敌人后方");
+                show("追进射程");
                 return;
             }
             setMove(0);
-            var attackFacing:int = Number(_enemy["x"]) >= Number(me["x"]) ? 1 : -1;
+            var attackFacing:int = ex >= mx ? 1 : -1;
             if (int(me["panelDir"]) != attackFacing)
             {
-                // Turn with normal movement input, retaining engine restrictions.
                 setMove(int(_kc[attackFacing > 0 ? "gMoveRightCode" : "gMoveLeftCode"]));
                 setMove(0);
                 _turnUntil = now + 35;
@@ -168,15 +454,22 @@ package
             var key:int = readySkillKey(now);
             if (key)
             {
-                _retry[key] = now + 600; // Failed casts must not starve J attacks.
+                _retry[key] = now + 600;
                 pressAttack(key, now);
+                _jCombo = 0;
                 show("释放技能");
+                return;
             }
-            else
+            pressAttack(NORMAL_ATTACK, now);
+            _jCombo++;
+            if (_jCombo >= 4)
             {
-                pressAttack(NORMAL_ATTACK, now);
-                show("J 普攻");
+                _jCombo = 0;
+                _nextAttackAt += 140;
+                show("J 普攻 4/4");
+                return;
             }
+            show("J 普攻 " + _jCombo + "/4");
         }
 
         private function nearestEnemy():*
@@ -189,8 +482,8 @@ package
                     int(player["mapID"]) != _map) continue;
                 var dx:Number = Number(player["x"]) - Number(_me["x"]);
                 var dy:Number = Number(player["y"]) - Number(_me["y"]);
-                var length:Number = dx * dx + dy * dy;
-                if (length < distance) { best = player; distance = length; }
+                var len:Number = dx * dx + dy * dy;
+                if (len < distance) { best = player; distance = len; }
             }
             return best;
         }
@@ -206,8 +499,6 @@ package
             {
                 var data:* = _gd["g_skillList"]["getSkill"](id);
                 if (!data || int(data["hitTestMethod"]) != 1 || Number(data["rangeX"]) <= 0) continue;
-                // Aim near the centre of J's configured hit box, rather than at
-                // the edge of its reach. Y includes the game's hit-test offset.
                 _distance = Math.max(18, Number(data["x"]) + Number(data["rangeX"]) / 2);
                 _yOffset = Number(data["y"]) + Number(data["rangeY"]) / 2;
                 break;
@@ -325,11 +616,76 @@ package
             releaseKeys();
             _me = _enemy = null;
             _retry = {};
+            _jCombo = 0;
         }
 
         private function dead(player:*):Boolean { return Boolean(player["isDead"]) || Number(player["HP"]) <= 0; }
 
-        private function stop(message:String):void
+        // 隐藏“点击这里 返回神将世界哦！！”引导遮罩；同时兜底关闭结算面板
+        private function killGuideOverlay(now:int):void
+        {
+            if (now < _guideScanAt) return;
+            _guideScanAt = now + 700;
+            _evalFound = false;
+            try { scanGuide(_stage, 0); }
+            catch (error:Error) { }
+            if (_evalFound)
+            {
+                if (!_evalSince) _evalSince = now;
+                else if (now - _evalSince > 1500)
+                {
+                    _evalSince = 0;
+                    closeEvaluatePanel();
+                    scheduleLeave(now, 2500);
+                }
+            }
+            else
+            {
+                _evalSince = 0;
+            }
+        }
+
+        private function scanGuide(node:DisplayObject, depth:int):Boolean
+        {
+            if (depth > 12) return false;
+            if (!_evalFound && node && getQualifiedClassName(node) == "ui.compete::CompeteEvaluatePanel")
+                _evalFound = true;
+            if (node is TextField)
+            {
+                var tf:TextField = node as TextField;
+                var txt:String = tf.text;
+                if (txt && (txt.indexOf("返回神将世界") >= 0 || txt.indexOf("神将世界哦") >= 0))
+                {
+                    // 向上最多 3 层、且每层子节点不多的容器，避免误关整个界面层。
+                    var target:DisplayObject = node;
+                    var steps:int = 0;
+                    while (steps < 3)
+                    {
+                        var p:DisplayObjectContainer = target.parent as DisplayObjectContainer;
+                        if (!p || p == _stage || p.numChildren > 4) break;
+                        target = p;
+                        steps++;
+                    }
+                    if (target.visible && target.parent != null)
+                    {
+                        target.visible = false;
+                        status("已隐藏引导遮罩");
+                    }
+                    return false;
+                }
+            }
+            var c:DisplayObjectContainer = node as DisplayObjectContainer;
+            if (c)
+            {
+                for (var i:int = 0; i < c.numChildren; i++)
+                {
+                    if (scanGuide(c.getChildAt(i), depth + 1)) return true;
+                }
+            }
+            return false;
+        }
+
+        public function stop(message:String):void
         {
             _on = false;
             clearTarget();
@@ -342,13 +698,13 @@ package
         private function show(message:String):void
         {
             _message = message;
-            if (getTimer() >= _renderAt) { render(); _renderAt = getTimer() + 250; }
+            if (getTimer() >= _renderAt) { notifyStatus(); _renderAt = getTimer() + 250; }
         }
 
         private function status(message:String):void
         {
             _message = message;
-            render();
+            notifyStatus();
             try
             {
                 var log:URLLoader = new URLLoader();
@@ -363,27 +719,9 @@ package
             catch (error:Error) { }
         }
 
-        private function render():void
+        private function notifyStatus():void
         {
-            if (!_panel)
-            {
-                _panel = new Sprite();
-                _panel.graphics.beginFill(0x08111e, 0.9);
-                _panel.graphics.drawRect(0, 0, 970, 28);
-                _panel.graphics.endFill();
-                _panel.mouseEnabled = _panel.mouseChildren = false;
-                _panel.x = 15;
-                _panel.y = 28;
-                _text = new TextField();
-                _text.defaultTextFormat = new TextFormat(null, 12, 0x9fe0a0);
-                _text.width = 950;
-                _text.height = 25;
-                _text.x = 8;
-                _text.selectable = false;
-                _panel.addChild(_text);
-            }
-            _text.text = "Ctrl+F6 一键PK | " + _message + (_enemy ? " | 目标 " + int(_enemy["id"]) : "");
-            _stage.addChild(_panel);
+            if (_statusChanged != null) _statusChanged();
         }
 
         private function read(object:*, key:String, fallback:*):*

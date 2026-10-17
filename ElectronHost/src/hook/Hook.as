@@ -27,22 +27,27 @@ package
     [SWF(width="1000", height="560", backgroundColor="#000000", frameRate="29")]
     public class Hook extends Sprite
     {
-        // ===== F1 帮助面板文案 =====
+        // ===== F12 快捷键帮助 =====
         private static const HELP_LINES:Array = [
-            "Ctrl+F1　城池征战　开关",
-            "Ctrl+F2　天命兽剧情副本　开关",
-            "F2　　　活动/试炼塔副本　启动 / 停止",
-            "　　　　活动大厅 → 试炼塔(非GP)，副本结束后停止",
-            "F3　　　手动数据采集　开始 / 停止（默认关闭）",
-            "Ctrl+F5　魂器捕捉　开关",
-            "F5　　　魂器捕捉说明面板（可拖拽）",
-            "F6　　　帧率切换：30 / 60 FPS（默认60）",
-            "F1　　　关闭本面板（可拖拽）",
+            "【副本操作】",
+            "F1　城池征战　　　　　　开始 / 停止",
+            "F2　天命兽剧情副本　　　开始 / 停止",
+            "F3　离线规则刷日常　　　开始 / 停止（无需Python）",
+            "　　活动、灵武秘境、试炼塔第1/2/3/5项，次数打完",
+            "Ctrl+F3　活动 / 试炼塔副本　开始 / 停止（本地模型辅助）",
+            "F4　刷星魂石　　　　　　开始 / 停止",
             "",
-            "顶部状态条：功能 / 进行中副本 / 次数 / 总数"
+            "【功能操作】",
+            "F5　魂器捕捉　　　　　　开始 / 停止",
+            "F6　校场PK　　　　　　　开始 / 停止（1V1初级频道循环）",
+            "Ctrl+F7　过关斩将探查　　开始 / 停止（读副本配置）",
+            "",
+            "【登录器操作】",
+            "F9　手动数据采集　　　　开始 / 停止（默认关闭）",
+            "F10 帧率切换　　　　　　30 / 60 / 120 / 180"
         ];
 
-        // ===== Ctrl+F1 城池征战 常量 =====
+        // ===== F1 城池征战 常量 =====
         private static const ZC_PASS_ID:int = 117501;
         private static const ZC_TICK_MS:int = 500;
         private static const ZC_PREP_WAIT:int = 2500;
@@ -81,7 +86,7 @@ package
         private static const MT_WAIT_DONATE:int = 3;
         private static const MT_FINAL:int = 4;
 
-        // ===== Ctrl+F2 天命兽 常量与状态 =====
+        // ===== F2 天命兽 常量与状态 =====
         private static const TM_OFF:int = 0;
         private static const TM_PREP:int = 1;         // 准备（检查体力/能量）
         private static const TM_MAP:int = 2;          // 打开天命兽地图
@@ -129,22 +134,21 @@ package
         private var _hudText:TextField;
         private var _hudPollId:int = -1;
         private var _t0:int = -1;
-        private var _f1Held:Boolean = false;
-        private var _ctrlF1Held:Boolean = false;
-        private var _ctrlF2Held:Boolean = false;
-        private var _f2Held:Boolean = false;
-        private var _f3Held:Boolean = false;
-        private var _f5Held:Boolean = false;
-        private var _ctrlF5Held:Boolean = false;
+        private var _heldKeys:Object = {};
         private var _mythk:mythkF5;
+        private var _pk:mythkF9;
         private var _frameRateControl:FrameRateControl;
 
-        // F2 活动/试炼塔副本：等待真实回包、场景变化和副本结算。
+        // F3 活动/试炼塔副本：等待真实回包、场景变化和副本结算。
         private var _dailyOn:Boolean = false;
+        private var _dailyOffline:Boolean = false;
+        private var _dailyCombat:DailyCombatControl;
         private var _dailyTimer:int = -1;
         private var _dailyState:String = "OFF";
         private var _dailySince:int = 0;
         private var _dailyHeartbeat:int = 0;
+        // 需要只打一次的日常副本；现在按“把战斗次数全部打完”，不再限制单次。
+        private static const DAILY_ONCE:Object = {};
         private var _dailyJobs:Array = [];
         private var _dailyIndex:int = 0;
         private var _dailyJob:Object;
@@ -183,7 +187,7 @@ package
         private var _battleAILogAt:int = -10000;
         private var _battleAILastAction:String = "";
 
-        // F3只观察真实舞台键盘事件，绝不调用作战/移动/奖励处理。
+        // F9只观察真实舞台键盘事件，绝不调用作战/移动/奖励处理。
         private var _demoOn:Boolean = false;
         private var _demoEnabled:Boolean = false;
         private var _demoSegment:int = 0;
@@ -210,12 +214,14 @@ package
         private var _demoDropped:int = 0;
         private var _demoSessionDropped:int = 0;
 
-        // ===== Ctrl+F2 天命兽剧情副本 状态 =====
+        // ===== F2 天命兽剧情副本 状态 =====
         private var _tmOn:Boolean = false;
+        private var _starOn:Boolean = false;
+        private var _starVitalityTries:int = 0;
         private var _tmState:int = TM_OFF;
         private var _tmSince:int = 0;
         private var _tmTickId:int = -1;
-        private var _tmMsg:String = "未运行（Ctrl+F2 开启）";
+        private var _tmMsg:String = "未运行（F2 开启）";
         private var _tmHooked:Boolean = false;
         private var _tmRounds:int = 0;           // 完成的剧情副本次数
         private var _tmDungeonIdx:int = 0;       // 当前刷到第几个剧情副本
@@ -247,12 +253,12 @@ package
         private var _tmReviveAt:int = 0;        // 最近一次点复活的时间
         private static const TM_CLEARS_PER_DUNGEON:int = 10; // 每副本刷10次再换下一个
 
-        // ===== Ctrl+F1 城池征战 状态 =====
+        // ===== F1 城池征战 状态 =====
         private var _zcOn:Boolean = false;
         private var _zcState:int = ZC_OFF;
         private var _zcSince:int = 0;
         private var _zcTickId:int = -1;
-        private var _zcMsg:String = "未运行（Ctrl+F1 开启）";
+        private var _zcMsg:String = "未运行（F1 开启）";
         private var _zcRounds:int = 0;
         private var _zcHooked:Boolean = false;
         private var _zcMatchPid:int = 0;
@@ -282,16 +288,18 @@ package
         {
             removeEventListener(Event.ADDED_TO_STAGE, onAdded);
             _t0 = getTimer();
-            stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown);
-            stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp);
+            stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown, true, 500);
+            stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown, false, 500);
+            stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp, true, 500);
+            stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp, false, 500);
             stage.addEventListener(Event.DEACTIVATE, dailyDeactivate);
             stage.addEventListener(Event.ACTIVATE, demoActivate);
             stage.addEventListener(MouseEvent.CLICK, demoClick, true);
             stage.addEventListener(MouseEvent.MOUSE_MOVE, onDragMove);
             stage.addEventListener(MouseEvent.MOUSE_UP, onDragEnd);
             postLog("###CLEAR###\n===== Hook 启动 =====\n");
-            logLine("[后台学习] 默认关闭，按 F3 开始采集");
-            _frameRateControl = new FrameRateControl(stage, logLine);
+            logLine("[后台学习] 默认关闭，按 F9 开始采集");
+            _frameRateControl = new FrameRateControl(stage, logLine, fpsExtraText);
             boot();
         }
 
@@ -343,115 +351,121 @@ package
         // ===== 按键 =====
         private function onKeyDown(e:KeyboardEvent):void
         {
-            if (e.keyCode == Keyboard.F3 && !e.ctrlKey && !e.altKey && !e.shiftKey)
+            var key:int = int(e.keyCode);
+            if (key == Keyboard.F3 && e.ctrlKey && !e.altKey && !e.shiftKey)
             {
-                if (!_f3Held) { _f3Held = true; toggleDemo(); }
-                e.preventDefault();
-                e.stopImmediatePropagation();
+                e.preventDefault(); e.stopImmediatePropagation();
+                var chord:String = "ctrl-f3";
+                if (_heldKeys[chord]) return;
+                _heldKeys[chord] = true;
+                if (!_dailyOn || _dailyOffline) stopOtherScripts("daily");
+                toggleDaily(false); hudUpdate(); return;
+            }
+            if (key == 70 && e.ctrlKey && !e.altKey && !e.shiftKey)
+            {
+                e.preventDefault(); e.stopImmediatePropagation();
+                var c7:String = "ctrl-f7";
+                if (_heldKeys[c7]) return;
+                _heldKeys[c7] = true;
+                conquerProbeToggle(); hudUpdate(); return;
+            }
+            if (e.ctrlKey || e.altKey || e.shiftKey || !isScriptKey(key))
+            {
+                demoKey(e, true);
                 return;
             }
-            demoKey(e, true);
-            if (e.keyCode == Keyboard.F1)
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            if (_heldKeys[key]) return;
+            _heldKeys[key] = true;
+            if (key == Keyboard.F12) { toggleHelp(); return; }
+            if (key == Keyboard.F9) { toggleDemo(); return; }
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"] || Number(gd["me"]["maxHP"]) <= 0)
             {
-                if (e.ctrlKey)
-                {
-                    if (!_ctrlF1Held)
-                    {
-                        _ctrlF1Held = true;
-                        if (_demoOn) demoStop("切换到城池征战");
-                        toggleCampaign();
-                    }
-                }
-                else
-                {
-                    if (!_f1Held)
-                    {
-                        _f1Held = true;
-                        toggleHelp();
-                    }
-                }
+                logLine("[快捷键] 请进入游戏后再启动脚本");
+                return;
             }
-            else if (e.keyCode == Keyboard.F2)
+            switch (key)
             {
-                if (e.ctrlKey)
-                {
-                    if (!_ctrlF2Held)
-                    {
-                        _ctrlF2Held = true;
-                        if (_demoOn) demoStop("切换到 Ctrl+F2");
-                        if (_dailyOn) dailyStop("切换到 Ctrl+F2");
-                        toggleTM();
-                    }
-                }
-                else if (!_f2Held && !e.altKey && !e.shiftKey)
-                {
-                    _f2Held = true;
-                    if (_demoOn) demoStop("切换到 F2");
-                    toggleDaily();
-                }
+                case Keyboard.F1:
+                    if (!_zcOn) stopOtherScripts("campaign");
+                    toggleCampaign(); break;
+                case Keyboard.F2:
+                    if (_starOn) tmStop("切换到天命兽剧情副本");
+                    if (!_tmOn) stopOtherScripts("tm");
+                    toggleTM(); break;
+                case Keyboard.F3:
+                    if (!_dailyOn || !_dailyOffline) stopOtherScripts("daily");
+                    toggleDaily(true); break;
+                case Keyboard.F4:
+                    if (!_starOn) stopOtherScripts("star");
+                    toggleTM(true); break;
+                case Keyboard.F5:
+                    if (!_mythk || !_mythk.capturing) stopOtherScripts("capture");
+                    ensureMythk().toggleCapture(); break;
+                case Keyboard.F6:
+                    if (!_pk || !_pk.running) stopOtherScripts("pk");
+                    ensurePK().togglePK(); break;
             }
-            else if (e.keyCode == Keyboard.F5)
-            {
-                if (e.ctrlKey)
-                {
-                    if (!_ctrlF5Held)
-                    {
-                        _ctrlF5Held = true;
-                        if (_demoOn) demoStop("切换到魂器捕捉");
-                        ensureMythk().toggleCapture();
-                    }
-                }
-                else if (!_f5Held && !e.altKey && !e.shiftKey)
-                {
-                    _f5Held = true;
-                    ensureMythk().showHelp();
-                }
-            }
+            hudUpdate();
+        }
+
+        private function isScriptKey(key:int):Boolean
+        {
+            return key == Keyboard.F1 || key == Keyboard.F2 || key == Keyboard.F3 || key == Keyboard.F4
+                || key == Keyboard.F5 || key == Keyboard.F6 || key == Keyboard.F9 || key == Keyboard.F12;
+        }
+
+        private function stopOtherScripts(next:String):void
+        {
+            if (_demoOn) demoStop("自动脚本运行，暂停手动采集");
+            if (next != "campaign" && _zcOn) zcStop("切换脚本");
+            if (next != "tm" && _tmOn) tmStop("切换脚本");
+            if (next != "daily" && _dailyOn) dailyStop("切换脚本");
+            if (next != "capture" && _mythk && _mythk.capturing) _mythk.stopCapture("切换脚本");
+            if (next != "pk" && _pk && _pk.running) _pk.stop("切换脚本");
         }
 
         private function ensureMythk():mythkF5
         {
             if (!_mythk)
             {
-                _mythk = new mythkF5(stage);
+                _mythk = new mythkF5(stage, hudUpdate);
             }
             return _mythk;
         }
 
-        private function onKeyUp(e:KeyboardEvent):void
+        private function ensurePK():mythkF9
         {
-            demoKey(e, false);
-            if (e.keyCode == Keyboard.F1)
-            {
-                _f1Held = false;
-                _ctrlF1Held = false;
-            }
-            else if (e.keyCode == Keyboard.F2)
-            {
-                _ctrlF2Held = false;
-                _f2Held = false;
-            }
-            else if (e.keyCode == Keyboard.F5)
-            {
-                _f5Held = false;
-                _ctrlF5Held = false;
-            }
-            else if (e.keyCode == Keyboard.F3) _f3Held = false;
+            if (!_pk) _pk = new mythkF9(stage, hudUpdate);
+            return _pk;
         }
 
-        // ===== F2 活动大厅 / 试炼塔副本 =====
+        private function onKeyUp(e:KeyboardEvent):void
+        {
+            delete _heldKeys[e.keyCode];
+            if (int(e.keyCode) == Keyboard.F3 && (e.ctrlKey || e.altKey || e.shiftKey)) delete _heldKeys["ctrl-f3"];
+            if (int(e.keyCode) == 70 && (e.ctrlKey || e.altKey || e.shiftKey)) delete _heldKeys["ctrl-f7"];
+            if (!e.ctrlKey && !e.altKey && !e.shiftKey && isScriptKey(int(e.keyCode)))
+            {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+            }
+            else demoKey(e, false);
+        }
+
+        // ===== F3 活动大厅 / 试炼塔副本 =====
         private function dailyDeactivate(e:Event):void
         {
-            _f2Held = false;
-            _ctrlF2Held = false;
-            _f3Held = false;
+            _heldKeys = {};
             _demoFocused = false;
             _demoHeld = {};
             _demoEvents = [];
             _demoSegment++;
         }
 
-        // ===== F3 手动刷图示范（只读采集 + 本地可靠队列） =====
+        // ===== F9 手动刷图示范（只读采集 + 本地可靠队列） =====
         private function demoActivate(e:Event):void
         {
             _demoFocused = true;
@@ -462,12 +476,12 @@ package
             _demoEnabled = !_demoEnabled;
             if (!_demoEnabled)
             {
-                if (_demoOn) demoStop("用户按 F3 暂停后台学习");
+                if (_demoOn) demoStop("用户按 F9 停止采集");
                 else logLine("[后台学习] 用户已暂停采集");
             }
             else
             {
-                logLine("[后台学习] 用户按 F3 开启采集，进入游戏后记录手动操作");
+                logLine("[后台学习] 用户按 F9 开启采集，进入游戏后记录手动操作");
                 if (_demoTimer < 0) _demoTimer = setInterval(demoTick, 250);
                 demoTick();
             }
@@ -476,7 +490,7 @@ package
 
         private function demoAutomation():Boolean
         {
-            return _dailyOn || _tmOn || _zcOn || (_mythk && _mythk.capturing);
+            return _dailyOn || _tmOn || _zcOn || (_mythk && _mythk.capturing) || (_pk && _pk.running);
         }
 
         private function demoStart():void
@@ -493,18 +507,18 @@ package
             dailyHook(5387);
             dailyHook(5451);
             if (_demoTimer < 0) _demoTimer = setInterval(demoTick, 250);
-            logLine("[后台学习] F3采集已开始，再按 F3 停止");
+            logLine("[后台学习] F9采集已开始，再按 F9 停止");
             hudUpdate();
         }
 
         private function demoStop(reason:String):void
         {
             if (!_demoOn) return;
-            if (_demoEpisode) demoFinish("stopped", "F3");
-            demoEnqueue("session_end", null, "stopped", "F3");
+            if (_demoEpisode) demoFinish("stopped", "F9");
+            demoEnqueue("session_end", null, "stopped", "F9");
             _demoOn = false;
             _demoHeld = {}; _demoEvents = [];
-            logLine("[F3示范] 停止采集：" + reason + "；已确认保存=" + _demoSaved
+            logLine("[F9采集] 停止采集：" + reason + "；已确认保存=" + _demoSaved
                 + " 待上传=" + _demoQueue.length + " 缓冲丢弃=" + _demoDropped);
             demoPump();
             hudUpdate();
@@ -593,7 +607,7 @@ package
                             {
                                 _demoEpisode = _demoSession + ":" + (++_demoEpisodeNo);
                                 _demoDied = false;
-                                logLine("[F3示范] 开始战斗 episode=" + _demoEpisode + " 武魂=" + me["soulID"] + " 地图=" + me["mapID"]);
+                                logLine("[F9采集] 开始战斗 episode=" + _demoEpisode + " 武魂=" + me["soulID"] + " 地图=" + me["mapID"]);
                             }
                             if (_demoEpisode)
                             {
@@ -618,7 +632,7 @@ package
                 if (getTimer() - _demoErrorAt > 10000)
                 {
                     _demoErrorAt = getTimer();
-                    logLine("[F3示范] 采集异常：" + err.message);
+                    logLine("[F9采集] 采集异常：" + err.message);
                 }
                 demoPump();
             }
@@ -633,7 +647,7 @@ package
         {
             if (!_demoEpisode) return;
             demoEnqueue("finish", _demoLastState, outcome, source);
-            logLine("[F3示范] 战斗结束 outcome=" + outcome + " source=" + source + " episode=" + _demoEpisode);
+            logLine("[F9采集] 战斗结束 outcome=" + outcome + " source=" + source + " episode=" + _demoEpisode);
             _demoEpisode = ""; _demoPartial = false;
             _demoHeld = {}; _demoEvents = [];
             _demoAwaitLeave = dailyInFight();
@@ -766,7 +780,7 @@ package
                     if (now - _demoErrorAt > 10000)
                     {
                         _demoErrorAt = now;
-                        logLine("[F3示范] 等待本地TCP 127.0.0.1:8767；待上传=" + _demoQueue.length);
+                        logLine("[F9采集] 等待本地TCP 127.0.0.1:8767；待上传=" + _demoQueue.length);
                     }
                     return;
                 }
@@ -799,7 +813,7 @@ package
             if (getTimer() - _demoErrorAt > 10000)
             {
                 _demoErrorAt = getTimer();
-                logLine("[F3示范] 本地知识库未确认保存：" + message + "；待上传=" + _demoQueue.length);
+                logLine("[F9采集] 本地知识库未确认保存：" + message + "；待上传=" + _demoQueue.length);
             }
         }
 
@@ -822,6 +836,7 @@ package
         {
             if (state != "FIGHT")
             {
+                if (_dailyCombat) _dailyCombat.reset();
                 battleAIReset();
                 if (_battleAIControlTimer >= 0) clearInterval(_battleAIControlTimer);
                 _battleAIControlTimer = -1;
@@ -850,12 +865,17 @@ package
             hudUpdate();
         }
 
-        private function toggleDaily():void
+        private function toggleDaily(offline:Boolean = false):void
         {
-            if (_dailyOn) { dailyStop("用户按 F2 停止"); return; }
+            if (_dailyOn)
+            {
+                var same:Boolean = _dailyOffline == offline;
+                dailyStop(same ? "用户按热键停止" : "切换日常作战模式");
+                if (same) return;
+            }
             var gd:* = def("data.GameData");
-            if (!gd || !gd["me"]) { logLine("[日常] 请进入游戏后按 F2"); return; }
-            if (zcIsInRoom()) { logLine("[日常] 请先退出当前队伍/副本，再按 F2"); return; }
+            if (!gd || !gd["me"]) { logLine("[日常] 请进入游戏后按 F3"); return; }
+            if (zcIsInRoom()) { logLine("[日常] 请先退出当前队伍/副本，再按 F3"); return; }
             if (_zcOn) toggleCampaign();
             if (_tmOn) toggleTM();
             _dailyJobs = []; _dailySummary = [];
@@ -864,6 +884,9 @@ package
             _dailyUsed = {}; _dailyBlocked = {};
             _dailyJob = null;
             _dailyOn = true;
+            _dailyOffline = offline;
+            if (!_dailyCombat) _dailyCombat = new DailyCombatControl(def, logLine);
+            logLine("[日常模式] " + (offline ? "F3 离线I技能规则（不请求Python）" : "Ctrl+F3 本地模型辅助，I技能执行"));
             _battleAISession = String(new Date().time);
             _dailyHeartbeat = getTimer();
             try
@@ -872,13 +895,12 @@ package
                 for each (var pid:int in [5377,5387,5449,5451]) dailyHook(pid);
                 dailyState("BOOT");
                 dailySend("net.protocol.pass.Send", "getPassList");
-                dailyInstance("func.sportGameThird.SportGameThirdControl")["openPanel"](5);
                 _dailyTimer = setInterval(dailyTick, 500);
             }
             catch (err:Error) { dailyStop(err.message); }
         }
 
-        // 原回调先处理数据；只窥探字节并恢复位置。重启F2不重复包装。
+        // 原回调先处理数据；只窥探字节并恢复位置。重启F3不重复包装。
         private function dailyHook(pid:int):void
         {
             if (_dailyHooks[pid]) return;
@@ -927,7 +949,7 @@ package
             }
             catch (eClick:Error)
             {
-                // 游戏原生回调异常（如 #1069）不应终止F2流程
+                // 游戏原生回调异常（如 #1069）不应终止F3流程
                 logLine("[日常点击异常] " + name + " " + eClick.message);
                 return true;
             }
@@ -944,59 +966,33 @@ package
         private function dailyBuildJobs():void
         {
             var model:* = dailyInstance("data.Adventure.AdventureModel");
-            var cfg:* = dailyInstance("func.sportGameThird.data.SportGameActivityConfigData");
-            cfg["initConfig"]();
-            var seen:Object = {};
-            for each (var activityId:int in cfg["getActivityDic"]())
+            if (DungeonScanCache.holdsJobs(model))
             {
-                var activity:* = cfg["getItem"](activityId);
-                if (!activity) continue;
-                var id:int = int(activity["adventure"]);
-                var ad:* = model["getDataById"](id);
-                var name:String = String(activity["activityName"]);
-                var passNames:String = name + (ad ? " " + ad["title"] + " " + ad["passName"] : "");
-                if (/煮酒盛宴|异域国度/.test(passNames))
+                _dailyJobs = DungeonScanCache.jobs();
+                for (var i:int = 0; i < _dailyJobs.length; i++)
                 {
-                    logLine("[日常大厅跳过] " + name + " id=" + id + " 用户指定排除副本");
-                    continue;
+                    _dailyJobs[i].done = false;
+                    _dailyJobs[i].quota = null;
                 }
-                // 大厅中的小游戏/煮酒/竞技不是普通副本；试炼塔留到第二阶段。
-                if (!ad || int(ad["teamType"]) == 3 || /煮酒|盛宴|竞技|PK/i.test(name))
-                {
-                    logLine("[日常大厅跳过] " + name + " id=" + id + " 非普通活动副本/留待试炼塔");
-                    continue;
-                }
-                if (!seen[id]) { seen[id] = true; _dailyJobs.push({id:id, name:name, tower:false}); }
+                logLine("[日常扫描] 复用缓存副本列表共=" + _dailyJobs.length + "，本次未重新扫描");
             }
-            for each (ad in model["getTeamListByType"](3))
+            else
             {
-                if (!ad || seen[int(ad["id"])]) continue;
-                id = int(ad["id"]);
-                name = String(ad["title"]);
-                if (/轮回莲台|卧龙塔|冰龙之灾/.test(name + " " + ad["passName"]))
-                {
-                    logLine("[日常试炼塔跳过] " + name + " id=" + id + " 用户指定排除副本");
-                    continue;
-                }
-                seen[id] = true;
-                _dailyJobs.push({id:id, name:name, tower:true});
+                _dailyJobs = DungeonScan.jobs(model, logLine);
+                DungeonScanCache.putJobs(model, _dailyJobs);
+                logLine("[日常发现] 活动全部+其他秘境+试炼塔第1/2/3/5项，共=" + _dailyJobs.length);
             }
-            var limitedJobs:Array = [];
             for each (var job:Object in _dailyJobs)
             {
                 var quota:Object = dailyQuota(job);
-                if (!quota.limited)
-                {
-                    logLine("[日常副本跳过] " + job.name + " id=" + job.id + " 无次数限制，排除");
-                    continue;
-                }
-                limitedJobs.push(job);
-                logLine("[日常次数] " + job.name + " id=" + job.id + " tower=" + job.tower
+                // 明确指定的单次副本只打一次；其余按次数打完。
+                job.once = Boolean(DAILY_ONCE[int(job.id)]) || !quota.limited;
+                logLine("[日常次数] " + job.name + " id=" + job.id + " 类型=" + job.kind + " tower=" + job.tower
                     + " 配置=" + quota.counts + " GP额外=" + quota.gp + " 已用=" + quota.used
-                    + " 上限=" + quota.max + " 共享键=" + quota.key);
+                    + " 上限=" + quota.max + " 共享键=" + quota.key + " 非GP=" + job.nonGP
+                    + (job.once ? " 只打一次" : ""));
             }
-            _dailyJobs = limitedJobs;
-            logLine("[日常发现] 有次数限制的活动/试炼塔副本共=" + _dailyJobs.length);
+            logLine("[日常次数] 本轮待打副本共=" + _dailyJobs.length);
         }
 
         private function dailyQuota(job:Object):Object
@@ -1018,9 +1014,10 @@ package
             var max:int;
             if (lg || (counts && counts.length > 1))
             {
-                max = int(model["getLimitCount"](int(job.id)));
-                // 保留周末次数，仅减GP。共享组使用同一份used防止换难度绕过上限。
-                if (job.tower && (int(gd["me"]["vipStatus"]) == 1 || int(gd["me"]["vipStatus"]) == 3)) max -= gp;
+                var base:int = lg ? int(lg["maxCnt"]) : int(counts[0]);
+                var holiday:int = Boolean(gd["holiday"]) ? (lg ? int(lg["holidayExtra"]) : (counts.length > 2 ? int(counts[2]) : 0)) : 0;
+                max = DailyCombatRules.quotaLimit(base, gp, holiday,
+                    int(gd["me"]["vipStatus"]) == 1 || int(gd["me"]["vipStatus"]) == 3, Boolean(job.nonGP));
             }
             else if (job.tower) max = pd ? int(pd["cycleCount"]) : 0;
             else max = 0; // 活力型无限副本排除，不再提供单次挑战额度。
@@ -1102,7 +1099,13 @@ package
                             _dailySummary.push("战斗10分钟超时：" + _dailyJob.name);
                             dailyExitJob(false); return;
                         }
-                        if (now - _dailySince > 3000 && _dailyAction != 2) { _dailyAction = 2; tmSendAIStart(); }
+                        if (now - _dailySince > 3000 && _dailyAction != 2)
+                        {
+                            _dailyAction = 2;
+                            // 服务端AI会用普通攻击自动战斗，离线模式必须关掉。
+                            if (!_dailyOffline) tmSendAIStart();
+                            else logLine("[离线日常] 不启用服务端AI，仅由I技能自主战斗");
+                        }
                         // 死亡不复活，直接跳过该副本挑战下一个。
                         var gd:* = def("data.GameData");
                         if (gd && gd["me"] && Boolean(gd["me"]["isDead"]))
@@ -1172,7 +1175,6 @@ package
             var rc:* = dailyInstance("control.room.RoomControl");
             var skip:String = "";
             if (_dailyBlocked[_dailyJob.id] || _dailyJob.done) skip = "已处理/本轮失败跳过";
-            else if (!q.limited) skip = "无次数限制，排除";
             else if (q.limited && q.used >= q.max) skip = "次数已用完(非GP上限已过滤)";
             else if (!rc["checkTime"](int(_dailyJob.id))) skip = "当前未开放";
             else if (!rc["checkLevelEnough"](int(_dailyJob.id), true)) skip = "等级不足";
@@ -1185,8 +1187,6 @@ package
                 _dailyIndex++;
                 return;
             }
-            // 用户指定只打一次的副本（如兵贵神速）：成功一次后标记done，不再重复
-            if (DAILY_ONCE[int(_dailyJob.id)]) _dailyJob.once = true;
             _dailyJob.quota = q;
             _dailyAction = 0;
             _dailyPassResult = -1;
@@ -1218,6 +1218,7 @@ package
 
         private function dailyRelease():void
         {
+            if (_dailyCombat) _dailyCombat.reset();
             battleAIRelease();
             tmReleaseMove();
             var keys:* = def("control.KeyControl");
@@ -1231,36 +1232,98 @@ package
             _dailyAttackKeyUpAt = 0;
         }
 
-        // F2 每tick独立追怪：技能CD好了优先释放，其次追怪/走位/传送门。
+        // F3 每tick独立追怪：技能CD好了优先释放，其次追怪/走位/传送门。
         private var _dailyStuckX:Number = -99999;
         private var _dailyStuckY:Number = -99999;
         private var _dailyStuckAt:int = 0;
         private var _dailyAttackAt:int = 0;
         private var _dailyAttackKeyUpAt:int = 0;
-        // 只打一次的副本（用户指定，不刷满次数）
-        private static const DAILY_ONCE:Object = { 700002: true };
+
+        // F3 离线模式只按 I（gAttack_2Code）。
+        private function dailyICode():int
+        {
+            var kc:* = def("control.KeyControl");
+            var code:int = kc ? int(kc["gAttack_2Code"]) : 0;
+            return code > 0 ? code : 73;
+        }
+
+        // F3 离线战斗：目标仍来自 F3 的 tmNearestMonster（阵营地图），
+        // 但追怪/攻击/蓄力/普攻与过图全部复用 F2 的 tmSkillTick + tmMoveTowardPortal。
+        private function dailyOfflineTick(now:int):Object
+        {
+            if (_tmPortalId < 0) dailyScanPortal();
+            var target:Object = tmNearestMonster();
+            // 服务端 28724 推的门立刻通行；主动扫描到的门要等清完怪再走。
+            var toPortal:Boolean = _tmPortalId >= 0 && (_tmPortalFrom28724 || !target);
+            if (toPortal)
+            {
+                dailyToPortal(now);
+            }
+            else
+            {
+                // 无门可走就按 F2 打法追最近的怪：CD内J普攻贴近，CD好后蓄力I。
+                if (_tmPortalId >= 0 && !_tmPortalFrom28724 && target
+                    && now - _dailyScanPortalLogAt > 3000)
+                {
+                    _dailyScanPortalLogAt = now;
+                    logLine("[离线日常] 扫描门待清怪 id=" + _tmPortalId);
+                }
+                tmSkillTick(now);
+            }
+            // 传送门长时间未切图则清除重扫，避免无效坐标卡死。
+            if (_tmPortalId >= 0)
+            {
+                if (_dailyPortalStuckAt == 0) _dailyPortalStuckAt = now;
+                else if (now - _dailyPortalStuckAt > 45000)
+                {
+                    logLine("[离线日常] 45秒未切图，清除传送门重扫 id=" + _tmPortalId);
+                    _tmPortalId = -1;
+                    _dailyPortalStuckAt = 0;
+                }
+            }
+            else _dailyPortalStuckAt = 0;
+            return target;
+        }
 
         private function dailyCombatTick(now:int):void
         {
             var gd:* = def("data.GameData");
             var me:* = gd ? gd["me"] : null;
             if (!me) return;
+            var target:Object;
+            var targetId:int = -1;
+            if (_dailyOffline)
+            {
+                target = dailyOfflineTick(now);
+                targetId = target ? int(target.id) : -1;
+                if (targetId != _dailyTrackTarget || now - _dailyTrackAt >= 3000)
+                {
+                    _dailyTrackAt = now; _dailyTrackTarget = targetId;
+                    logLine("[离线日常] 模式=" + (_tmPortalId >= 0 && (_tmPortalFrom28724 || !target) ? "传送门" : (target ? "追怪/攻击" : "等待传送门"))
+                        + " 目标=" + targetId
+                        + " 距离=" + (target ? Number(target.dist).toFixed(1) : "-")
+                        + " 蓄力=" + _tmCharging + " 传送门=" + _tmPortalId);
+                }
+                dailyAntiStuck(now, me, dailyICode());
+                return;
+            }
             if (_tmPortalId < 0) dailyScanPortal();
-            var target:Object = tmNearestMonster();
-            var targetId:int = target ? int(target.id) : -1;
+            target = tmNearestMonster();
+            targetId = target ? int(target.id) : -1;
             // 本地策略接管战斗；已确认的28724门仍优先通行。
             if (target && !(_tmPortalId >= 0 && _tmPortalFrom28724))
             {
                 if (battleAITick(now, me)) return;
             }
-            // 扫描门有怪时先清怪，避免每次清门后下一tick又扫描同一个门。
-            if (_tmPortalId >= 0 && !_tmPortalFrom28724 && target)
+            // 扫描门遇怪先打怪，但保留门坐标，清完怪直接走（不再每tick清掉重扫）。
+            if (_tmPortalId >= 0 && !_tmPortalFrom28724 && target
+                && now - _dailyScanPortalLogAt > 3000)
             {
-                logLine("[日常传送门] 扫描门遇怪超时，先清怪 id=" + _tmPortalId);
-                _tmPortalId = -1;
-                _dailyPortalStuckAt = 0;
+                _dailyScanPortalLogAt = now;
+                logLine("[日常传送门] 扫描门待清怪 id=" + _tmPortalId);
             }
-            var mode:String = _tmPortalId >= 0 ? "传送门" : (target ? "攻击/走位" : "等待怪物");
+            var walkPortal:Boolean = _tmPortalId >= 0 && (_tmPortalFrom28724 || !target);
+            var mode:String = walkPortal ? "传送门" : (target ? "攻击/走位" : "等待传送门");
             if (_tmPortalId < 0 && target && !_tmCharging
                 && (Number(target.dist) > 180 || Math.abs(Number(target.y) - Number(me["y"])) > 70))
                 mode = "追怪";
@@ -1299,17 +1362,16 @@ package
                 }
             }
             else _dailyPortalStuckAt = 0;
-            // 有怪且无传送门：优先 tmSkillTick（CD好→接近后蓄力；CD中→走位贴近）。
-            // 不再用纯追怪短路，避免技能好了还在跑却不放。
+            // 传送门模式：只走向门，不打怪（避免被怪牵制卡住）
+            if (walkPortal)
+            {
+                dailyToPortal(now);
+                return;
+            }
+            // 没怪也没门：等28724推门，先松手别乱跑
             if (!target && _tmPortalId < 0)
             {
                 dailyRelease();
-                return;
-            }
-            // 传送门模式：只走向门，不打怪（避免被怪牵制卡住）
-            if (_tmPortalId >= 0)
-            {
-                tmMoveTowardPortal(now);
                 return;
             }
             tmSkillTick(now);
@@ -1391,6 +1453,12 @@ package
                     battleAIReset();
                     return;
                 }
+                if (_dailyOffline)
+                {
+                    // 100ms 节奏驱动 I 技能长按/松开；500ms 的日常流程只负责副本推进与日志。
+                    if (_dailyCombat) dailyOfflineTick(getTimer());
+                    return;
+                }
                 if ((_tmPortalId >= 0 && _tmPortalFrom28724) || !tmNearestMonster())
                 {
                     if (_battleAIRequest || _battleAIControlling) battleAIReset();
@@ -1440,7 +1508,7 @@ package
             return now < _battleAIUntil;
         }
 
-        // F2决策和F3示范共享只读状态，采集不会触发任何游戏操作。
+        // F3决策和F9采集共享只读状态，采集不会触发任何游戏操作。
         private function battleSnapshot(me:*, session:String, episode:String):XML
         {
             var gd:* = def("data.GameData");
@@ -1460,21 +1528,18 @@ package
             p.@energy = Number(me["iCurSPV"]); p.@heroism = Number(me["curEMP"]);
             p.@unrivalled = Number(me["curGMP"]);
             state.appendChild(p);
-            var map:* = gd["g_monsterList"] ? gd["g_monsterList"]["map"] : null;
-            var list:* = map && "content" in map ? map["content"] : map;
+            var list:Array = BattleTargets.collect(def, me, true);
             var count:int = 0;
-            for each (var m:* in list)
+            for each (var target:Object in list)
             {
-                if (!m || isNaN(Number(m["HP"])) || Number(m["HP"]) <= 0) continue;
-                if (isNaN(Number(m["x"])) || isNaN(Number(m["y"]))) continue;
-                if ("social" in m && (int(m["social"]) == 0 || int(m["social"]) == int(me["social"]))) continue;
-                if (("isDeath" in m && Boolean(m["isDeath"])) || ("isDead" in m && Boolean(m["isDead"]))) continue;
-                var enemy:XML = <monster/>;
-                enemy.@id = int(m["id"]); enemy.@x = Number(m["x"]); enemy.@y = Number(m["y"]);
+                var m:* = target.role;
+                var enemy:XML = target.neutral ? <obstacle/> : <monster/>;
+                enemy.@id = target.id; enemy.@x = Number(m["x"]); enemy.@y = Number(m["y"]);
                 enemy.@hp = Number(m["HP"]);
                 enemy.@act = int(m["actID"]); enemy.@skill = int(m["curSkillID"]);
                 enemy.@soul = int(m["soulID"]); enemy.@dir = int(m["panelDir"]);
                 enemy.@height = Number(m["h"]);
+                if (target.neutral) enemy.@obstacle = int("isObstacle" in m ? m["isObstacle"] : 0);
                 var enemySkill:* = gd["g_skillAll"] ? gd["g_skillAll"]["getSkill"](int(m["curSkillID"])) : null;
                 if (enemySkill)
                 {
@@ -1645,6 +1710,30 @@ package
             }
         }
 
+        // 走向传送门（F3 与 F2 共用）：先松开蓄力/走位键，再调 F2 的 tmMoveTowardPortal。
+        private function dailyToPortal(now:int):void
+        {
+            try
+            {
+                if (_tmCharging)
+                {
+                    var kc:* = def("control.KeyControl");
+                    if (kc)
+                    {
+                        kc["doKeyUp"](int(kc["gAttack_2Code"]) > 0 ? int(kc["gAttack_2Code"]) : 73);
+                    }
+                    _tmCharging = false;
+                }
+                tmReleaseMove();
+                tmMoveTowardPortal(now);
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        private var _dailyScanPortalLogAt:int = 0;
+
         private function dailyScanPortal():void
         {
             try
@@ -1675,7 +1764,7 @@ package
         }
 
         // 位置卡住超1.5秒 → 按攻击键脱困（不用跳跃），2秒内不重复；蓄力中不触发
-        private function dailyAntiStuck(now:int, me:*):void
+        private function dailyAntiStuck(now:int, me:*, antiKey:int = 0):void
         {
             try
             {
@@ -1685,14 +1774,14 @@ package
                     var kcUp:* = def("control.KeyControl");
                     if (kcUp)
                     {
-                        var atkUp:int = int(kcUp["gAttack_Code"]);
+                        var atkUp:int = antiKey > 0 ? antiKey : int(kcUp["gAttack_Code"]);
                         if (atkUp <= 0) atkUp = 74;
                         kcUp["doKeyUp"](atkUp);
                     }
                     _dailyAttackKeyUpAt = 0;
                 }
                 // 蓄力I技能中不算卡住，避免打断蓄力
-                if (_tmCharging)
+                if (_tmCharging || (_dailyCombat && _dailyCombat.holding))
                 {
                     _dailyStuckX = Number(me["x"]);
                     _dailyStuckY = Number(me["y"]);
@@ -1713,7 +1802,7 @@ package
                 _dailyAttackAt = now;
                 var kc:* = def("control.KeyControl");
                 if (!kc) return;
-                var atk:int = int(kc["gAttack_Code"]);
+                var atk:int = antiKey > 0 ? antiKey : int(kc["gAttack_Code"]);
                 if (atk <= 0) atk = 74;
                 kc["doKeyDown"](atk);
                 _dailyAttackKeyUpAt = now + 150;
@@ -1850,7 +1939,7 @@ package
             }
         }
 
-        // ===== Ctrl+F1 城池征战 =====
+        // ===== F1 城池征战 =====
         private function toggleCampaign():void
         {
             if (_zcOn)
@@ -1863,7 +1952,7 @@ package
                 }
                 zcCloseAttackPanel();
                 zcSetState(ZC_OFF);
-                _zcMsg = "已停止（可随时 Ctrl+F1 再开）";
+                _zcMsg = "已停止（可随时 F1 再开）";
                 logLine("城池征战已停止（完成 " + _zcRounds + " 轮）");
                 hudUpdate();
                 return;
@@ -1907,7 +1996,7 @@ package
             }
             if (s == ZC_OFF)
             {
-                _zcMsg = "未运行（Ctrl+F1 开启）";
+                _zcMsg = "未运行（F1 开启）";
             }
         }
 
@@ -2723,37 +2812,30 @@ package
             zcSetState(ZC_OFF);
             _zcMsg = "已停止：" + msg;
             logLine("城池征战停止：" + msg);
+            hudUpdate();
         }
 
-        // ===== Ctrl+F2 天命兽剧情副本 =====
+        // ===== F2 天命兽剧情副本 =====
         // 流程：PREP(体力/能量维护) → MAP(开天命兽图) → SELECT(取下一个剧情id)
         //       → ENTER(requestAccessToOnePass+进本) → LOADING → FIGHT(蓄力I/CD跑位/走向传送门)
         //       → EVALUATE(点快进) → REWARD(抽牌+确定) → EXIT(leaveInstance) → 循环
         // 能量满(nowExp>=maxExp) → GP升备选武魂；体力不足 → 吃活力果
-        private function toggleTM():void
+        private function toggleTM(star:Boolean = false):void
         {
             if (_tmOn)
             {
-                _tmOn = false;
-                if (_tmTickId >= 0)
-                {
-                    clearInterval(_tmTickId);
-                    _tmTickId = -1;
-                }
-                tmReleaseMove();
-                tmSetState(TM_OFF);
-                _tmMsg = "已停止（Ctrl+F2 再开）";
-                logLine("天命兽剧情已停止（完成 " + _tmRounds + " 次）");
-                hudUpdate();
+                tmStop("用户按 " + (_starOn ? "F4" : "F2") + " 停止（完成 " + _tmRounds + " 轮）");
                 return;
             }
             // 与城池征战互斥
             if (_zcOn)
             {
-                logLine("城池征战运行中，先 Ctrl+F1 关闭再开天命兽");
+                logLine("城池征战运行中，先 F1 关闭再开天命兽");
                 return;
             }
             tmInstallHooks();
+            _starOn = star;
+            _starVitalityTries = 0;
             _tmOn = true;
             _tmRounds = 0;
             _tmDungeonIdx = 0;
@@ -2761,6 +2843,7 @@ package
             _tmDungeonInfoList = [];
             _tmDungeonNames = [];
             _tmDungeonClears = 0;
+            _tmEnterFails = 0;
             _tmReviveClicked = false;
             _tmStage = 0;
             _tmChargeCount = 0;
@@ -2772,7 +2855,7 @@ package
             _tmDiscoverTried = false;
             _tmHeartbeat = getTimer();
             _tmLastInRoom = zcIsInRoom();
-            logLine("天命兽剧情启动：先检查体力/能量…");
+            logLine(_starOn ? "[星魂石] F4启动：只循环远航·渡口远航昆仑丘玄冥谷第3个剧情副本（争夺元神下）" : "天命兽剧情启动：先检查体力/能量…");
             tmSetState(TM_PREP);
             if (_tmTickId < 0)
             {
@@ -2783,6 +2866,7 @@ package
 
         private function tmStop(msg:String):void
         {
+            var feature:String = _starOn ? "星魂石" : "天命兽剧情";
             _tmOn = false;
             if (_tmTickId >= 0)
             {
@@ -2792,7 +2876,9 @@ package
             tmReleaseMove();
             tmSetState(TM_OFF);
             _tmMsg = "已停止：" + msg;
-            logLine("天命兽剧情停止：" + msg);
+            _starOn = false;
+            logLine(feature + "停止：" + msg);
+            hudUpdate();
         }
 
         private function tmSetState(s:int):void
@@ -2816,7 +2902,7 @@ package
             }
             if (s == TM_OFF)
             {
-                _tmMsg = "未运行（Ctrl+F2 开启）";
+                _tmMsg = "未运行（F2 开启）";
             }
         }
 
@@ -2884,7 +2970,7 @@ package
                     + " 体力=" + tmVit() + "/" + tmMaxVit()
                     + " 能量=" + tmEnergy() + "/" + tmMaxEnergy()
                     + " 副本#" + (_tmDungeonIdx + 1) + "/" + Math.max(_tmDungeonList.length, 1)
-                    + " 本副本=" + _tmDungeonClears + "/" + TM_CLEARS_PER_DUNGEON
+                    + " 本副本=" + _tmDungeonClears + (_starOn ? "（持续循环）" : "/" + TM_CLEARS_PER_DUNGEON)
                     + " 关卡=" + _tmStage + " 完成=" + _tmRounds);
             }
 
@@ -2943,6 +3029,11 @@ package
                 _tmMsg = "检查体力/能量…";
                 return;
             }
+            if (_starOn)
+            {
+                starPrepTick(now);
+                return;
+            }
             // 能量满 → GP升级（优先，升级完回来继续）
             if (tmEnergy() >= tmMaxEnergy() && tmMaxEnergy() > 0)
             {
@@ -2976,6 +3067,71 @@ package
                 logLine("打开天命兽地图失败 → 重试");
                 tmSetState(TM_RETRY);
             }
+        }
+
+        private function starPrepTick(now:int):void
+        {
+            try
+            {
+                var model:* = dailyInstance("data.Adventure.AdventureModel");
+                var rc:* = dailyInstance("control.room.RoomControl");
+                var ad:*;
+                if (_tmDungeonList.length == 0)
+                {
+                    var canEnter:Function = function(item:*):Boolean
+                    {
+                        return item["resetEnabled"]() && rc["checkTime"](int(item["id"]))
+                            && rc["checkLevelEnough"](int(item["id"]), false)
+                            && rc["checkGPEnough"](int(item["id"])) && rc["checkCanEnter"](int(item["id"]));
+                    };
+                    if (DungeonScanCache.holdsStar(model))
+                    {
+                        var cachedAd:* = model["getDataById"](int(DungeonScanCache.starId()));
+                        if (cachedAd && canEnter(cachedAd))
+                        {
+                            ad = cachedAd;
+                            logLine("[星魂石] 复用缓存远航副本 id=" + ad["id"] + " 名称=" + StarSoulDungeon.label(ad));
+                        }
+                        else DungeonScanCache.clearStar();
+                    }
+                    if (!ad)
+                    {
+                        ad = StarSoulDungeon.find(model["getTeamListByType"](2), model, canEnter, logLine);
+                        if (ad) DungeonScanCache.putStar(int(ad["id"]), StarSoulDungeon.label(ad));
+                    }
+                    if (!ad) { tmStop("未找到可进入的远航·渡口远航昆仑丘玄冥谷第3个剧情副本（争夺元神下），请检查解锁/等级/开放条件"); return; }
+                    _tmDungeonList = [int(ad["id"])];
+                    _tmDungeonNames = [StarSoulDungeon.label(ad)];
+                    logLine("[星魂石] 锁定远航副本 id=" + ad["id"] + " 区域=" + ad["title"] + " 名称=" + ad["passName"]);
+                }
+                _tmDungeonIdx = 0;
+                var id:int = int(_tmDungeonList[0]);
+                ad = model["getDataById"](id);
+                if (!ad || !ad["resetEnabled"]() || !rc["checkTime"](id)
+                    || !rc["checkLevelEnough"](id, false) || !rc["checkGPEnough"](id) || !rc["checkCanEnter"](id))
+                {
+                    tmStop("争夺元神（下）当前不可进入或次数已用完");
+                    return;
+                }
+                var required:int = Math.max(0, int(ad["vit"]));
+                if (tmVit() < required)
+                {
+                    if (now - _tmVitUsedAt < 8000) { _tmMsg = "等待活力恢复…"; return; }
+                    if (_starVitalityTries >= 3 || !tmUseVitalityFruit())
+                    {
+                        tmStop("活力不足或未确认恢复，请手动补充");
+                        return;
+                    }
+                    _starVitalityTries++;
+                    _tmVitUsedAt = now;
+                    _tmMsg = "已请求补充活力，等待恢复…";
+                    return;
+                }
+                _starVitalityTries = 0;
+                    _tmMsg = "准备" + _tmDungeonNames[_tmDungeonIdx];
+                tmSetState(TM_SELECT);
+            }
+            catch (err:Error) { tmStop("星魂石副本准备异常：" + err.message); }
         }
 
         // ===== MAP：等地图数据加载，发现剧情副本列表 =====
@@ -3113,6 +3269,7 @@ package
                 _tmEnterFails++;
                 if (_tmEnterFails >= 2)
                 {
+                    if (_starOn) { tmStop("争夺元神（下）连续两次进本失败"); return; }
                     // 服务器持续拒绝（天命兽等级不够等）→ 跳过此副本
                     logLine("✗ 进本被拒（" + _tmEnterFails + "次）→ 跳过副本 #" + (_tmDungeonIdx + 1));
                     tmCloseSoulPopups();
@@ -3397,80 +3554,19 @@ package
         // 找最近存活敌方怪物；返回 {id,x,y,dist} 或 null。
         private function tmNearestMonster():Object
         {
+            // 与游戏SkillHitTestControl一致：敌对营地地图（含玩家型敌人）+ 中立可破坏物。
             try
             {
                 var gdc:* = def("data.GameData");
-                if (!gdc)
-                {
-                    return null;
-                }
-                var ml:* = gdc["g_monsterList"];
-                if (!ml)
-                {
-                    return null;
-                }
-                var map:* = ml["map"];
-                if (!map)
-                {
-                    return null;
-                }
-                var me:* = gdc["me"];
-                if (!me)
-                {
-                    return null;
-                }
-                // MonsterList.map是HashMap，必须遍历content；兼容直接返回字典的版本。
-                var monsters:* = "content" in map ? map["content"] : map;
-                if (!monsters) return null;
-                var px:Number = Number(me["x"]);
-                var py:Number = Number(me["y"]);
-                if (isNaN(px) || isNaN(py)) return null;
-                var bestId:int = -1;
-                var bestX:Number = 0;
-                var bestY:Number = 0;
-                var bestD:Number = 1e18;
-                var found:Boolean = false;
-                for each (var m:* in monsters)
-                {
-                    if (!m)
-                    {
-                        continue;
-                    }
-                    if (("isDeath" in m && Boolean(m["isDeath"]))
-                        || ("isDead" in m && Boolean(m["isDead"])))
-                    {
-                        continue;
-                    }
-                    var hp:Number = Number(m["HP"]);
-                    if (isNaN(hp) || hp <= 0)
-                    {
-                        continue;
-                    }
-                    var mx:Number = Number(m["x"]);
-                    var my:Number = Number(m["y"]);
-                    if (isNaN(mx) || isNaN(my)) continue;
-                    // 与游戏HitTestCampManage一致：中立阵营0、同阵营不能作为攻击目标。
-                    if ("social" in m && (int(m["social"]) == 0 || int(m["social"]) == int(me["social"]))) continue;
-                    var dx:Number = mx - px;
-                    var dy:Number = my - py;
-                    var d:Number = dx * dx + dy * dy;
-                    if (d < bestD)
-                    {
-                        bestD = d;
-                        bestId = "id" in m ? int(m["id"]) : -1;
-                        bestX = mx;
-                        bestY = my;
-                        found = true;
-                    }
-                }
-                if (!found)
-                {
-                    return null;
-                }
-                return { id: bestId, x: bestX, y: bestY, dist: Math.sqrt(bestD) };
+                var me:* = gdc ? gdc["me"] : null;
+                if (!me) return null;
+                var targets:Array = BattleTargets.collect(def, me);
+                var enemy:Object = BattleTargets.nearest(targets, me);
+                return BattleTargets.nearest(targets, me, BattleTargets.blockedOnRoute(def, me, enemy));
             }
             catch (err:Error)
             {
+                logLine("[目标扫描] 失败 " + err.message);
             }
             return null;
         }
@@ -3871,6 +3967,7 @@ package
             }
             if (now - _tmSince > TM_EXIT_WAIT)
             {
+                if (_starOn) { tmStop("争夺元神（下）退出超时，请手动退出当前副本"); return; }
                 logLine("退出副本等待超时 → 完成本轮");
                 tmFinishRound();
             }
@@ -3881,6 +3978,15 @@ package
         {
             _tmRounds++;
             _tmDungeonClears++;
+            if (_starOn)
+            {
+                _tmDungeonIdx = 0;
+                _tmEnterFails = 0;
+                logLine("[星魂石] 完成第 " + _tmRounds + " 轮，继续" + _tmDungeonNames[_tmDungeonIdx]);
+                tmReleaseMove();
+                tmSetState(TM_PREP);
+                return;
+            }
             if (_tmDungeonClears >= TM_CLEARS_PER_DUNGEON)
             {
                 var doneId:String = _tmDungeonList.length > 0 ? String(_tmDungeonList[_tmDungeonIdx]) : "?";
@@ -4297,6 +4403,13 @@ package
                 var coins:int = dbc ? int(dbc["getInstance"]()["getCountBySubType"](14023)) : 0;
                 if (coins <= 0)
                 {
+                    if (_starOn)
+                    {
+                        tmReleaseMove();
+                        tmLeave();
+                        tmStop("死亡且无复活币，已停止星魂石循环");
+                        return true;
+                    }
                     // 无复活币 → 本场副本失败：退出并跳过该副本
                     logLine("✗ 死亡且无复活币 → 本场副本失败，退出并跳过副本 #"
                         + (_tmDungeonIdx + 1) + "/" + Math.max(_tmDungeonList.length, 1));
@@ -5086,7 +5199,7 @@ package
             }
         }
 
-        // ===== F1 帮助面板 =====
+        // ===== F12 帮助面板 =====
         private function toggleHelp():void
         {
             if (_shown)
@@ -5121,7 +5234,7 @@ package
         private function buildPanel():void
         {
             var w:int = 420;
-            var helpH:int = HELP_LINES.length * 14 + 8;
+            var helpH:int = HELP_LINES.length * 17 + 8;
             var top:int = 30;
             var h:int = top + helpH + 10;
             _panel = new Sprite();
@@ -5133,7 +5246,8 @@ package
             _panel.graphics.moveTo(8, top - 6);
             _panel.graphics.lineTo(w - 8, top - 6);
 
-            _title = makeText("刷图脚本　F1 关闭面板（可拖拽）", 13, 0x9fd0ff, true, "left", w - 20);
+            _panel.name = "mytShortcutHelp";
+            _title = makeText("快捷键帮助（可拖拽）", 13, 0x9fd0ff, true, "left", w - 20);
             _title.x = 10;
             _title.y = 6;
             _title.mouseEnabled = true;
@@ -5162,15 +5276,97 @@ package
             }
         }
 
-        // ===== 顶部状态条（F1/F2 任一开启时常驻显示，全关时隐藏） =====
+        // ===== 统一运行状态条：仅脚本运行时显示，停止回调立即移除 =====
+        // ===== Ctrl+F7 过关斩将探查：只读配置/次数/场景，不进本、不改客户端 =====
+        private var _cqProbeOn:Boolean = false;
+        private var _cqProbeId:int = 0;
+        private var _cqProbeLogAt:int = 0;
+        private static const CQ_PASS:int = 900001;
+
+        private function conquerProbeToggle():void
+        {
+            if (!_cqProbeOn)
+            {
+                _cqProbeOn = true;
+                _cqProbeId = 0;
+                _cqProbeLogAt = 0;
+                conquerProbeDump("[过关斩将] 探查开启");
+                return;
+            }
+            _cqProbeOn = false;
+            conquerProbeDump("[过关斩将] 探查停止");
+        }
+
+        // 把「过关斩将」的配置、剩余次数、协议注册和当前场景打到日志。
+        private function conquerProbeDump(reason:String):void
+        {
+            try
+            {
+                var gd:* = def("data.GameData");
+                var me:* = gd ? gd["me"] : null;
+                var cfg:* = def("control.conquer.ConquerControl");
+                var inst:* = cfg ? cfg["getInstance"]() : null;
+                var box:* = gd ? gd["g_passKeyBox"] : null;
+                var pass:* = box ? box["getValue"](CQ_PASS) : null;
+                var cfgObj:* = inst ? inst["config"] : null;
+                var data:* = inst ? inst["m_data"] : null;
+                var boxList:* = null;
+                try { boxList = gd["g_comPassList"]; } catch (e0:Error) { boxList = null; }
+                logLine(reason + " mapID=" + (me ? int(me["mapID"]) : -1)
+                    + " scene=" + (me ? int(me["sceneID"]) : -1)
+                    + " inConquer=" + (inst ? String(inst["m_inConquer"]) : "?")
+                    + " type=" + (cfg ? int(cfg["m_type"]) : -1)
+                    + " cfgReady=" + (cfgObj ? "Y" : "N")
+                    + " conquerLevel=" + (data ? int(data["conquerLevel"]) : -1)
+                    + " complete=" + (data ? String(data["complete"]) : "?"));
+                logLine("[过关斩将] 副本900001 剩余=" + (pass ? int(pass["cycleCount"]) : -1)
+                    + " 已用=" + (boxList && pass ? String(boxList["getPassComCount"](CQ_PASS)) : "?")
+                    + " isPass=" + (pass ? String(pass["isPass"]) : "?"));
+                for (var t:int = 1; t <= 3; t++)
+                {
+                    var op:* = cfgObj ? cfgObj["getOneConquerPassBYidAndType"](1, t) : null;
+                    if (!op) { logLine("[过关斩将] type=" + t + " 第1关 配置缺失"); continue; }
+                    logLine("[过关斩将] type=" + t + " 第1关 passID=" + int(op["passID"])
+                        + " sceneId=" + int(op["sceneId"])
+                        + " bossId=" + int(op["bossId"])
+                        + " bossName=" + String(op["bossName"])
+                        + " soulID=" + int(op["soulID"]));
+                }
+                var regs:Array = [];
+                var gw:* = def("net.Gateway");
+                for each (var pid:int in [5424, 5427, 5430, 5433, 5434, 5435, 5436, 5442, 5444])
+                {
+                    var fn:* = null;
+                    try { fn = gw["register"][pid]; } catch (e1:Error) { fn = null; }
+                    regs.push(pid + "=" + (fn ? "Y" : "N"));
+                }
+                logLine("[过关斩将] 协议 " + regs.join(" "));
+            }
+            catch (err:Error)
+            {
+                logLine("[过关斩将] 探查异常 " + err.message);
+            }
+        }
+
+        private function conquerProbeTick(now:int):void
+        {
+            if (!_cqProbeOn) return;
+            if (now - _cqProbeLogAt < 5000) return;
+            _cqProbeLogAt = now;
+            _cqProbeId = CQ_PASS;
+            conquerProbeDump("[过关斩将] 心跳");
+        }
+
         private function hudUpdate():void
         {
-            var active:Boolean = _tmOn || _zcOn || _dailyOn;
+            var active:Boolean = _tmOn || _zcOn || _dailyOn
+                || (_mythk && _mythk.capturing) || (_pk && _pk.running);
             if (!active)
             {
                 if (_hud && _hud.parent)
                 {
                     _hud.parent.removeChild(_hud);
+                    logLine("[脚本提示] 已关闭");
                 }
                 if (_hudPollId >= 0)
                 {
@@ -5182,6 +5378,9 @@ package
             if (!_hud)
             {
                 _hud = new Sprite();
+                _hud.name = "mytScriptStatus";
+                _hud.y = 25;
+                _hud.mouseEnabled = _hud.mouseChildren = false;
                 _hud.graphics.beginFill(0x050b16, 0.85);
                 _hud.graphics.drawRect(0, 0, 1000, 24);
                 _hud.graphics.endFill();
@@ -5201,7 +5400,7 @@ package
             {
                 stage.addChild(_hud);
             }
-            var funcName:String = _tmOn ? "天命兽剧情副本" : "城池征战";
+            var funcName:String = _tmOn ? (_starOn ? "F4 刷星魂石" : "F2 天命兽剧情副本") : "F1 城池征战";
             var dungeon:String = "-";
             var clears:String = "-";
             var total:String = "0";
@@ -5226,7 +5425,7 @@ package
                 {
                     dungeon = "发现中…";
                 }
-                clears = _tmDungeonClears + "/" + TM_CLEARS_PER_DUNGEON;
+                clears = _starOn ? String(_tmDungeonClears) + "（持续循环）" : _tmDungeonClears + "/" + TM_CLEARS_PER_DUNGEON;
                 total = String(_tmRounds);
             }
             else
@@ -5239,9 +5438,18 @@ package
                 + "　当前副本次数：" + clears
                 + "　总刷图次数：" + total;
             if (_dailyOn)
-                _hudText.text = "F2 活动/试炼塔副本　阶段：" + _dailyState + "　"
+                _hudText.text = (_dailyOffline ? "F3 离线规则刷日常" : "Ctrl+F3 活动/试炼塔副本")
+                    + "　阶段：" + _dailyState + "　"
                     + (_dailyJob ? _dailyJob.name + "(" + _dailyJob.id + ")" : "")
-                    + "　结束副本：" + _dailyCompleted;
+                    + "　结束副本：" + _dailyCompleted
+                    + (_dailyCombat ? "　战斗：" + _dailyCombat.status : "");
+            if (_mythk && _mythk.capturing)
+                _hudText.text = "F5 魂器捕捉　" + _mythk.statusText;
+            if (_pk && _pk.running)
+                _hudText.text = "F6 校场PK　" + _pk.statusText;
+            if (_cqProbeOn)
+                _hudText.text = "Ctrl+F7 过关斩将探查中（见日志）";
+            conquerProbeTick(getTimer());
             if (_hudPollId < 0)
             {
                 _hudPollId = setInterval(hudUpdate, 500);
@@ -5304,6 +5512,35 @@ package
             catch (err:Error)
             {
             }
+        }
+
+        // FPS 面板追加：出战武魂编号 + 进行中的副本编号（房间 > 日常/F4 目标 > 0）。
+        private function fpsExtraText():String
+        {
+            var soul:String = "-";
+            var pass:String = "-";
+            try
+            {
+                var gd:* = def("data.GameData");
+                var me:* = gd ? gd["me"] : null;
+                if (me) soul = String(int(me["soulID"]));
+            }
+            catch (e1:Error) { }
+            try
+            {
+                var rc:* = def("control.room.RoomControl");
+                var st:* = rc ? rc["getInstance"]()["stateData"] : null;
+                var room:int = st ? int(st["roomType"]) : 0;
+                if (room > 0) pass = String(room);
+            }
+            catch (e2:Error) { }
+            if (pass == "-")
+            {
+                if (_dailyOn && _dailyJob) pass = String(int(_dailyJob.id)) + "*";
+                else if (_tmOn && _tmDungeonList.length)
+                    pass = String(int(_tmDungeonList[_tmDungeonIdx])) + "*";
+            }
+            return "  武魂=" + soul + " 副本=" + pass;
         }
 
         private function def(name:String):*
