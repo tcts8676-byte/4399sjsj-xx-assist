@@ -34,6 +34,7 @@ package
                 testSharedTargets();
                 testCombat();
                 testExecute();
+                testSoulStrategies();
                 var settlement:DailySettlementFixture = new DailySettlementFixture();
                 addChild(settlement);
                 checks = checks.concat(settlement.run());
@@ -76,6 +77,80 @@ package
             }
             check(schedule.join(",") == "700003,710003,710003,710003,710003,730002,730002,730002",
                 "fresh daily schedule is exactly one plus four plus three");
+        }
+
+        private function testSoulStrategies():void
+        {
+            setup();
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var log:Function = function(message:String):void { logs.push(message); };
+            check(SoulCombatRegistry.create(10501, resolve, log) is GuanYuCombat
+                && SoulCombatRegistry.create(10217, resolve, log) is SunCeCombat,
+                "shared registry resolves both souls for all farm hotkeys");
+            check(!SoulCombatRegistry.supports(99999) && DailyDungeonPlan.isSupported(10217),
+                "daily support comes from shared registry");
+            me.soulID = 10217;
+            delete enemies[2];
+            var sun:SunCeCombat = new SunCeCombat(resolve, log);
+            sun.attackAndAdvance(1000, 710003);
+            check(count(73) == 1 && sun.holding, "SunCe casts I on first room tick without monsters");
+            sun.attackAndAdvance(2000, 710003);
+            check(count(73) == 1 && keys.state[73], "SunCe first cast stays held for charge");
+            sun.suspend();
+            iSkill.coolTime = 0; me.mapID = 1002;
+            sun.attackAndAdvance(2100, 710003);
+            check(count(73) == 2, "SunCe immediately casts I after loading without target or 350ms wait");
+            sun.suspend(); iSkill.coolTime = 0; me.mapID = 1003;
+            sun.attackAndAdvance(2200, 710003);
+            sun.suspend(); iSkill.coolTime = 0; me.mapID = 1001;
+            sun.attackAndAdvance(2300, 710003);
+            sun.attackAndAdvance(2500, 710003);
+            check(!sun.holding && count(73) == 4,
+                "loading suspend preserves charge count: fourth cast uses quick hold");
+
+            portals[1002] = {id:1002,x:1850,y:100};
+            iSkill.coolTime = 1000;
+            sun.attackAndAdvance(3000, 710003, 1002);
+            check(!keys.state[68], "SunCe does not move into portal while I is cooling down");
+            iSkill.coolTime = 0;
+            sun.attackAndAdvance(3100, 710003, 1002);
+            check(keys.state[68] && count(73) == 4, "SunCe goes to portal with I ready without wasting it");
+            sun.suspend();
+
+            setup(1003); me.soulID = 10217; enemies[2].classID = 999;
+            sun = new SunCeCombat(resolve, log);
+            sun.attackAndAdvance(1000, 710003);
+            check(count(73) == 1 && count(76) == 0, "SunCe room-entry I precedes boss L");
+            sun.attackAndAdvance(4100, 710003);
+            check(count(76) == 1 && count(85) == 0, "SunCe final-room boss gets L but never U");
+            sun.reset();
+
+            setup(); me.soulID = 10217; delete enemies[2];
+            var child:Object = {id:1050103,castByKey:true,coolTime:0,firstSkill:1050102};
+            iSkill.coolTime = 2000;
+            game.g_skillList.getSkill = function(id:int):* { return id == 1050103 ? child : id == 1050102 ? iSkill : null; };
+            registry["control.player.me.SkillMeActControl"] = {getInstance:function():Object
+            { return {getSkillArrByKeyCode:function(key:int, ignored:Boolean):Array { return [1050103,1050102]; }}; }};
+            registry["control.QuickKeyControl"] = {getInstance:function():Object
+            { return {quickKeys:{getValue:function(slot:int):Object { return iSkill; }}}; }};
+            sun = new SunCeCombat(resolve, log);
+            sun.attackAndAdvance(1000, 710003);
+            check(count(73) == 0, "zero-CD child never masks shortcut/root I cooldown on room entry");
+            iSkill.coolTime = 0;
+            sun.attackAndAdvance(1050, 710003);
+            check(count(73) == 1, "pending entry I fires on first ready tick even without monsters");
+            sun.reset();
+
+            var target:Object = {id:160121,passId:160121};
+            var wrong:Object = {id:160111,passId:160111,title:"争夺元神（下）",passName:"争夺元神"};
+            var model:Object = {getDataById:function(id:int):* { return null; }};
+            check(StarSoulDungeon.find([wrong,target], model) === target,
+                "F4 chooses only PassID 160121 regardless of names/order");
+            check(StarSoulDungeon.find([wrong], model) == null
+                && !StarSoulDungeon.isTarget({id:160121,passId:160111}),
+                "F4 never falls back to same-name or wrong-PassID dungeons");
+            check(StarSoulDungeon.find([target], model, function(item:*):Boolean { return false; }) == null,
+                "F4 respects entry eligibility for exact target");
         }
 
         private function setup(map:int = 1001):void
@@ -412,6 +487,8 @@ class FixturePlayer
     public var soulID:int = 10501;
     public var HP:Number = 100;
     public var MP:Number = 100;
+    public var curCMP:Number = 100;
+    public var panelDir:int = 1;
     public var x:Number = 100;
     public var y:Number = 100;
     public var mapID:int = 1001;

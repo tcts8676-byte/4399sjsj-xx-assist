@@ -1,10 +1,17 @@
 package
 {
     // 用户指定的每日额度；已使用次数必须来自服务器刷新后的限制组累计值。
+    // F3 支持多套武魂分支：
+    //   10501 无双关羽 - 原有分支，I 冷却即续放 + L/U 二段斩杀
+    //   10217 神孙策   - 新增分支，I 前三次蓄力 3 秒，蓝量不足用 J 积攒；
+    //                    跳过 280032 副本。
     public final class DailyDungeonPlan
     {
-        public static const SOUL:int = 10501;
+        public static const SOUL:int = 10501;                       // 旧常量，向后兼容
+        public static const SOUL_GUANYU:int = 10501;                // 无双关羽
+        public static const SOUL_SUNCE:int = 10217;                 // 神孙策
         public static const PASSES:Array = [700003, 710003, 730002, 181082, 280032];
+        public static const SUNCE_SKIPPED_PASSES:Array = [280032];  // 神孙策分支跳过的副本
 
         public static function limit(passId:int):int
         {
@@ -26,6 +33,29 @@ package
         {
             // 700003 只要求当日有一次消耗，不因重启脚本重复刷。
             return remaining(passId, used, serverRemaining) > 0;
+        }
+
+        public static function isSupported(soulID:int):Boolean
+        {
+            return SoulCombatRegistry.supports(soulID);
+        }
+
+        // 是否为神孙策分支
+        public static function isSunCe(soulID:int):Boolean
+        {
+            return soulID == SOUL_SUNCE;
+        }
+
+        // 是否为无双关羽分支
+        public static function isGuanYu(soulID:int):Boolean
+        {
+            return soulID == SOUL_GUANYU;
+        }
+
+        // 该副本是否被当前分支跳过
+        public static function isSkippedFor(soulID:int, passId:int):Boolean
+        {
+            return isSunCe(soulID) && SUNCE_SKIPPED_PASSES.indexOf(passId) >= 0;
         }
 
         public static function jobs(model:*, activities:Array):Array

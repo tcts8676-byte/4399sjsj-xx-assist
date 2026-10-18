@@ -1,4 +1,6 @@
-        // F3 编排：赠心 → 检查10501 → 固定本 → 创建队伍“活动”分类动态本。
+        // F3 编排：赠心 → 检查武魂（10501/10217） → 固定本 → 创建队伍"活动"分类动态本。
+        // 所有武魂战斗策略统一由 FarmFight / SoulCombatRegistry 选择。
+        // 神孙策分支跳过 280032 副本。
         private var _dailyOn:Boolean = false;
         private var _dailyState:String = "OFF";
         private var _dailyTimer:int = -1;
@@ -23,7 +25,8 @@
         private var _dailyReplies:Object = {};
         private var _dailyQuotaAt:int = 0;
         private var _dailyLogAt:int = 0;
-        private var _dailyCombat:GuanYuCombat;
+        private var _dailySoulID:int = 0;                       // 本轮 F3 的出战武魂
+        private var _dailyCombat:FarmFight;
 
         private function toggleDaily():void
         {
@@ -37,8 +40,9 @@
             _dailyCompleted = 0; _dailyRuns = {}; _dailyReplies = {};
             _dailyJobs = []; _dailyJob = null; _dailyBudget = {}; _dailyPlanBuilt = false;
             _dailyOwnDungeon = false;
-            logLine("[F3启动] 版本=guanyu-daily-v4 出战武魂=" + gd["me"]["soulID"]
-                + "；先赠心，仅10501执行固定本+动态活动；Boss低于25%优先U二段");
+            _dailySoulID = int(gd["me"]["soulID"]);
+            logLine("[F3启动] 版本=soul-combat-v6 出战武魂=" + _dailySoulID
+                + "；先赠心，再由统一武魂策略执行固定本+动态活动");
             startGiftHearts();
         }
 
@@ -72,12 +76,14 @@
             var gd:* = def("data.GameData");
             if (!gd || !gd["me"] || int(gd["me"]["id"]) != _dailyAccount)
             { dailyStop("赠心后账号已变化"); return; }
-            if (int(gd["me"]["soulID"]) != DailyDungeonPlan.SOUL)
-            { dailyStop("赠心完成；出战武魂=" + gd["me"]["soulID"] + "，不是10501，结束刷本流程"); return; }
+            _dailySoulID = int(gd["me"]["soulID"]);
+            if (!DailyDungeonPlan.isSupported(_dailySoulID))
+            { dailyStop("赠心完成；出战武魂=" + _dailySoulID + "，尚未注册战斗策略，结束刷本流程"); return; }
             try
             {
-                logLine("[F3武魂检查] 10501 无双关羽；I冷却就续放，选中MonBossType=1时使用L/U");
-                _dailyCombat = new GuanYuCombat(def, logLine);
+                logLine("[F3武魂检查] soul=" + _dailySoulID + "；使用统一武魂战斗策略");
+                _dailyCombat = farm();
+                _dailyCombat.reset();
                 for each (var pid:int in [5377,5387,5451,28724,793]) dailyDungeonHook(pid);
                 _dailyTimer = setInterval(dailyDungeonTick, 100);
                 dailyRefreshQuota("D_CHECK");
@@ -131,6 +137,9 @@
             {
                 _dailyJob = _dailyJobs[_dailyPassIndex];
                 _dailyPassId = int(_dailyJob.id);
+                // 神孙策分支跳过 280032。
+                if (DailyDungeonPlan.isSkippedFor(_dailySoulID, _dailyPassId))
+                { logLine("[F3副本跳过] " + _dailyPassId + " 神孙策分支排除"); _dailyPassIndex++; continue; }
                 var quota:Object = dailyQuota(_dailyJob);
                 if (!quota)
                 { logLine("[F3副本跳过] " + _dailyPassId + " 当前版本/账号缺少副本配置"); _dailyPassIndex++; continue; }
@@ -192,7 +201,7 @@
                 var gd:* = def("data.GameData");
                 var me:* = gd ? gd["me"] : null;
                 if (!me || int(me["id"]) != _dailyAccount) { dailyStop("账号已切换或离线"); return; }
-                if (int(me["soulID"]) != DailyDungeonPlan.SOUL) { dailyStop("出战武魂已切换，不再是10501"); return; }
+                if (!DailyDungeonPlan.isSupported(int(me["soulID"]))) { dailyStop("出战武魂已切换，不再是10501/10217：" + me["soulID"]); return; }
                 if (now - _dailyLogAt > 5000)
                 {
                     _dailyLogAt = now;
@@ -227,9 +236,7 @@
                         if (_dailyResult == 1 || dailyHandleSettlement(now))
                         { dailySetState("D_SETTLE"); return; }
                         if (now - _dailySince > 600000) { dailyStop("副本战斗超过10分钟"); return; }
-                        var loading:* = def("ui.loading.FightLoadingControl");
-                        if (loading && !loading["getInstance"]()["checkLoadingComplete"]())
-                        { _dailyCombat.reset(); return; }
+                        // 加载由共用核心每 50ms 检查，不重复 reset 武魂计数，也不等目标刷新。
                         if (Boolean(me["isDead"]) || Number(me["HP"]) <= 0)
                         { dailyStop("角色死亡：" + _dailyPassId); return; }
                         if (!dailyInFight()) { dailyStop("未收到通关结果就离开副本"); return; }
@@ -307,7 +314,7 @@
                     if (pid == 5451) _dailyResult = 1;
                     if (pid == 28724)
                     { _dailyPortal = int(info.id); _dailyPortalMap = int(def("data.GameData")["me"]["mapID"]); }
-                    if (pid == 793) { _dailyPortal = -1; _dailyPortalMap = -1; if (_dailyCombat) _dailyCombat.reset(); }
+                    if (pid == 793) { _dailyPortal = -1; _dailyPortalMap = -1; if (_dailyCombat) _dailyCombat.roomChanged(); }
                     logLine("[F3副本回包] pid=" + pid + " " + HeartProtocolObserver.format(info) + " state=" + _dailyState);
                 },
                 function(err:Error, phase:String):void { heartSafeLog("[F3协议观察异常] pid=" + pid + " " + phase + " " + err.toString()); });

@@ -5,7 +5,7 @@ package
     import flash.utils.getTimer;
     import flash.utils.setInterval;
 
-    // F1/F2/F3 三套离线刷图共用的战斗核心。
+    // F1/F2/F3/F4 共用驱动器；已注册武魂交给 SoulCombatRegistry，其余保留通用逻辑。
     //
     // 异步感知：技能CD / 怪物位置 / 传送门 三路各自独立节奏刷新，互不阻塞；
     // 单一仲裁：每一拍按固定优先级只挑一个动作执行
@@ -81,6 +81,10 @@ package
         private var _lastStatus:String = "";
         private var _logAt:int = -10000;
         private var _castCount:int = 0;
+        private var _soulCombat:Object;
+        private var _soulID:int = 0;
+        private var _passOverride:int = 0;
+        private var _combatMap:int = -1;
 
         // CD 中同时补 J 普攻（默认关：按设计 CD 期间只做走位躲避）
         public var useJDuringCD:Boolean = false;
@@ -95,11 +99,34 @@ package
         // ===== 对外状态 =====
         public function get status():String { return _status; }
         public function get action():int { return _action; }
-        public function get charging():Boolean { return _held > 0; }
-        public function get holding():Boolean { return _held > 0; }
+        public function get charging():Boolean { return _soulCombat ? Boolean(_soulCombat.holding) : _held > 0; }
+        public function get holding():Boolean { return charging; }
         public function get nearest():Object { return _nearest; }
         public function get mobCount():int { return _mobCount; }
         public function get castCount():int { return _castCount; }
+
+        public function get usesSoulStrategy():Boolean
+        {
+            var gd:* = _resolve("data.GameData");
+            return gd && gd["me"] && SoulCombatRegistry.supports(int(gd["me"]["soulID"]));
+        }
+
+        // F3 与 F1/F2/F4 共用同一个 50ms 驱动器及武魂策略表。
+        public function attackAndAdvance(now:int, passId:int, serverPortal:int = -1):void
+        {
+            _passOverride = passId;
+            kick(now, serverPortal, serverPortal >= 0);
+        }
+
+        public function suspend():void { halt(); }
+
+        // 793 换房通知：立即松键、清除旧门，保留 50ms 驱动，不等业务脚本下一次续命。
+        public function roomChanged():void
+        {
+            if (_soulCombat) _soulCombat.suspend();
+            releaseCast(); move(0, 0);
+            _portalId = -1; _portalFromServer = false; _portalPos = null;
+        }
 
         // F2/F3/F1 各自的 tick 每 ≤500ms 调一次续命；停手 1.2 秒后本核心自动松键停机。
         public function kick(now:int, portalId:int, fromServer:Boolean):void
@@ -119,6 +146,8 @@ package
         public function reset():void
         {
             halt();
+            if (_soulCombat) _soulCombat.reset();
+            _soulCombat = null; _soulID = 0; _passOverride = 0; _combatMap = -1;
             _targets = [];
             _nearest = null;
             _mobCount = 0;
@@ -135,6 +164,7 @@ package
         {
             if (_timer >= 0) clearInterval(_timer);
             _timer = -1;
+            if (_soulCombat) _soulCombat.suspend();
             releaseCast();
             move(0, 0);
         }
@@ -166,6 +196,43 @@ package
             if (now - _lastKick > WATCHDOG_MS) { halt(); return; }
             try
             {
+                var gd:* = _resolve("data.GameData");
+                var me:* = gd ? gd["me"] : null;
+                var soul:int = me ? int(me["soulID"]) : 0;
+                if (soul != _soulID)
+                {
+                    if (_soulCombat) _soulCombat.reset();
+                    releaseCast(); move(0, 0);
+                    _soulID = soul;
+                    _soulCombat = SoulCombatRegistry.create(soul, _resolve, _log);
+                    _combatMap = -1;
+                    if (_soulCombat && _log != null)
+                        _log("[刷图武魂策略] version=soul-combat-v6 soul=" + soul + " driveMs=" + DRIVE_MS);
+                }
+                if (_soulCombat)
+                {
+                    var map:int = int(me["mapID"]);
+                    if (_combatMap != map)
+                    {
+                        if (_combatMap >= 0) { _portalId = -1; _portalFromServer = false; }
+                        _combatMap = map;
+                    }
+                    var loading:* = _resolve("ui.loading.FightLoadingControl");
+                    if (loading && !loading["getInstance"]()["checkLoadingComplete"]())
+                    {
+                        _soulCombat.suspend();
+                        _status = "等待场景加载";
+                        return;
+                    }
+                    var pc:* = _resolve("control.pass.PassControl");
+                    var pass:* = pc ? pc["getInstance"]()["cachePassData"] : null;
+                    var passId:int = _passOverride > 0 ? _passOverride : (pass ? int(pass["id"]) : 0);
+                    _soulCombat.attackAndAdvance(now, passId, _portalFromServer ? _portalId : -1);
+                    _status = String(_soulCombat.status);
+                    _action = _soulCombat.holding ? ACT_CAST : ACT_TRACK;
+                    if (now - _senseAt >= SENSE_MS) { _senseAt = now; senseTargets(); }
+                    return;
+                }
                 if (now - _senseAt >= SENSE_MS) { _senseAt = now; senseTargets(); }
                 if (now - _skillAt >= SKILL_MS) { _skillAt = now; senseSkill(now); }
                 if (now - _portalAt >= PORTAL_MS) { _portalAt = now; sensePortal(); }

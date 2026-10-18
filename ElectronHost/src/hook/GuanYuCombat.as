@@ -32,12 +32,19 @@ package
             status = "已停止按键";
         }
 
+        public function get holding():Boolean { return _held > 0; }
+
+        public function suspend():void
+        {
+            release(); move(0, 0);
+        }
+
         // 攻击怪物和自动前往下一关封装为一个入口；只由F3战斗阶段按100ms调用。
         public function attackAndAdvance(now:int, passId:int, serverPortal:int = -1):void
         {
             var gd:* = _resolve("data.GameData");
             var me:* = gd ? gd["me"] : null;
-            if (!me || int(me["soulID"]) != DailyDungeonPlan.SOUL || Number(me["HP"]) <= 0)
+            if (!me || int(me["soulID"]) != DailyDungeonPlan.SOUL_GUANYU || Number(me["HP"]) <= 0)
             { reset(); return; }
             var kc:* = _resolve("control.KeyControl");
             if (!kc) return;

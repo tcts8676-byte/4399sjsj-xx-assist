@@ -33,7 +33,6 @@
         private static const TM_RETRY_WAIT:int = 5000;
         private static const TM_I_HOLD_MS:int = 3100;        // I技能蓄力3秒+
         private static const TM_I_GAP_MS:int = 1500;         // 蓄力间隔
-        private static const TM_AI_DELAY:int = 3000;         // 进本后发AI的延迟
         private static const TM_POPUP_CHECK_MS:int = 800;    // 弹窗检查间隔
         private static const TM_VIT_MIN:int = 10;            // 低于此体力先吃果
         private static const TM_SOUL_MAX:int = 100;
@@ -119,7 +118,7 @@
             _tmLastInRoom = zcIsInRoom();
             aiNewSession(_starOn ? "启动 F4 刷星魂石" : "启动 F2 天命兽剧情副本");
             if (_starOn)
-                logLine("[星魂石] F4启动：只循环远航·渡口远航昆仑丘玄冥谷第3个剧情副本（争夺元神下）");
+                logLine("[星魂石] F4启动：只循环副本 Code=160121");
             else
                 logLine("[天命兽] 天命兽剧情启动：先检查体力/能量…");
             logLine("[F2战斗] 托管=" + aiModeName() + "（F11 切换）");
@@ -151,6 +150,7 @@
 
         private function tmSetState(s:int):void
         {
+            if (_tmState == TM_FIGHT && s != TM_FIGHT && _farm) _farm.reset();
             if (_tmState != s)
             {
                 logLine("[天命兽]" + tmStateNameByInt(_tmState) + " → " + tmStateNameByInt(s));
@@ -354,7 +354,7 @@
                     if (DungeonScanCache.holdsStar(model))
                     {
                         var cachedAd:* = model["getDataById"](int(DungeonScanCache.starId()));
-                        if (cachedAd && canEnter(cachedAd))
+                        if (cachedAd && StarSoulDungeon.isTarget(cachedAd) && canEnter(cachedAd))
                         {
                             ad = cachedAd;
                             logLine("[星魂石] 复用缓存远航副本 id=" + ad["id"] + " 名称=" + StarSoulDungeon.label(ad));
@@ -366,7 +366,7 @@
                         ad = StarSoulDungeon.find(model["getTeamListByType"](2), model, canEnter, logLine);
                         if (ad) DungeonScanCache.putStar(int(ad["id"]), StarSoulDungeon.label(ad));
                     }
-                    if (!ad) { tmStop("未找到可进入的远航·渡口远航昆仑丘玄冥谷第3个剧情副本（争夺元神下），请检查解锁/等级/开放条件"); return; }
+                    if (!ad) { tmStop("未找到可进入的副本 Code=160121，请检查解锁/等级/开放条件"); return; }
                     _tmDungeonList = [int(ad["id"])];
                     _tmDungeonNames = [StarSoulDungeon.label(ad)];
                     logLine("[星魂石] 锁定远航副本 id=" + ad["id"] + " 区域=" + ad["title"] + " 名称=" + ad["passName"]);
@@ -572,8 +572,9 @@
                 }
                 return;
             }
-            // 等场景加载稳定；战斗指挥统一由 F11 选择。
-            if (now - _tmSince >= TM_AI_DELAY)
+            // 使用真实加载状态代替本地固定 3 秒等待；按键由战斗核心再次检查。
+            var loading:* = def("ui.loading.FightLoadingControl");
+            if (!loading || loading["getInstance"]()["checkLoadingComplete"]())
             {
                 logLine("[天命兽] ✓ 场景加载完成，进入战斗；托管=" + aiModeName());
                 tmSetState(TM_FIGHT);
@@ -698,7 +699,7 @@
                     _tmPortalAt = getTimer();
                     _tmPortalFrom28724 = true;
                     // 取消蓄力，松开I键，立即去传送门
-                    if (_tmCharging)
+                    if (_tmCharging && !farm().usesSoulStrategy)
                     {
                         try
                         {
@@ -735,6 +736,7 @@
                 _tmPortalFrom28724 = false;
                 _tmStage++;
                 _tmStageEnterAt = getTimer();
+                if (_farm) _farm.roomChanged();
                 logLine("[天命兽] → 进入关卡 " + _tmStage);
             }
             catch (err:Error)
