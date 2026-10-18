@@ -115,6 +115,7 @@
 
         private function zcSetState(s:int):void
         {
+            if (_zcState == ZC_FIGHT && s != ZC_FIGHT && _farm) _farm.reset();
             if (_zcState != s)
             {
                 logLine("[F1城池] 【状态】" + zcStateNameByInt(_zcState) + " → " + zcStateNameByInt(s));
@@ -596,7 +597,8 @@
                 return;
             }
             f.kick(now, _tmPortalId, _tmPortalFrom28724);
-            if (f.nearest)
+            // 已注册武魂完全交给同一策略；无目标时也不能用全技能兜底打断蓄力/误按 U。
+            if (f.usesSoulStrategy || f.nearest)
             {
                 _tmCharging = f.charging;
                 return;
