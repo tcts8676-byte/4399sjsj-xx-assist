@@ -25,11 +25,11 @@ const { GameWindowManager } = require('./src/game-window');
 const logger = require('./src/logger');
 const localLearning = require('./src/local-learning');
 
-// 从账号列表取号（%APPDATA%\麦芽糖登录器\accounts.json），命令行可指定序号
+// 从账号列表取号（%APPDATA%\小熊酱登录器\accounts.json），命令行可指定序号
 // 注意：app.getPath('userData') 需在 app ready 后调用，故用固定 APPDATA 路径
 function loadAccounts() {
   const cands = [
-    path.join(process.env.APPDATA || '', '麦芽糖登录器', 'accounts.json'),
+    path.join(process.env.APPDATA || '', '小熊酱登录器', 'accounts.json'),
     path.join(__dirname, 'resources', 'accounts.json')
   ];
   for (const p of cands) {

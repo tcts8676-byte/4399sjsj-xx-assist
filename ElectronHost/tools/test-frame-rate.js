@@ -63,7 +63,7 @@ app.whenReady().then(async () => {
   assert(username, 'Specify --user or MYT_TEST_USERNAME');
   let password = process.env.MYT_TEST_PASSWORD;
   if (!password) {
-    const stores = [path.join(process.env.APPDATA, '麦芽糖登录器', 'accounts.json'), path.join(__dirname, '..', 'resources', 'accounts.json')];
+    const stores = [path.join(process.env.APPDATA, '小熊酱登录器', 'accounts.json'), path.join(__dirname, '..', 'resources', 'accounts.json')];
     for (const file of stores) {
       if (!fs.existsSync(file)) continue;
       const account = JSON.parse(fs.readFileSync(file, 'utf8')).find(a => a.Username === username);

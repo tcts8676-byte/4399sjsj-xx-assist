@@ -1,4 +1,4 @@
-# 麦芽糖登录器
+# 小熊酱登录器
 
 4399《神将世界》登录启动器，**仅支持 Windows**（登录器为 32 位 / ia32）。
 
@@ -22,8 +22,8 @@
 
 | 文件 | 说明 |
 |------|------|
-| `%APPDATA%\麦芽糖登录器\accounts.json` | 账号列表运行期唯一存储（= `C:\Users\<用户名>\AppData\Roaming\麦芽糖登录器\accounts.json`），登录窗的增删改、▲▼排序都读写这里 |
-| `%APPDATA%\麦芽糖登录器\`（同目录） | 该目录同时存放各账号的 Cookie/缓存（`Partitions\`、`Cache\` 等） |
+| `%APPDATA%\小熊酱登录器\accounts.json` | 账号列表运行期唯一存储（= `C:\Users\<用户名>\AppData\Roaming\小熊酱登录器\accounts.json`），登录窗的增删改、▲▼排序都读写这里 |
+| `%APPDATA%\小熊酱登录器\`（同目录） | 该目录同时存放各账号的 Cookie/缓存（`Partitions\`、`Cache\` 等） |
 
 应用目录下的旧明文种子（`ElectronHost\resources\accounts.json`、`output\accounts.json`）
 已全部删除、迁移到上面的位置；若升级时 AppData 还没有账号文件而应用目录仍留有旧种子，
@@ -46,13 +46,13 @@ PPAPI `.plugin` 包）已从本分支移除，需要时见 `mac-master` 分支�
 cd ElectronHost
 npm install          # .npmrc 已固定 arch=ia32（勿删，需与插件同架构）
 .\build.ps1          # 或 npm run dist
-.\build\麦芽糖登录器-win32-ia32\麦芽糖登录器.exe
+.\build\小熊酱登录器-win32-ia32\小熊酱登录器.exe
 ```
 
 产物：
 
-- `ElectronHost\build\麦芽糖登录器-win32-ia32\`（含 `resources\flash\pepflashplayer.dll`）
-- `ElectronHost\build\麦芽糖登录器-Chromium87-Windows.zip`（及仓库根目录同名 zip）
+- `ElectronHost\build\小熊酱登录器-win32-ia32\`（含 `resources\flash\pepflashplayer.dll`）
+- `ElectronHost\build\小熊酱登录器-Chromium87-Windows.zip`（及仓库根目录同名 zip）
 
 开发树直接跑：
 
@@ -68,13 +68,13 @@ cd ElectronHost
 npm run smoke          # 加载游戏页 32 秒后截图
 npm run login-smoke    # 真实账号端到端：ptlogin→cookie→进服→点「开始」→截图
 # 打包版：
-$env:MAIYATANG_SMOKE=1; ".\build\麦芽糖登录器-win32-ia32\麦芽糖登录器.exe"
-# 也可用参数：".\build\...\麦芽糖登录器.exe --smoke"
+$env:MAIYATANG_SMOKE=1; ".\build\小熊酱登录器-win32-ia32\小熊酱登录器.exe"
+# 也可用参数：".\build\...\小熊酱登录器.exe --smoke"
 ```
 
 `smoke` 截图写入 `%TEMP%\maiyatang_smoke.png`，`login-smoke` 写入
 `%TEMP%\maiyatang_login_smoke.png`（使用账号列表第一个账号，即
-`%APPDATA%\麦芽糖登录器\accounts.json` 的首条；新机器需先在登录器里添加账号
+`%APPDATA%\小熊酱登录器\accounts.json` 的首条；新机器需先在登录器里添加账号
 才能跑 `login-smoke`）。
 探针日志见 `%TEMP%\sjsj_win_<uid>_<n>.log`
 （`probe[top]`/`probe[game]`/`probe[live]`，`alive:true` 表示 SWF 的
@@ -99,8 +99,8 @@ $env:MAIYATANG_SMOKE=1; ".\build\麦芽糖登录器-win32-ia32\麦芽糖登录�
   `UniLoginChangPIC`）；错误提示取自响应内 `__errorCallback('...')` 的真实文案
 - **游戏加载**：`game.html` 包在 `data:` 全屏 iframe 中（SWF 要求 `self != top`）；
   探针由 `game-preload.js` 注入各 frame（`nodeIntegrationInSubFrames`），日志写到
-  `%TEMP%\sjsj_win_*.log`，窗口标题 `麦芽糖 [备注]`（账号未保存备注时为
-  `麦芽糖 [暂未保存]`）
+  `%TEMP%\sjsj_win_*.log`，窗口标题 `小熊酱 [备注]`（账号未保存备注时为
+  `小熊酱 [暂未保存]`）
 - **窗口**：游戏窗内容区固定 1000x560（`setContentSize`，与 Swift `contentRect` 对等），
   右下角逐窗级联；登录窗置顶（`setAlwaysOnTop`）
 - **Cookie**：ptlogin 验证通过后用 `ses.cookies.set` 注入，再跳转 check URL 进入游戏
@@ -130,6 +130,6 @@ python run.py
 - Flash 插件随包内置，运行不依赖系统级 Flash 安装；要换插件可设 `MAIYATANG_FLASH_PATH`
   指向 dll（同目录放对应 `manifest.json`）
 - **账号存储**：账号列表以明文保存账号密码，注意本机文件安全；运行期唯一存储为
-  `%APPDATA%\麦芽糖登录器\accounts.json`（`C:\Users\<用户名>\AppData\Roaming\麦芽糖登录器\accounts.json`）。
+  `%APPDATA%\小熊酱登录器\accounts.json`（`C:\Users\<用户名>\AppData\Roaming\小熊酱登录器\accounts.json`）。
   应用目录下的明文账号文件已删除并迁移到该位置，详见「账号存储位置」
 - 本分支（`win-master`）仅维护 Windows 宿主；macOS 版见 `mac-master`

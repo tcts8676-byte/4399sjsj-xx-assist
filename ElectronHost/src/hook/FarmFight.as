@@ -220,6 +220,14 @@ package
                     var loading:* = _resolve("ui.loading.FightLoadingControl");
                     if (loading && !loading["getInstance"]()["checkLoadingComplete"]())
                     {
+                        // 进房后按键死区：资源已加载完，加载条仍停留 1 秒再淡出，
+                        // 期间 KeyControl 直接吞掉所有按键。快进 refresh 跳过停留与淡出。
+                        var flc:* = loading["getInstance"]();
+                        for (var fi:int = 0; fi < 12; fi++) flc["refresh"](200);
+                        if (flc["checkLoadingComplete"]())
+                        {
+                            _log("[刷图核心] 加载条快进关闭 → 按键封锁解除");
+                        }
                         _soulCombat.suspend();
                         _status = "等待场景加载";
                         return;
@@ -740,6 +748,8 @@ package
                 for (var i:int = 0; i < shots.length; i++)
                 {
                     var shot:* = shots[i];
+                    // 只躲带击倒性质的弹道(击飞8/9、倒地12)，普通弹道不值得摆动
+                    if (!DodgeFilter.isKnockdownShoot(shot)) continue;
                     if (int(shot["social"]) == 0 || int(shot["social"]) == int(me["social"])) continue;
                     if (Number(shot["showDelayTime"]) > 0) continue;
                     if (Math.abs(Number(shot["h"]) - Number(me["h"])) > Math.max(50, Number(shot["rangeZ"]))) continue;

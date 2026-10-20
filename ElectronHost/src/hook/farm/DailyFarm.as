@@ -172,6 +172,9 @@
             if (!DungeonScan.visibleActivity(ad, dailyInstance("ui.adventure.AdventureMapContorl"),
                 dailyInstance("func.sportGameThird.data.SportGameActivityConfigData")["m_notAdventureIdMap"]))
             { logLine("[F3副本跳过] " + passId + " 日期未开放或原生列表隐藏"); return false; }
+            // 魂力解放可能把 SoulModel.curShowSoul 指向备选武魂（没带天命兽），
+            // checkCanEnter 用 getCurSoulId() 判断 → 先还原为出战槽再校验，避免误跳过
+            SoulSelectionFix.restore(def, logLine);
             if (!rc["checkTime"](passId) || !rc["checkLevelEnough"](passId, true)
                 || !rc["checkGPEnough"](passId) || !rc["checkCanEnter"](passId))
             { logLine("[F3副本跳过] " + passId + " 原生等级/时间/GP/武魂资格不满足"); return false; }

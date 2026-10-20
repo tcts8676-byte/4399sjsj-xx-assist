@@ -17,6 +17,8 @@ package
         private static const CHARGE_HOLD_MS:int = 3000;   // 前三次蓄力时长 3 秒
         private static const CHARGE_THRESHOLD:int = 3;    // 蓄力所需累计释放次数
         private static const CAST_GAP_MS:int = 350;       // 两次按 I 的最小间隔
+        private static const VERIFY_MS:int = 80;          // 按键后确认技能是否真正启动的窗口
+        private static const VERIFY_FAIL_MAX:int = 20;    // 连续未生效上限（保险栓：异常版本退回原行为）
         private static const J_GAP_MS:int = 250;          // J 攻击最小间隔
         private static const BAND_MIN:Number = 130;       // 1/3 屏距离带下限
         private static const BAND_MAX:Number = 470;       // 上限
@@ -40,6 +42,9 @@ package
         private var _lastMapAt:int = 0;      // 进入新房间的时间戳（用于优先释放 I）
         private var _cdLogAt:int = -10000;
         private var _entryCastPending:Boolean = false;
+        private var _verifySkill:* = null;    // 刚按下的技能，短窗口内确认是否真正启动
+        private var _verifyCharge:Boolean = false; // 该次按下是否按蓄力计数（被吞要回退）
+        private var _verifyFail:int = 0;      // 连续未生效次数（保险栓计数）
         public var status:String = "等待进入副本";
 
         public function SunCeCombat(resolve:Function, log:Function)
@@ -54,6 +59,7 @@ package
             _iCastCount = 0;
             _lAttemptAt = -10000;
             _entryCastPending = false;
+            _verifySkill = null; _verifyCharge = false; _verifyFail = 0;
             status = "已停止按键";
         }
 
@@ -82,6 +88,7 @@ package
                 _attemptAt = -10000; _jAttemptAt = -10000; _lAttemptAt = -10000;
                 _lastMapAt = now;  // 记录进入新房间的时间，用于优先释放 I
                 _entryCastPending = true;
+                _verifySkill = null; _verifyFail = 0; // 新房间重新确认按键生效
                 _log("[神孙策场景] pass=" + passId + " map=" + _map);
             }
             _passId = passId;
@@ -90,10 +97,33 @@ package
             var control:* = _resolve("control.player.me.SkillMeActControl")["getInstance"]();
             if (_held > 0)
             {
-                if (!kc["state"][_held]) { _held = 0; _releaseAt = 0; }
-                else if (_releaseAt > 0 && now >= _releaseAt) release();
-                else if (_releaseAt == 0 && now - _pressedAt >= 1000
-                    && int(control["KeepDelayBuffKeyCode"]) != _held) release();
+                // 按键生效确认：换房瞬间或被控制时，游戏会吞掉按键（state 置位但技能不启动）。
+                // 技能启动会同步写入 coolTime（>0），被吞则保持 0。确认失败立即松开、
+                // 恢复进房待按并解除节拍门，下一拍(~50ms)就重按，不再空等整个蓄力时长。
+                if (_verifySkill && _verifyFail < VERIFY_FAIL_MAX && now - _pressedAt >= VERIFY_MS)
+                {
+                    var started:* = _verifySkill;
+                    _verifySkill = null;
+                    if (Number(started["coolTime"]) <= 0)
+                    {
+                        if (_verifyCharge) _iCastCount--;
+                        _verifyCharge = false;
+                        _entryCastPending = true;
+                        _attemptAt = -10000; _lAttemptAt = -10000;
+                        _verifyFail++;
+                        release();
+                        _log("[神孙策按键] 按键被游戏吞掉，松开重按 map=" + _map
+                            + " 连续失败=" + _verifyFail);
+                    }
+                    else _verifyFail = 0;
+                }
+                if (_held > 0)
+                {
+                    if (!kc["state"][_held]) { _held = 0; _releaseAt = 0; _verifySkill = null; }
+                    else if (_releaseAt > 0 && now >= _releaseAt) release();
+                    else if (_releaseAt == 0 && now - _pressedAt >= 1000
+                        && int(control["KeepDelayBuffKeyCode"]) != _held) release();
+                }
             }
             // 蓄力期间不能走门、移动或用 J 打断。
             if (_held > 0) { move(0, 0); show("保持技能按键 key=" + _held, now); return; }
@@ -182,6 +212,7 @@ package
                     _lAttemptAt = now; _attemptAt = now; _pressedAt = now;
                     _held = lKey; _releaseAt = hold < 0 ? 0 : now + hold;
                     kc["doKeyDown"](lKey);
+                    _verifySkill = lSkill; _verifyCharge = false;
                     _log("[神孙策按键] key=" + lKey + " skill=" + lSkill["id"]
                         + " cool=" + lSkill["coolTime"] + " hold=" + hold + " map=" + _map);
                     show("最后房间选中Boss施放L 目标=" + target.id + " MonBossType=1", now);
@@ -240,6 +271,7 @@ package
             _releaseAt = hold < 0 ? 0 : now + hold;
             kc["doKeyDown"](iKey);
             _iCastCount++;
+            _verifySkill = iSkill; _verifyCharge = charge; // 下一拍确认技能是否真正启动
             _log("[神孙策按键] key=" + iKey + " skill=" + iSkill["id"] + " cool=" + iSkill["coolTime"]
                 + " hold=" + hold + " 累计I=" + _iCastCount
                 + " " + (charge ? "蓄力" + hold + "ms" : "瞬发") + " map=" + _map);

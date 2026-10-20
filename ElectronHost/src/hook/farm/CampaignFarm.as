@@ -88,6 +88,13 @@
                 hudUpdate();
                 return;
             }
+            // 与F3一致：未注册武魂拒绝启动，避免走通用战斗逻辑导致误操作
+            var gdCheck:* = def("data.GameData");
+            if (gdCheck && gdCheck["me"] && !DailyDungeonPlan.isSupported(int(gdCheck["me"]["soulID"])))
+            {
+                logLine("[F1城池] 出战武魂=" + int(gdCheck["me"]["soulID"]) + "，尚未注册战斗策略，结束城池征战流程");
+                return;
+            }
             zcInstallHooks();
             if (_dailyOn) dailyStop("切换到城池征战");
             _zcOn = true;
@@ -164,6 +171,14 @@
                 return;
             }
             var now:int = getTimer();
+            // 与F3一致：运行中若武魂切换为未注册，立即停止避免通用逻辑误操作
+            var gdTick:* = def("data.GameData");
+            var meTick:* = gdTick ? gdTick["me"] : null;
+            if (meTick && !DailyDungeonPlan.isSupported(int(meTick["soulID"])))
+            {
+                zcStop("出战武魂已切换为未注册策略：" + meTick["soulID"]);
+                return;
+            }
             var inRoom:Boolean = zcIsInRoom();
 
             // 房间进出沿检测（详细日志）

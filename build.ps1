@@ -1,4 +1,4 @@
-﻿# 打包《麦芽糖登录器》（仓库根目录入口，转发到 ElectronHost\build.ps1）
+﻿# 打包《小熊酱登录器》（仓库根目录入口，转发到 ElectronHost\build.ps1）
 # 用法:
 #   .\build.ps1                         # 产物 -> ElectronHost\build\（默认混淆+asar）
 #   .\build.ps1 -BuildFolder build-2    # 换个输出目录（不覆盖 build\）
@@ -6,8 +6,8 @@
 #   .\build.ps1 -SkipHook               # 跳过 Hook.as 编译，复用已有 hook.swf
 #   .\build.ps1 -NoEncrypt              # 跳过 JS 混淆（开发调试用）
 # 产物:
-#   ElectronHost\build\麦芽糖登录器-win32-ia32\麦芽糖登录器.exe
-#   ElectronHost\build\麦芽糖登录器-Chromium87-Windows.zip（并复制到仓库根目录）
+#   ElectronHost\build\小熊酱登录器-win32-ia32\小熊酱登录器.exe
+#   ElectronHost\build\小熊酱登录器-Chromium87-Windows.zip（并复制到仓库根目录）
 param(
   [ValidatePattern('^build(?:-[a-zA-Z0-9_-]+)?$')]
   [string]$BuildFolder = 'build',
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $RootDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $AppDir   = Join-Path $RootDir 'ElectronHost'
 $Build    = Join-Path $AppDir 'build.ps1'
-$AppName  = '麦芽糖登录器'
+$AppName  = '小熊酱登录器'
 $ZipName  = "$AppName-Chromium87-Windows.zip"
 $Stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 

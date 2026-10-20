@@ -23,6 +23,7 @@ package
         private var presses:Array;
         private var logs:Array;
         private var combat:GuanYuCombat;
+        private var shootList:Array;   // 指向 game.g_shootList.getValues 的假弹道列表
 
         public function GuanYuDailyFixture()
         {
@@ -35,6 +36,9 @@ package
                 testCombat();
                 testExecute();
                 testSoulStrategies();
+                testSoulSelectionFix();
+                testDodgeFilter();
+                testJChainFilter();
                 var settlement:DailySettlementFixture = new DailySettlementFixture();
                 addChild(settlement);
                 checks = checks.concat(settlement.run());
@@ -141,6 +145,28 @@ package
             check(count(73) == 1, "pending entry I fires on first ready tick even without monsters");
             sun.reset();
 
+            // 换房瞬间按键被游戏吞掉（state置位但技能不启动）：验证失败后立即松开重按，
+            // 不再空等整个蓄力时长。
+            setup(); me.soulID = 10217; delete enemies[2];
+            var originalDown:Function = keys.doKeyDown;
+            var swallowNext:Boolean = true;
+            keys.doKeyDown = function(key:int):void
+            {
+                originalDown(key);
+                if (key == 73 && swallowNext) { iSkill.coolTime = 0; swallowNext = false; }
+            };
+            sun = new SunCeCombat(resolve, log);
+            sun.attackAndAdvance(1000, 710003);
+            check(count(73) == 1 && sun.holding && iSkill.coolTime == 0,
+                "swallowed entry I stays held during the verification window");
+            sun.attackAndAdvance(1100, 710003);
+            check(count(73) == 2 && sun.holding && iSkill.coolTime > 0,
+                "swallowed press is released and re-pressed within one verification cycle");
+            sun.attackAndAdvance(2000, 710003);
+            check(count(73) == 2 && keys.state[73],
+                "re-pressed entry I continues its charge hold without double-counting");
+            sun.reset();
+
             var target:Object = {id:160121,passId:160121};
             var wrong:Object = {id:160111,passId:160111,title:"争夺元神（下）",passName:"争夺元神"};
             var model:Object = {getDataById:function(id:int):* { return null; }};
@@ -155,7 +181,8 @@ package
 
         private function setup(map:int = 1001):void
         {
-            presses = []; logs = []; enemies = {}; neutrals = {}; portals = {}; hidden = {}; comboEnabled = false;
+            presses = []; logs = []; enemies = {}; neutrals = {}; portals = {}; hidden = {};
+            comboEnabled = false; shootList = [];
             me = new FixturePlayer(); me.mapID = map;
             iSkill = {id:1050102, castByKey:true, coolTime:0, consumeMP:0, consumeType:0, type:0};
             lSkill = {id:1050104, castByKey:true, coolTime:0, consumeMP:0, consumeType:0, type:0};
@@ -204,7 +231,8 @@ package
             camp.getEnemyMap = function(social:int):Array { return [{content:enemies}]; };
             camp.getNeutralMap = function():Object { return {content:neutrals}; };
             game = {me:me, g_skillList:skillList, g_passKeyBox:passes, g_monsterList:{map:{content:enemies}},
-                g_KeyNextSkill:[[0,0]]};
+                g_KeyNextSkill:[[0,0]],
+                g_shootList:{getValues:function():Array { return shootList; }}};
             registry = {
                 "data.GameData":game,
                 "data.MonsterData":FixtureMonster,
@@ -285,24 +313,24 @@ package
                 "final room does not cast L or U when the selected target is not a boss");
 
             setup(); enemies[2].classID = 999; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 1 && count(73) == 0 && count(85) == 0, "selected MonBossType one target casts L first");
+            check(count(73) == 1 && count(76) == 0 && count(85) == 0, "ready I fires first even when a boss is selected");
             combat.attackAndAdvance(1400, 710003);
-            check(count(85) == 1 && count(73) == 0, "selected boss also casts U after L");
+            check(count(76) == 1 && count(73) == 1, "selected MonBossType one target casts L in the I cooldown gap");
             combat.attackAndAdvance(1800, 710003);
-            check(count(73) == 1, "persistent I resumes after boss L and U");
+            check(count(85) == 1 && count(76) == 1, "selected boss also casts U after L");
             combat.attackAndAdvance(2200, 710003);
-            check(count(76) == 1 && count(85) == 1, "boss L and U are not spammed while cooling down");
+            check(count(76) == 1 && count(85) == 1 && count(73) == 1, "boss L and U are not spammed while cooling down");
             lSkill.coolTime = 0; combat.attackAndAdvance(2600, 710003);
             check(count(76) == 2, "L can be recast when ready while the boss remains selected");
             uSkill.coolTime = 0; combat.attackAndAdvance(3000, 710003);
             check(count(85) == 2, "U can be recast when ready while the boss remains selected");
 
-            setup(); enemies[2].classID = 999; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 999; iSkill.coolTime = 1000; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "boss monster metadata also triggers L");
-            setup(); enemies[2].classID = 998; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 998; iSkill.coolTime = 1000; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "MonBossType one boss with native monType two triggers L");
 
-            setup(); enemies[2].classID = 993; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 993; iSkill.coolTime = 1000; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "MonBossType rather than render monType determines boss skill eligibility");
             setup(1003); enemies[2].classID = 995; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0, "render boss type alone does not enable L or U");
@@ -320,9 +348,11 @@ package
 
             setup(); portals[1002] = {id:1002, x:600, y:100};
             combat.attackAndAdvance(1000, 710003, 1002);
-            check(keys.state[68] && count(73) == 0, "server-opened forward portal has priority over attacks");
+            check(count(73) == 1 && !keys.state[68], "ready I fires before walking even to the server-opened forward portal");
+            combat.attackAndAdvance(1400, 710003, 1002);
+            check(keys.state[68] && count(73) == 1, "the server-opened portal is walked to right after the I press releases");
 
-            setup(1002); delete enemies[2];
+            setup(1002); delete enemies[2]; iSkill.coolTime = 1000;
             portals[1001] = {id:1001, x:50, y:100}; portals[1003] = {id:1003, x:600, y:100};
             combat.attackAndAdvance(1000, 710003);
             check(keys.state[68] && !keys.state[65], "automatic advancement ignores the backward portal");
@@ -341,7 +371,7 @@ package
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68] && !keys.state[65], "positive enemy is selected instead of a nearer negative trap");
 
-            setup(); delete enemies[2];
+            setup(); delete enemies[2]; iSkill.coolTime = 1000;
             enemies[-263856] = new FixtureMonster(-263856, 900, 1001, -100);
             portals[1002] = {id:1002, x:600, y:100};
             combat.attackAndAdvance(1000, 730002);
@@ -353,7 +383,7 @@ package
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68] && !keys.state[65], "other negative monster IDs remain valid tracking targets");
 
-            setup(); delete enemies[2];
+            setup(); delete enemies[2]; iSkill.coolTime = 1000;
             enemies[-263855] = new FixtureMonster(-263855, 999, 1001, 1000);
             combat.attackAndAdvance(1000, 730002);
             check(count(76) == 1, "other negative boss IDs still trigger the L buff");
@@ -443,11 +473,14 @@ package
             check(executeLog, "execution logs the resolved follow-up skill rather than a fabricated skill ID");
 
             setup(); enableCombo(); enemies[2].HP = 60;
-            iSkill.type = 4; iSkill.hitDelay = 10000;
+            iSkill.coolTime = 5000;                 // 先让出节奏给Boss技
             combat.attackAndAdvance(1000,710003); // L
-            combat.attackAndAdvance(1400,710003); // U一段
+            combat.attackAndAdvance(1400,710003); // U一段(开窗)
+            check(count(85) == 1 && count(76) == 1 && count(73) == 0,
+                "high-HP boss reserves L and U while I stays cooling");
+            iSkill.coolTime = 0; iSkill.type = 4; iSkill.hitDelay = 10000;
             combat.attackAndAdvance(1800,710003); // I长按
-            check(count(85) == 1 && keys.state[73], "high-HP boss reserves U follow-up while persistent I continues");
+            check(count(73) == 1 && keys.state[73], "persistent I starts and holds after boss L and U");
             enemies[2].HP = 20; combat.attackAndAdvance(2200,710003);
             check(count(85) == 2 && !keys.state[73], "low-HP execution preempts the script's held persistent I key");
 
@@ -476,7 +509,219 @@ package
             combat.attackAndAdvance(1000,710003);
             check(presses.length == 0, "the entire execution strategy remains exclusive to soul 10501");
         }
+
+        private function testSoulSelectionFix():void
+        {
+            // 魂力解放把面板选中切到备选槽：还原后 getCurSoulId 回到出战槽
+            var mock:MockSoulSelectionModel = new MockSoulSelectionModel(1, 2);
+            var defFunc:Function = function(name:String):*
+            {
+                if (name == "data.soul.SoulModel") return mock;
+                if (name == "data.GameData") return {me:{slotID:1}};
+                return null;
+            };
+            var logged:Array = [];
+            var log:Function = function(msg:String):void { logged.push(msg); };
+            check(SoulSelectionFix.restore(defFunc, log) && mock.selectedSlot == 1 && logged.length == 1,
+                "soul selection polluted by liberation is restored to the deployed slot");
+            check(!SoulSelectionFix.restore(defFunc, log) && logged.length == 1,
+                "restoring an already-deployed selection is a no-op without logs");
+            // 出战槽未知（slotID=0）时不做任何改动
+            var mock2:MockSoulSelectionModel = new MockSoulSelectionModel(1, 3);
+            var defFunc2:Function = function(name:String):*
+            {
+                if (name == "data.soul.SoulModel") return mock2;
+                if (name == "data.GameData") return {me:{slotID:0}};
+                return null;
+            };
+            check(!SoulSelectionFix.restore(defFunc2, null) && mock2.selectedSlot == 3,
+                "unknown deployed slot leaves the selection untouched");
+        }
+
+        private function testDodgeFilter():void
+        {
+            // —— 单元：只认击倒性质的动作(击飞8/9、倒地12) ——
+            check(DodgeFilter.isKnockdownShoot({hurtAction:8}),
+                "fly-up knockdown action 8 counts as dodge-worthy");
+            check(DodgeFilter.isKnockdownShoot({hurtAction:9}),
+                "fly-down knockdown action 9 counts as dodge-worthy");
+            check(DodgeFilter.isKnockdownShoot({hurtAction:12}),
+                "lying knockdown action 12 counts as dodge-worthy");
+            check(!DodgeFilter.isKnockdownShoot({hurtAction:0}),
+                "shots without a forced hurt action are not dodged");
+            check(!DodgeFilter.isKnockdownShoot({hurtAction:-1}),
+                "super-armor hurt action -1 is not knockdown");
+            check(!DodgeFilter.isKnockdownShoot({hurtAction:-2}),
+                "no-hurt action -2 is not knockdown");
+            check(!DodgeFilter.isKnockdownShoot({hurtAction:4}),
+                "ordinary flinch actions are not knockdown");
+            check(!DodgeFilter.isKnockdownShoot({}),
+                "dynamic objects without hurtAction read as 0 and are skipped");
+            check(DodgeFilter.isKnockdownShoot(new FixtureSealedNoHurtAction()),
+                "sealed instances missing the field fall back to the old dodging behavior");
+
+            // —— 集成：房间里的无害弹道不再把状态切成躲避 ——
+            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            portals[1002] = {id:1002, x:600, y:100};
+            shootList.push({id:7001, lifecycle:600, showTime:0, sendPlayerID:2, social:2,
+                rangeX:80, rangeY:60, rangeR:0, x:90, y:100, dir:1, speedX:0, speedY:0, hurtAction:0});
+            combat.attackAndAdvance(1000, 710003, 1002);
+            check(keys.state[68] && combat.status != "躲避陷阱/飞行道具",
+                "a non-knockdown projectile overlapping the player does not trigger dodging");
+
+            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            portals[1002] = {id:1002, x:600, y:100};
+            shootList.push({id:7002, lifecycle:600, showTime:0, sendPlayerID:2, social:2,
+                rangeX:80, rangeY:60, rangeR:0, x:90, y:100, dir:1, speedX:0, speedY:0, hurtAction:8});
+            combat.attackAndAdvance(1000, 710003, 1002);
+            check(combat.status == "躲避陷阱/飞行道具",
+                "a knockdown projectile overlapping the player still triggers dodging");
+        }
+
+        private function testJChainFilter():void
+        {
+            // —— J连段辅助（src/util/JChainFilter）：只在玩家物理按住攻击键时，
+            //    修复被其它按键打断的全局旗标 keyDown/nowKeyDownCode ——
+            var healKeys:Array = [];
+            var paused:Boolean = false;
+            var chatFocused:Boolean = false;
+            var commonArea:Boolean = false;
+            var stageActive:Boolean = true;
+            var player:Object = {HP:100};
+            var kc:Object = null;
+            var resolve:Function = function(name:String):*
+            {
+                if (name == "control.KeyControl") return kc;
+                if (name == "data.GameData") return {me:player};
+                if (name == "cfg.staticCFG") return {
+                    isStageActivate: stageActive,
+                    isCommonArea: function():Boolean { return commonArea; }
+                };
+                if (name == "control.ui.ChatControl") return {
+                    getInstance: function():Object {
+                        return {isInputFocus: function():Boolean { return chatFocused; }};
+                    }
+                };
+                return null;
+            };
+            var filter:JChainFilter = new JChainFilter(resolve,
+                function(message:String):void {},
+                function():Boolean { return paused; });
+
+            // 与 KeyControl.doKeyDown 一致的假实现：调用即修 keyDown/nowKeyDownCode
+            //（真实函数在 state 去重早退之前就写这两个旗标，KeyControl:352-353）。
+            var reset:Function = function(keyDown:Boolean, code:int, attack:int = 74):void
+            {
+                healKeys = [];
+                kc = {gAttack_Code:attack, keyDown:keyDown, nowKeyDownCode:code};
+                kc.doKeyDown = function(key:int):void
+                {
+                    healKeys.push(key);
+                    kc.keyDown = true;
+                    kc.nowKeyDownCode = key;
+                };
+            };
+
+            // 1. 没按住 → 完全静默
+            reset(false, -1);
+            filter.tick(1000);
+            check(healKeys.length == 0,
+                "j-assist stays idle while the attack key is not held");
+
+            // 2. 按住但 keyDown 被别的键 doKeyUp 清断 → 补一次
+            reset(false, -1);
+            filter.noteKeyDown(74);
+            filter.tick(1001);
+            check(healKeys.length == 1 && healKeys[0] == 74,
+                "held attack key with a broken keyDown flag gets one healing press");
+
+            // 3. 旗标健康 → 不重复按（游戏自己的逐帧重试已在跑）
+            reset(true, 74);
+            filter.tick(1002);
+            check(healKeys.length == 0,
+                "healthy keyDown/nowKeyDownCode flags are left untouched");
+
+            // 4. nowKeyDownCode 被方向键覆盖 → 修回攻击键
+            reset(true, 65);
+            filter.tick(1003);
+            check(healKeys.length == 1 && kc.nowKeyDownCode == 74,
+                "direction key clobbering nowKeyDownCode is repaired back to the attack key");
+
+            // 5. 松开 → 立即停手
+            reset(false, -1);
+            filter.noteKeyUp(74);
+            filter.tick(1004);
+            check(healKeys.length == 0,
+                "releasing the attack key stops the assist immediately");
+
+            // 6. 挂机脚本运行 → 自动暂停
+            paused = true;
+            reset(false, -1);
+            filter.noteKeyDown(74);
+            filter.tick(1005);
+            check(healKeys.length == 0,
+                "running farm scripts pause the assist");
+            paused = false;
+
+            // 7. 攻击键被重绑定（gAttack_Code != 74）→ 按新键码补
+            reset(false, -1, 88);
+            filter.noteKeyDown(88);
+            filter.tick(1006);
+            check(healKeys.length == 1 && healKeys[0] == 88,
+                "remapped attack key is healed under its own keycode");
+
+            // 8. 血量为 0 → 不补
+            reset(false, -1);
+            filter.noteKeyDown(74);
+            player = {HP:0};
+            filter.tick(1007);
+            check(healKeys.length == 0, "zero HP does not inject presses");
+            player = {HP:100};
+
+            // 9. 未进入游戏（无 me）→ 不补
+            reset(false, -1);
+            filter.noteKeyDown(74);
+            player = null;
+            filter.tick(1008);
+            check(healKeys.length == 0, "missing player data does not inject presses");
+            player = {HP:100};
+
+            // 10. 聊天输入中 → 不补（避免打字时挥刀）
+            reset(false, -1);
+            filter.noteKeyDown(74);
+            chatFocused = true;
+            filter.tick(1009);
+            check(healKeys.length == 0, "chat input focus blocks the assist");
+            chatFocused = false;
+
+            // 11. 大厅（common area）→ 不补
+            reset(false, -1);
+            filter.noteKeyDown(74);
+            commonArea = true;
+            filter.tick(1010);
+            check(healKeys.length == 0, "common area (hall) blocks the assist");
+            commonArea = false;
+
+            // 12. 窗口未激活 → 不补（与 StateGamePlay 的 isStageActivate 闸一致）
+            reset(false, -1);
+            filter.noteKeyDown(74);
+            stageActive = false;
+            filter.tick(1011);
+            check(healKeys.length == 0, "inactive stage blocks the assist");
+            stageActive = true;
+
+            // 13. 全程只有用例 2/4/7 补过 → healCount 恰为 3
+            check(filter.healCount == 3,
+                "heal counter totals only the presses the broken flags required");
+        }
     }
+}
+
+// 封闭类且没有 hurtAction 属性：bracket 访问应抛 ReferenceError，走 DodgeFilter 的兜底分支。
+class FixtureSealedNoHurtAction
+{
+    public function FixtureSealedNoHurtAction() {}
+    public var lifecycle:int = 600;
 }
 
 // 与生产PlayerData一样使用封闭类，以暴露不存在的属性访问，而不是让Object返回undefined。
@@ -511,5 +756,27 @@ class FixtureMonster
     public function FixtureMonster(instanceId:int, configurationId:int, map:int, positionX:Number)
     {
         id = instanceId; classID = configurationId; mapID = map; x = positionX;
+    }
+}
+
+// SoulSelectionFix 用的假 SoulModel：模拟魂力解放把面板选中切到备选槽后的还原行为。
+// 生产 setter 只写 m_curShowSoul；置 null 后 getCurSoulId 回退 me.slotID（出战槽）。
+class MockSoulSelectionModel
+{
+    public var selectedSlot:int;
+    public var deployedSlot:int;
+
+    public function MockSoulSelectionModel(deployed:int, selected:int)
+    {
+        deployedSlot = deployed;
+        selectedSlot = selected;
+    }
+
+    public function getInstance():MockSoulSelectionModel { return this; }
+    public function getCurSoulId():int { return selectedSlot; }
+    public function set curShowSoul(value:*):void
+    {
+        if (value == null) selectedSlot = deployedSlot;
+        else selectedSlot = 2;
     }
 }

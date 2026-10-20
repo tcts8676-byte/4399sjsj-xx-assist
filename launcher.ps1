@@ -7,7 +7,7 @@ $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $packaged = Get-ChildItem -Path (Join-Path $dir 'ElectronHost\build') -Directory `
              -Filter '*-win32-*' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($packaged) {
-  $exe = Join-Path $packaged.FullName '麦芽糖登录器.exe'
+  $exe = Join-Path $packaged.FullName '小熊酱登录器.exe'
   if (Test-Path $exe) {
     Write-Host "Launching packaged: $exe"
     Start-Process -FilePath $exe -WorkingDirectory $packaged.FullName

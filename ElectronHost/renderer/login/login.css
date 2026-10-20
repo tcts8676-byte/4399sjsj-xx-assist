@@ -53,6 +53,12 @@ header h1 { font-size: 18px; font-weight: 600; }
   font-size: 12px;
   border-radius: 6px;
 }
+#trayBtn {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  border-radius: 6px;
+}
 #resUpdateBtn:disabled { opacity: 0.5; cursor: default; }
 
 .res-status {

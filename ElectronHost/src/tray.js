@@ -25,16 +25,17 @@ function resolveTrayIcon() {
 // ctx: {
 //   getAccounts: () => [{Username, Password, Note}],
 //   getOpenCount: (username) => number,     // 该账号已开的游戏窗口数
+//   getShownCount: (username) => number,    // 其中当前可见（未隐藏/未最小化）的窗口数
 //   getBusy: (username) => boolean,          // 该账号正在走登录流程
 //   onShowLogin: () => void,
-//   onLoginAccount: (acc) => void,
+//   onAccountClick: (acc) => void,          // 未开 → 登录；已开 → 隐藏/显示切换
 //   onQuit: () => void
 // }
 function buildMenu(ctx) {
   const list = ctx.getAccounts() || [];
   const template = [];
 
-  template.push({ label: '点击账号直接登录', enabled: false });
+  template.push({ label: '点击账号：未开则登录，已开则隐藏/显示', enabled: false });
   if (!list.length) {
     template.push({ label: '（尚未保存账号，请先在登录窗口添加）', enabled: false });
   } else {
@@ -43,14 +44,21 @@ function buildMenu(ctx) {
       const note = String(acc.Note || '').trim();
       let label = note ? (note + '  ' + username) : username;
       const openCount = ctx.getOpenCount(username) || 0;
-      if (openCount > 0) label += '  （已开 ' + openCount + '）';
+      const shownCount = ctx.getShownCount ? ctx.getShownCount(username) : openCount;
+      let action = '登录';
+      if (openCount > 0) {
+        // 已开 → 点击不再重复登录，改为显隐切换
+        const shown = shownCount > 0;
+        label += '  （已开 ' + openCount + (shown ? ' · 点击隐藏' : ' · 已隐藏，点击显示') + '）';
+        action = shown ? '隐藏' : '显示';
+      }
       const busy = ctx.getBusy(username);
       if (busy) label += '  （登录中…）';
       template.push({
         label: label,
         enabled: !busy,
-        title: '登录 ' + (note ? (note + ' / ' + username) : username),
-        click: function () { ctx.onLoginAccount(acc); }
+        title: action + ' ' + (note ? (note + ' / ' + username) : username),
+        click: function () { ctx.onAccountClick(acc); }
       });
     });
   }
@@ -75,7 +83,7 @@ function createTray(ctx) {
   }
 
   const tray = new Tray(image);
-  tray.setToolTip('麦芽糖登录器 — 右击选择账号直接登录');
+  tray.setToolTip('小熊酱登录器 — 右击选择账号：未开则登录，已开则隐藏/显示');
 
   // 菜单每次弹出前重建，保证账号增删改与登录状态实时。
   tray.setContextMenu(buildMenu(ctx));

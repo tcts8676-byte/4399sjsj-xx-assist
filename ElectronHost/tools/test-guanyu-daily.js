@@ -17,7 +17,7 @@ if (!process.versions.electron) {
   const build = spawnSync(java, [
     '-Dflexlib=' + path.join(sdk, 'frameworks'), '-jar', path.join(sdk, 'lib', 'mxmlc.jar'),
     '-load-config=', '-external-library-path+=' + player, '-swf-version=11', '-debug=false',
-    '-source-path+=' + path.join(__dirname, '..', 'src', 'hook'), '-output=' + output,
+    '-source-path+=' + path.join(__dirname, '..', 'src', 'hook'), '-source-path+=' + path.join(__dirname, '..', 'src', 'util'), '-output=' + output,
     path.join(__dirname, 'fixtures', 'GuanYuDailyFixture.as')
   ], { encoding: 'utf8', timeout: 60000 });
   if (build.stdout) process.stdout.write(build.stdout);

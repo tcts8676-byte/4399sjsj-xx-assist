@@ -1,4 +1,4 @@
-﻿# Build 麦芽糖登录器 (Electron 11 / Chromium 87) Windows ia32 目录 + zip
+﻿# Build 小熊酱登录器 (Electron 11 / Chromium 87) Windows ia32 目录 + zip
 # 用法: .\build.ps1   或   npm run dist
 # 默认启用源码混淆 + asar 打包；-NoEncrypt 跳过混淆（开发调试用）。
 param(
@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RootDir   = Split-Path -Parent $ScriptDir
-$AppName   = '麦芽糖登录器'
+$AppName   = '小熊酱登录器'
 $BuildDir  = Join-Path $ScriptDir $BuildFolder
 # 随包 resources/flash/pepflashplayer.dll 为 x86，因此保持 ia32 构建。
 # 运行时优先使用随包测试通过的 PPAPI 插件。
@@ -85,7 +85,7 @@ try {
     "--icon=$(Join-Path $RootDir 'icon.ico')",
     '--extra-resource=resources/flash',
     '--win32metadata.CompanyName=maiyatang',
-    '--win32metadata.ProductName=麦芽糖登录器',
+    '--win32metadata.ProductName=小熊酱登录器',
     '--win32metadata.FileDescription=4399 神将世界登录启动器',
     '--ignore=^/build$',
     '--ignore=/build-',

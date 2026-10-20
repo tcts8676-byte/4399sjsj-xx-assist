@@ -59,6 +59,8 @@ package
         private var _pk:mythkF9;
         private var _farm:FarmFight;
         private var _frameRateControl:FrameRateControl;
+        private var _jChain:JChainFilter;
+        private var _jChainTick:int = -1;
 
         public function Hook()
         {
@@ -84,6 +86,10 @@ package
                 + "F9采集 F10帧率 F11 AI辅助 F12帮助 Ctrl+F7过关斩将");
             logLine("[后台学习] 默认关闭，按 F9 开始采集");
             _frameRateControl = new FrameRateControl(stage, logLine, fpsExtraText);
+            // J连段辅助：常驻加载，按住攻击键才生效，挂机脚本运行时自动暂停。
+            _jChain = new JChainFilter(def, logLine, jChainPaused);
+            _jChainTick = setInterval(tickJChain, 40);
+            logLine("[J连段] 常驻辅助已加载：按住J自动维持连段（挂机脚本运行时自动暂停）");
             aiStart();
             boot();
         }
@@ -103,6 +109,7 @@ package
             }
             if (e.ctrlKey || e.altKey || e.shiftKey || !isScriptKey(key))
             {
+                if (!e.ctrlKey && !e.altKey && !e.shiftKey && _jChain) _jChain.noteKeyDown(key);
                 demoKey(e, true);
                 return;
             }
@@ -182,6 +189,18 @@ package
             return _pk;
         }
 
+        // ===== J连段辅助（常驻、按住攻击键生效；挂机运行时自动暂停） =====
+        private function tickJChain():void
+        {
+            if (_jChain) _jChain.tick();
+        }
+
+        private function jChainPaused():Boolean
+        {
+            return Boolean(_zcOn || _tmOn || _starOn || _dailyOn || _demoOn
+                || (_mythk && _mythk.capturing) || (_pk && _pk.running) || aiOwnsCombat());
+        }
+
         // F1/F2/F3/F4 共用的离线刷图战斗核心（技能CD/怪物位置/传送门 异步感知 + 优先级仲裁）
         private function farm():FarmFight
         {
@@ -192,6 +211,7 @@ package
         private function onKeyUp(e:KeyboardEvent):void
         {
             delete _heldKeys[e.keyCode];
+            if (_jChain) _jChain.noteKeyUp(int(e.keyCode));
             if (int(e.keyCode) == 70 && (e.ctrlKey || e.altKey || e.shiftKey)) delete _heldKeys["ctrl-f7"];
             if (!e.ctrlKey && !e.altKey && !e.shiftKey && isScriptKey(int(e.keyCode)))
             {

@@ -75,7 +75,7 @@ function showLoginWindow() {
     width: 840,
     height: 560,
     resizable: false,
-    title: '麦芽糖 - 登录',
+    title: '小熊酱 - 登录',
     backgroundColor: '#0A0E18',
     webPreferences: {
       preload: path.join(__dirname, 'preload-login.js'),
@@ -126,6 +126,45 @@ function openCountFor(username) {
   return n;
 }
 
+// 窗口当前是否"看得见"（hide() 掉的、最小化到任务栏的都算隐藏）
+function isWindowShown(gw) {
+  const w = gw.win;
+  return !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized();
+}
+
+function shownCountFor(username) {
+  let n = 0;
+  for (let i = 0; i < manager.windows.length; i++) {
+    if (manager.windows[i].username === username && isWindowShown(manager.windows[i])) n++;
+  }
+  return n;
+}
+
+function accountWindows(username) {
+  return manager.windows.filter(function (gw) {
+    return gw.username === username && gw.win && !gw.win.isDestroyed();
+  });
+}
+
+// 托盘里点已有窗口的账号 → 全部隐藏；已全隐藏 → 全部还原显示并置前。
+function toggleAccountWindows(username) {
+  const wins = accountWindows(username);
+  if (!wins.length) return;
+  const hide = wins.some(isWindowShown);
+  wins.forEach(function (gw) {
+    if (hide) {
+      gw.win.hide();
+    } else {
+      if (gw.win.isMinimized()) gw.win.restore();
+      gw.win.show();
+      gw.win.focus();
+    }
+  });
+  trayBalloon('小熊酱登录器', (hide ? '已隐藏 ' : '已显示 ') + username
+    + ' 的窗口（' + wins.length + ' 个）');
+  if (tray) tray.rebuild();
+}
+
 // 登录窗隐藏时仍要能看到登录反馈 → 通过托盘气泡提示。
 function trayBalloon(title, content) {
   if (tray) tray.balloon(title, content);
@@ -143,13 +182,13 @@ async function trayLogin(acc) {
   const username = String(acc && acc.Username || '').trim();
   const password = String(acc && acc.Password || '');
   if (!username || !password) {
-    trayBalloon('麦芽糖登录器', '账号或密码为空');
+    trayBalloon('小熊酱登录器', '账号或密码为空');
     return;
   }
   if (trayBusyUsers.has(username)) return;
   trayBusyUsers.add(username);
   if (tray) tray.rebuild();
-  if (tray) tray.balloon('麦芽糖登录器', '正在登录 ' + username + ' ...');
+  if (tray) tray.balloon('小熊酱登录器', '正在登录 ' + username + ' ...');
 
   try {
     const result = await loginService.invokePtlogin(username, password);
@@ -182,13 +221,24 @@ async function trayLogin(acc) {
   }
 }
 
+// 托盘菜单里点账号 → 未开号就登录；已开号就切换窗口隐藏/显示。
+function onTrayAccountClick(acc) {
+  const username = String(acc && acc.Username || '').trim();
+  if (openCountFor(username) > 0) {
+    toggleAccountWindows(username);
+    return;
+  }
+  trayLogin(acc);
+}
+
 function createTray() {
   tray = trayModule.createTray({
     getAccounts: function () { return accounts.load(); },
     getOpenCount: openCountFor,
+    getShownCount: shownCountFor,
     getBusy: function (u) { return trayBusyUsers.has(u); },
     onShowLogin: function () { showLoginWindow(); },
-    onLoginAccount: trayLogin,
+    onAccountClick: onTrayAccountClick,
     onQuit: function () { app.quit(); }
   });
   if (!tray) console.log('[maiyatang] no tray icon — 缩到托盘功能不可用');

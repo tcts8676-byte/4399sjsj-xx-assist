@@ -59,7 +59,7 @@ function hostOf(url) {
   try { return new URL(url).hostname; } catch (e) { return ''; }
 }
 
-// Window title = 麦芽糖 [保存的备注]; 账号未保存过（或备注为空）→ 暂未保存.
+// Window title = 小熊酱 [保存的备注]; 账号未保存过（或备注为空）→ 暂未保存.
 function titleNote(username) {
   try {
     const list = accounts.load();
@@ -75,7 +75,7 @@ function titleNote(username) {
 }
 
 function windowTitle(username) {
-  return '麦芽糖 [' + titleNote(username) + ']';
+  return '小熊酱 [' + titleNote(username) + ']';
 }
 
 // Probe/console log file prefix: Windows sjsj_win_*, macOS sjsj_mac_*.

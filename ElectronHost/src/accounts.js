@@ -10,7 +10,21 @@ function userDataFile() {
   try {
     const dir = app.getPath('userData');
     fs.mkdirSync(dir, { recursive: true });
-    return path.join(dir, 'accounts.json');
+    const u = path.join(dir, 'accounts.json');
+    
+    // 名称变更迁移：如果旧路径存在且新路径不存在，复制旧文件到新路径
+    try {
+      const oldDir = path.join(path.dirname(dir), '麦芽糖登录器');
+      const oldFile = path.join(oldDir, 'accounts.json');
+      if (!fs.existsSync(u) && fs.existsSync(oldFile)) {
+        fs.copyFileSync(oldFile, u);
+        console.log('migrated accounts from old name to ' + u);
+      }
+    } catch (e) {
+      console.log('migrate old name accounts failed: ' + e.message);
+    }
+    
+    return u;
   } catch (e) {
     return null;
   }
@@ -42,7 +56,7 @@ function load() {
   const s = seedFile();
 
   // 一次性迁移：旧版把种子账号放在应用目录（resources/accounts.json 等），
-  // 现统一存到 %APPDATA%\麦芽糖登录器\accounts.json；AppData 还没有文件时，
+  // 现统一存到 %APPDATA%\小熊酱登录器\accounts.json；AppData 还没有文件时，
   // 把应用目录那份挪过去（复制成功后不再回读应用目录）。
   if (u && !fs.existsSync(u) && s && fs.existsSync(s)) {
     try {

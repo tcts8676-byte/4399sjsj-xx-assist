@@ -37,6 +37,37 @@
         private static const TM_VIT_MIN:int = 10;            // 低于此体力先吃果
         private static const TM_SOUL_MAX:int = 100;
 
+        // ===== 天命兽剧情副本硬编码列表（来自 dungeon-list.txt）=====
+        // 28个剧情副本，按区域分组：天命鲮龙(200)、天命神鹿(209)、天命巴蛇(210)、
+        // 天命风狐(212)、天命夔牛(214)、天命蜈蚣(215)、天命蛊雕(216)
+        private static const TM_DUNGEON_IDS:Array = [
+            290001, 290011, 290021, 290031,  // 天命鲮龙
+            290051, 290061, 290071, 290081,  // 天命神鹿
+            290101, 290111, 290121, 290131,  // 天命巴蛇
+            290151, 290161, 290171, 290181,  // 天命风狐
+            290201, 290211, 290221, 290231,  // 天命夔牛
+            290251, 290261, 290271, 290281,  // 天命蜈蚣
+            290301, 290311, 290321, 290331   // 天命蛊雕
+        ];
+        private static const TM_DUNGEON_NAMES:Array = [
+            "张宝心魔", "鲁肃心魔", "黄月英心魔", "大乔心魔",
+            "郭女王心魔", "张苞心魔", "曹操心魔", "华佗心魔",
+            "郭淮心魔", "神周瑜心魔", "陈宫心魔", "魔曹操心魔",
+            "关羽心魔", "张飞心魔", "刘备心魔", "诸葛亮心魔",
+            "张辽心魔", "王异心魔", "乐进心魔", "夏侯惇心魔",
+            "周瑜心魔", "太史慈心魔", "韩当心魔", "孙坚心魔",
+            "吕布心魔", "张绣心魔", "袁绍心魔", "南华仙人心魔"
+        ];
+        private static const TM_DUNGEON_GROUPS:Array = [
+            200, 200, 200, 200,
+            209, 209, 209, 209,
+            210, 210, 210, 210,
+            212, 212, 212, 212,
+            214, 214, 214, 214,
+            215, 215, 215, 215,
+            216, 216, 216, 216
+        ];
+
         private var _tmPortalFrom28724:Boolean = false;
 
         // ===== F2 天命兽剧情副本 状态 =====
@@ -93,6 +124,14 @@
             if (_zcOn)
             {
                 logLine("[天命兽] 城池征战运行中，先 F1 关闭再开天命兽");
+                return;
+            }
+            // 与F3一致：未注册武魂拒绝启动，避免走通用战斗逻辑导致误操作
+            var gdCheck:* = def("data.GameData");
+            if (gdCheck && gdCheck["me"] && !DailyDungeonPlan.isSupported(int(gdCheck["me"]["soulID"])))
+            {
+                logLine("[" + (star ? "星魂石" : "天命兽") + "] 出战武魂=" + int(gdCheck["me"]["soulID"])
+                    + "，尚未注册战斗策略，结束流程");
                 return;
             }
             tmInstallHooks();
@@ -205,6 +244,14 @@
                 return;
             }
             var now:int = getTimer();
+            // 与F3一致：运行中若武魂切换为未注册，立即停止避免通用逻辑误操作
+            var gdTick:* = def("data.GameData");
+            var meTick:* = gdTick ? gdTick["me"] : null;
+            if (meTick && !DailyDungeonPlan.isSupported(int(meTick["soulID"])))
+            {
+                tmStop("出战武魂已切换为未注册策略：" + meTick["soulID"]);
+                return;
+            }
             var inRoom:Boolean = zcIsInRoom();
 
             // 房间沿检测
@@ -213,6 +260,10 @@
                 logLine("[天命兽] ◈ 天命 isInRoom=" + inRoom + (inRoom ? "（进房）" : "（离房）"));
                 _tmLastInRoom = inRoom;
             }
+
+            // 魂力解放会把 SoulModel.curShowSoul 切到备选槽（没带天命兽），
+            // checkCanEnter 用它判断 →进本被"未携带天命兽"拦截、反复弹提示空转 → 每拍还原
+            SoulSelectionFix.restore(def, logLine);
 
             // 任何状态下检测并关闭解放/魂力弹窗
             if (_tmState != TM_CLOSE_POPUP && _tmState != TM_GP)
@@ -304,9 +355,17 @@
             // 能量满 → GP升级（优先，升级完回来继续）
             if (tmEnergy() >= tmMaxEnergy() && tmMaxEnergy() > 0)
             {
-                logLine("[天命兽] 能量已满（" + tmEnergy() + "/" + tmMaxEnergy() + "）→ GP升级备选武魂");
-                tmSetState(TM_GP);
-                return;
+                // 检查是否有可升级的武魂，没有则跳过GP直接进副本
+                if (tmFindBackupSoulToUpgrade() > 0)
+                {
+                    logLine("[天命兽] 能量已满（" + tmEnergy() + "/" + tmMaxEnergy() + "）→ GP升级备选武魂");
+                    tmSetState(TM_GP);
+                    return;
+                }
+                else
+                {
+                    logLine("[天命兽] 能量已满但无可升级武魂 → 跳过GP直接进副本");
+                }
             }
             // 体力不足 → 吃活力果
             if (tmVit() < TM_VIT_MIN && now - _tmVitUsedAt > 8000)
@@ -754,24 +813,56 @@
                 var ep:* = tmFindEvaluatePanel();
                 if (ep)
                 {
-                    try
+                    // 参考 DailySettlement：clickToQuickEnd 是 private，
+                    // 通过 panel.getChildAt(0) 的内容对象派发点击来快进
+                    var container:DisplayObjectContainer = ep as DisplayObjectContainer;
+                    if (container && container.numChildren > 0)
                     {
-                        ep["clickToQuickEnd"]();
+                        var content:DisplayObject = container.getChildAt(0);
+                        for (var i:int = 0; i < 5; i++)
+                        {
+                            content.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
+                        }
                         _tmEvalHandled = true;
-                        logLine("[天命兽] ✓ 已点击评价面板快进");
+                        logLine("[天命兽] ✓ 已快进队伍评价动画");
                     }
-                    catch (err:Error)
+                    else
                     {
-                        // 兜底：派发点击
+                        // 兜底：尝试直接调用 clickToQuickEnd
                         try
                         {
-                            ep.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                            ep["clickToQuickEnd"]();
+                            _tmEvalHandled = true;
+                            logLine("[天命兽] ✓ 已点击评价面板快进");
+                        }
+                        catch (err:Error)
+                        {
+                            ep.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
                             _tmEvalHandled = true;
                             logLine("[天命兽] ✓ 已对评价面板派发点击快进");
                         }
-                        catch (e2:Error)
-                        {
-                        }
+                    }
+                }
+            }
+            // 检查其他评价面板
+            if (!_tmEvalHandled)
+            {
+                var ep2:* = dailyPanel("ui.evaluate.EvaluatePanel");
+                if (ep2)
+                {
+                    try { ep2["toEnd"](); ep2["onKeyDown"](74); } catch (e:Error) {}
+                    _tmEvalHandled = true;
+                    logLine("[天命兽] ✓ 已快进 EvaluatePanel");
+                }
+                else
+                {
+                    var ep3:* = dailyPanel("ui.room.prepareFight.PrepareFightEvaluatePanel");
+                    if (ep3)
+                    {
+                        var success:* = zcFindChildByName(ep3 as DisplayObjectContainer, "fla_mcSuccess");
+                        if (success) success.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true));
+                        _tmEvalHandled = true;
+                        logLine("[天命兽] ✓ 已快进 PrepareFightEvaluatePanel");
                     }
                 }
             }
@@ -1091,145 +1182,22 @@
             return false;
         }
 
-        // 从 AdventureModel 发现天命兽剧情副本id
+        // 从硬编码列表发现天命兽剧情副本id（dungeon-list.txt 已写入代码）
         private function tmDiscoverDungeons():void
         {
-            try
+            // 直接使用硬编码的副本列表，无需运行时通过 API 读取
+            _tmDungeonList = TM_DUNGEON_IDS.concat();
+            _tmDungeonNames = TM_DUNGEON_NAMES.concat();
+            _tmDungeonInfoList = [];
+            for (var i:int = 0; i < _tmDungeonList.length; i++)
             {
-                var am:* = def("data.Adventure.AdventureModel");
-                if (!am)
-                {
-                    return;
-                }
-                var inst:* = am["getInstance"]();
-                // 尝试 getBeastMapPointList
-                var points:* = null;
-                try
-                {
-                    points = inst["getBeastMapPointList"]();
-                }
-                catch (e1:Error)
-                {
-                }
-                if (!points)
-                {
-                    return;
-                }
-                // points 是稀疏 Array，按 id 索引，元素是 AdventureMapPointData
-                var n:int = points["length"] ? int(points["length"]) : 0;
-                logLine("[天命兽] 天命兽图点数量：" + n);
-                for (var i:int = 0; i < n; i++)
-                {
-                    var pt:* = points[i];
-                    if (!pt)
-                    {
-                        continue;
-                    }
-                    // AdventureMapPointData 公开字段：id/groupId/name 等
-                    var groupId:int = 0;
-                    try
-                    {
-                        groupId = int(pt["groupId"]);
-                    }
-                    catch (ep:Error)
-                    {
-                    }
-                    if (groupId <= 0)
-                    {
-                        continue;
-                    }
-                    // 通过 group 获取组内全部副本（AdventureGroup.getList()，4剧情+1组队）
-                    try
-                    {
-                        var grp:* = inst["getGroupById"](groupId);
-                        if (grp)
-                        {
-                            var grpName:String = "";
-                            try { grpName = String(grp["groupName"]); } catch (eg:Error) {}
-                            var glist:* = grp["getList"]();
-                            if (glist && glist["length"] != undefined)
-                            {
-                                var gl:int = int(glist["length"]);
-                                for (var j:int = 0; j < gl; j++)
-                                {
-                                    var ad:* = glist[j];
-                                    if (!ad) { continue; }
-                                    var pid:int = 0;
-                                    try { pid = int(ad["passId"]); } catch (ePass:Error) {}
-                                    if (pid <= 0)
-                                    {
-                                        try { pid = int(ad["id"]); } catch (eId:Error) {}
-                                    }
-                                    // 剧情副本判定：id%10==1（组队%10==2等排除）
-                                    if (pid > 0 && pid % 10 == 1)
-                                    {
-                                        if (_tmDungeonList.indexOf(pid) < 0)
-                                        {
-                                            _tmDungeonList.push(pid);
-                                            var advTitle:String = "";
-                                            try { advTitle = String(ad["title"]); } catch (et:Error) {}
-                                            var infoStr:String = "id=" + pid + " group=" + groupId;
-                                            if (advTitle) { infoStr += " 名称=" + advTitle; }
-                                            if (grpName) { infoStr += " 区域=" + grpName; }
-                                            logLine("[天命兽] 发现剧情副本 " + infoStr);
-                                            _tmDungeonInfoList.push(infoStr);
-                                            _tmDungeonNames.push(advTitle);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    catch (e2:Error)
-                    {
-                    }
-                }
-                // 也尝试直接遍历 adventureList / target
-                if (_tmDungeonList.length == 0)
-                {
-                    try
-                    {
-                        var list:* = inst["adventureList"];
-                        if (list && list["length"] != undefined)
-                        {
-                            var n2:int = int(list["length"]);
-                            for (var k:int = 0; k < n2; k++)
-                            {
-                                var a2:* = list[k];
-                                if (!a2)
-                                {
-                                    continue;
-                                }
-                                var id2:int = int(a2["id"]);
-                                if (id2 > 0 && id2 % 10 == 1 && _tmDungeonList.indexOf(id2) < 0)
-                                {
-                                    _tmDungeonList.push(id2);
-                                    _tmDungeonNames.push("");
-                                    logLine("[天命兽] 从 adventureList 发现 id=" + id2);
-                                }
-                            }
-                        }
-                    }
-                    catch (e3:Error)
-                    {
-                    }
-                }
-                logLine("[天命兽] 剧情副本列表共 " + _tmDungeonList.length + " 个：" + _tmDungeonList.join(","));
-                // 输出副本详细信息到独立文件（供人工核对）
-                if (_tmDungeonInfoList.length > 0)
-                {
-                    var dumpStr:String = "=== 天命兽剧情副本列表 ===\n";
-                    for (var di:int = 0; di < _tmDungeonInfoList.length; di++)
-                    {
-                        dumpStr += (di + 1) + ". " + _tmDungeonInfoList[di] + "\n";
-                    }
-                    postLog("###DUNGEON_LIST###\n" + dumpStr + "###END###\n");
-                }
+                var pid:int = int(_tmDungeonList[i]);
+                var name:String = String(_tmDungeonNames[i]);
+                var groupId:int = i < TM_DUNGEON_GROUPS.length ? int(TM_DUNGEON_GROUPS[i]) : 0;
+                var infoStr:String = "id=" + pid + " group=" + groupId + " 名称=" + name;
+                _tmDungeonInfoList.push(infoStr);
             }
-            catch (err:Error)
-            {
-                logLine("[天命兽] 发现副本列表异常：" + err.message);
-            }
+            logLine("[天命兽] 使用硬编码副本列表共 " + _tmDungeonList.length + " 个：" + _tmDungeonList.join(","));
         }
 
         // 兜底副本id列表（天命兽剧情常见段，运行时会用真实数据覆盖）
@@ -1489,6 +1457,40 @@
             var closed:Boolean = false;
             try
             {
+                // GradualOpenPanel（系统开放提示，武魂50-60级时弹出，有遮罩+禁键）
+                var t0:* = def("func.gradualOpen.GradualOpenPanel");
+                if (t0 && stage)
+                {
+                    var p0:* = zcFindChild(stage, t0);
+                    if (p0)
+                    {
+                        // 点击OK按钮关闭
+                        var ok0:* = zcFindChildByName(p0 as DisplayObjectContainer, "fla_btnOK");
+                        if (ok0)
+                        {
+                            ok0.dispatchEvent(new MouseEvent(MouseEvent.CLICK, true, false, 0, 0, null, false, false, false, false, 1));
+                        }
+                        else
+                        {
+                            p0["hide"]();
+                        }
+                        // 解除禁键
+                        var cfg:* = def("cfg.staticCFG");
+                        if (cfg) cfg["gradualOpenStopKey"] = false;
+                        closed = true;
+                    }
+                }
+                // GradualPreOpen（预开放提示小面板）
+                var t0b:* = def("func.gradualOpen.GradualPreOpen");
+                if (t0b && stage)
+                {
+                    var p0b:* = zcFindChild(stage, t0b);
+                    if (p0b)
+                    {
+                        p0b["hide"]();
+                        closed = true;
+                    }
+                }
                 // TravelerSeletePanel（行者/解放选择）
                 var t1:* = def("func.traveler.TravelerSeletePanel");
                 if (t1 && stage)

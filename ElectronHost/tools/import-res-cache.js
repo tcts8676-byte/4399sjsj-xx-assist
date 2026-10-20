@@ -5,7 +5,7 @@
 //
 //   node tools/import-res-cache.js [cacheDir] [outDir]
 //
-// 默认 cacheDir = ~/Library/Application Support/麦芽糖登录器/res-cache
+// 默认 cacheDir = ~/Library/Application Support/小熊酱登录器/res-cache
 // 默认 outDir   = <repo>/ElectronHost/flashsource
 // 导入结果不入库（.gitignore 已忽略 flashsource/），仅用于本地/打包预置。
 
@@ -80,7 +80,7 @@ function parseGameHtml(file, encoding) {
 
 function main() {
   const cacheDir = process.argv[2] || path.join(
-    require('os').homedir(), 'Library', 'Application Support', '麦芽糖登录器', 'res-cache');
+    require('os').homedir(), 'Library', 'Application Support', '小熊酱登录器', 'res-cache');
   const outDir = process.argv[3] || path.join(__dirname, '..', 'flashsource');
   if (!fs.existsSync(cacheDir)) throw new Error('cache 不存在: ' + cacheDir);
 

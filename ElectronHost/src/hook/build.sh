@@ -22,6 +22,10 @@ if [ ! -f "$PLAYERGLOBAL" ]; then
   exit 1
 fi
 
+# 注入构建时间到代码中
+BUILD_TIME=$(date "+%Y-%m-%d %H:%M:%S")
+sed -i "s/__BUILD_TIME__/$BUILD_TIME/g" farm/HudPanel.as
+
 mkdir -p dist
 "$MXMLC" \
   -load-config= \
@@ -35,3 +39,4 @@ mkdir -p dist
   Hook.as
 
 echo "built: $(pwd)/dist/hook.swf ($(wc -c < dist/hook.swf | tr -d ' ') bytes)"
+echo "build time: $BUILD_TIME"

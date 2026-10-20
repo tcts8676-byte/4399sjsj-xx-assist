@@ -199,6 +199,7 @@ package
             for (i = 0; i < shots.length; i++)
             {
                 var shot:* = shots[i];
+                if (!DodgeFilter.isKnockdownShoot(shot)) continue; // 只躲击倒性质的弹道
                 if (int(shot.social) == 0 || int(shot.social) == int(me.social) || Number(shot.showDelayTime) > 0) continue;
                 if (Math.abs(Number(shot.h) - Number(me.h)) > Math.max(50, Number(shot.rangeZ))) continue;
                 for (var dt:int = 0; dt <= 250; dt += 125)
@@ -224,6 +225,7 @@ package
             for (var i:int = 0; i < shots.length; i++)
             {
                 var shot:* = shots[i];
+                if (!DodgeFilter.isKnockdownShoot(shot)) continue; // 只躲击倒性质的弹道
                 if (int(shot.social) == 0 || int(shot.social) == int(me.social) || Number(shot.showDelayTime) > 0) continue;
                 if (Math.abs(Number(shot.h) - Number(me.h)) > Math.max(50, Number(shot.rangeZ))) continue;
                 if (Number(shot.speedX) != 0)
