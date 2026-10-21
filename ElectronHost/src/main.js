@@ -17,6 +17,16 @@ const trayModule = require('./tray');
 // same commands work in cmd/PowerShell without cross-env.
 const SMOKE = process.env.MAIYATANG_SMOKE === '1' || process.argv.indexOf('--smoke') >= 0;
 const LOGIN_SMOKE = process.env.MAIYATANG_LOGIN_SMOKE === '1' || process.argv.indexOf('--login-smoke') >= 0;
+const DEBUG = process.env.MAIYATANG_DEBUG === '1' || process.argv.indexOf('--debug') >= 0;
+
+// --user and --pass CLI args for debug mode
+function cliArg(name, fallback) {
+  const idx = process.argv.indexOf(name);
+  if (idx >= 0 && idx + 1 < process.argv.length) return process.argv[idx + 1];
+  return fallback;
+}
+const DEBUG_USER = cliArg('--user', null);
+const DEBUG_PASS = cliArg('--pass', null);
 // 严格本地 SWF 加载的总开关（冒烟测试走原始网络路径，保持 E2E 语义）
 const NO_LOCAL_SWF = process.env.MAIYATANG_NO_LOCAL_SWF === '1' || SMOKE || LOGIN_SMOKE;
 const PROXY_LOG = logger.tmpFile('sjsj_proxy.log');
@@ -583,6 +593,49 @@ async function runLoginSmoke() {
   app.quit();
 }
 
+// --- Debug mode (MAIYATANG_DEBUG=1): auto-login + send F3 -------------------
+// Usage: electron . --debug --user 135343597989 --pass 18261487135Wei
+
+async function runDebug() {
+  if (!DEBUG_USER || !DEBUG_PASS) {
+    console.log('[debug] --user and --pass required');
+    app.quit();
+    return;
+  }
+  console.log('[debug] user=' + DEBUG_USER + ' flash=' + !!flashPath);
+  let result;
+  try {
+    result = await loginService.invokePtlogin(DEBUG_USER, DEBUG_PASS);
+  } catch (e) {
+    console.log('[debug] ptlogin threw: ' + e.message);
+    app.quit();
+    return;
+  }
+  console.log('[debug] ptlogin ok=' + result.ok +
+    (result.needCaptcha ? ' needCaptcha=true' : '') +
+    (result.error ? ' error=' + result.error : ''));
+  if (!result.ok) {
+    await delay(500);
+    app.quit();
+    return;
+  }
+  const gw = manager.open({ username: DEBUG_USER, uid: DEBUG_USER, cookies: result.cookies });
+  console.log('[debug] game window opened, waiting 15s for game to load...');
+  await delay(15000);
+  console.log('[debug] delay complete, sending F3 key...');
+  try {
+    gw.win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F3' });
+    console.log('[debug] F3 keyDown sent');
+    await delay(50);
+    gw.win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'F3' });
+    console.log('[debug] F3 keyUp sent');
+  } catch (e) {
+    console.log('[debug] F3 key failed: ' + e.message);
+  }
+  console.log('[debug] app running, check hook-log.txt for output');
+  console.log('[debug] hook log: ' + gw.logFile);
+}
+
 // --- Lifecycle --------------------------------------------------------------
 
 app.whenReady().then(async function () {
@@ -609,7 +662,7 @@ app.whenReady().then(async function () {
   }
 
   buildMenu();
-  if (!SMOKE && !LOGIN_SMOKE) createTray();
+  if (!SMOKE && !LOGIN_SMOKE && !DEBUG) createTray();
   showLoginWindow();
   if (!SMOKE && !LOGIN_SMOKE && process.env.MAIYATANG_LEARNING !== '0') {
     localLearning.ensureStarted({
@@ -632,6 +685,9 @@ app.whenReady().then(async function () {
   } else if (LOGIN_SMOKE) {
     if (loginWin && !loginWin.isDestroyed()) loginWin.hide();
     runLoginSmoke();
+  } else if (DEBUG) {
+    if (loginWin && !loginWin.isDestroyed()) loginWin.hide();
+    await runDebug();
   }
 });
 

@@ -140,6 +140,18 @@ package
             }
             var iAffordable:Boolean = iSkill != null && DailyCombatRules.affordable(iSkill, me);
             var iCastNow:Boolean = iReady && iAffordable;
+
+            // 共享技能：如果自身I技能未就绪，尝试释放关羽缓存的I技能
+            if (!iCastNow)
+            {
+                var sharedSkill:* = GuanYuCombat.prepareISkill(_resolve, _log);
+                if (sharedSkill)
+                {
+                    _log("[神孙策共享] 使用关羽I技能 id=" + sharedSkill["id"]);
+                    castI(iKey, sharedSkill, now);
+                    return;
+                }
+            }
             
             // 地图变化后首个可操作节拍直接按 I，不依赖怪物生成/目标扫描，也不等待固定秒数。
             if (_entryCastPending && iCastNow)

@@ -51,6 +51,8 @@
             _dailyOn = false;
             if (_dailyTimer >= 0) clearInterval(_dailyTimer);
             _dailyTimer = -1;
+            if (_dailyActTimer >= 0) clearInterval(_dailyActTimer);
+            _dailyActTimer = -1;
             if (_dailyCombat) _dailyCombat.reset();
             heartCleanup(reason);
             dailyReleaseDungeonHooks();
@@ -160,7 +162,7 @@
                 if (enterDailyDungeon(_dailyPassId, quota)) return;
                 _dailyPassIndex++;
             }
-            dailyStop("固定副本和本次动态活动计划已处理完成");
+            dailyActStart();
         }
 
         // 统一进本入口：校验原生资格 → 建房 → 等待原生进本，必要时从自己的房间发开始。

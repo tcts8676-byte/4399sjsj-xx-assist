@@ -5,7 +5,7 @@
 
 
         // ===== F12 快捷键帮助 =====
-        private static const BUILD_TIME:String = "2026-10-20 23:22:18";
+        private static const BUILD_TIME:String = "2026-10-22 01:35:24";
         private static const HELP_LINES:Array = [
             "【副本操作】",
             "F1　城池征战　　　　　　开始 / 停止（自动刷城池）",
@@ -16,8 +16,7 @@
             "【功能操作】",
             "F5　魂器捕捉",
             "F6　校场PK",
-            "Ctrl+F7　过关斩将探查　　开始 / 停止（读副本配置）",
-            "J连段辅助（常驻）　　　按住J自动维持连段，挂机脚本运行时暂停",
+            "Ctrl+F1　J连段辅助　　　开 / 关（默认关闭；开启后按住J高速连击7~13刀/秒，挂机时暂停）",
             "",
             "【登录器操作】",
             "F9　开启采集上报AI模型",
@@ -197,6 +196,7 @@
             }
             _hudText.text = "触发功能：" + funcName
                 + "　进行中的副本：" + dungeon
+                + (_jChain != null && _jChain.isEnabled ? "　已开启攻速" : "")
                 + "　当前副本次数：" + clears
                 + "　总刷图次数：" + total
                 + "　托管：" + aiModeName()
@@ -212,9 +212,6 @@
                 _hudText.text = "F5 魂器捕捉　" + _mythk.statusText;
             if (_pk && _pk.running)
                 _hudText.text = "F6 校场PK　" + _pk.statusText;
-            if (_cqProbeOn)
-                _hudText.text = "Ctrl+F7 过关斩将探查中（见日志）";
-            conquerProbeTick(getTimer());
             if (_hudPollId < 0)
             {
                 _hudPollId = setInterval(hudUpdate, 500);

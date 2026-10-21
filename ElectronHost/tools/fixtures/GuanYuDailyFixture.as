@@ -580,19 +580,28 @@ package
 
         private function testJChainFilter():void
         {
-            // —— J连段辅助（src/util/JChainFilter）：只在玩家物理按住攻击键时，
-            //    修复被其它按键打断的全局旗标 keyDown/nowKeyDownCode ——
-            var healKeys:Array = [];
+            // —— J高速连击辅助 v3（src/util/JChainFilter）：伤害是时间制结算
+            //    （StateSkillRelease.hitDelay 倒数到点即结算，与动画帧无关），
+            //    所以清 CD/读条/伤害延迟 + 按键同帧强写 stiff 即可安全极限攻速 ——
+            var ups:Array = [];
+            var downs:Array = [];
             var paused:Boolean = false;
             var chatFocused:Boolean = false;
             var commonArea:Boolean = false;
             var stageActive:Boolean = true;
-            var player:Object = {HP:100};
+            var player:Object = {HP:100, stiff:true, pauseTime:0, curSkillID:0};
             var kc:Object = null;
+            var skills:Object = null;
+            var boxArr:Array = null;
+            var filter:JChainFilter = null;
             var resolve:Function = function(name:String):*
             {
                 if (name == "control.KeyControl") return kc;
-                if (name == "data.GameData") return {me:player};
+                if (name == "data.GameData") return {
+                    me:player,
+                    g_skillList:{getSkill:function(id:int):* { return skills[id] || null; }},
+                    g_skillKeyBox:{getValue:function(box:int):Array { return boxArr; }}
+                };
                 if (name == "cfg.staticCFG") return {
                     isStageActivate: stageActive,
                     isCommonArea: function():Boolean { return commonArea; }
@@ -604,115 +613,325 @@ package
                 };
                 return null;
             };
-            var filter:JChainFilter = new JChainFilter(resolve,
-                function(message:String):void {},
-                function():Boolean { return paused; });
-
-            // 与 KeyControl.doKeyDown 一致的假实现：调用即修 keyDown/nowKeyDownCode
-            //（真实函数在 state 去重早退之前就写这两个旗标，KeyControl:352-353）。
-            var reset:Function = function(keyDown:Boolean, code:int, attack:int = 74):void
+            var reset:Function = function(attack:int = 74):void
             {
-                healKeys = [];
-                kc = {gAttack_Code:attack, keyDown:keyDown, nowKeyDownCode:code};
+                ups = []; downs = [];
+                kc = {gAttack_Code:attack, gAttack_boxid:3, keyDown:false, nowKeyDownCode:-1, state:{}};
+                kc.doKeyUp = function(key:int):void
+                { ups.push(key); kc.state[key] = false; kc.keyDown = false; };
                 kc.doKeyDown = function(key:int):void
-                {
-                    healKeys.push(key);
-                    kc.keyDown = true;
-                    kc.nowKeyDownCode = key;
+                { downs.push(key); kc.state[key] = true; kc.keyDown = true; kc.nowKeyDownCode = key; };
+                player = {HP:100, stiff:true, pauseTime:0, curSkillID:0, soulID:10501};
+                skills = {
+                    7101:{coolTime:500, prepareTime:200, hitDelay:150, hitStop:250,
+                          attackActions:[11], attackMoveLens:[[120,0,0],[0,80,0]]},
+                    7102:{coolTime:0, prepareTime:0, hitDelay:80, hitStop:600,
+                          attackActions:[12], attackMoveLens:[[60,40,0]]},
+                    9901:{coolTime:300, prepareTime:100, hitDelay:50, hitStop:0,
+                          attackActions:[21], attackMoveLens:[[50,0,0]]}
                 };
+                boxArr = [7101, 7102];
+                paused = false; chatFocused = false; commonArea = false; stageActive = true;
+                filter = new JChainFilter(resolve,
+                    function(message:String):void {},
+                    function():Boolean { return paused; });
+                filter.toggleEnabled();   // 真机默认关闭、Ctrl+F1 开启；测试直接开
+            };
+            // 模拟玩家物理按下：游戏自己先做了 doKeyDown（state=true）；记录清空交给用例。
+            var physicalDown:Function = function(t:int):void
+            {
+                filter.noteKeyDown(74, t);
+                kc.state[74] = true; kc.keyDown = true; kc.nowKeyDownCode = 74;
+                ups = []; downs = [];
             };
 
-            // 1. 没按住 → 完全静默
-            reset(false, -1);
+            // 1. 无攻击意图 → 完全静默
+            reset();
             filter.tick(1000);
-            check(healKeys.length == 0,
-                "j-assist stays idle while the attack key is not held");
+            check(downs.length == 0 && ups.length == 0,
+                "j-assist stays idle without any attack input");
 
-            // 2. 按住但 keyDown 被别的键 doKeyUp 清断 → 补一次
-            reset(false, -1);
-            filter.noteKeyDown(74);
-            filter.tick(1001);
-            check(healKeys.length == 1 && healKeys[0] == 74,
-                "held attack key with a broken keyDown flag gets one healing press");
+            // 2. 按住 → 立即出边沿（state 为 true 先松再按），并强写 stiff
+            reset(); physicalDown(2000);
+            filter.tick(2040);
+            check(ups.length == 1 && downs.length == 1 && downs[0] == 74 && player.stiff === true,
+                "held attack key fires one synthetic edge immediately and forces stiff");
 
-            // 3. 旗标健康 → 不重复按（游戏自己的逐帧重试已在跑）
-            reset(true, 74);
-            filter.tick(1002);
-            check(healKeys.length == 0,
-                "healthy keyDown/nowKeyDownCode flags are left untouched");
+            // 3. 节拍下限内不连发
+            filter.tick(2080);
+            check(downs.length == 1, "no second edge inside the rapid cadence gap");
 
-            // 4. nowKeyDownCode 被方向键覆盖 → 修回攻击键
-            reset(true, 65);
-            filter.tick(1003);
-            check(healKeys.length == 1 && kc.nowKeyDownCode == 74,
-                "direction key clobbering nowKeyDownCode is repaired back to the attack key");
+            // 4. 节拍到了再补一刀
+            filter.tick(2130);
+            check(downs.length == 2, "next edge fires once the rapid gap has passed");
 
-            // 5. 松开 → 立即停手
-            reset(false, -1);
-            filter.noteKeyUp(74);
-            filter.tick(1004);
-            check(healKeys.length == 0,
-                "releasing the attack key stops the assist immediately");
+            // 5. 前摇中（stiff=false）也照打 —— 同帧强写过闸
+            filter.tick(2180);
+            player.stiff = false;
+            filter.tick(2240);
+            check(downs.length == 3 && player.stiff === true,
+                "edges fire during the wind-up because stiff is forced in the same frame");
 
-            // 6. 挂机脚本运行 → 自动暂停
-            paused = true;
-            reset(false, -1);
-            filter.noteKeyDown(74);
-            filter.tick(1005);
-            check(healKeys.length == 0,
-                "running farm scripts pause the assist");
-            paused = false;
+            // 6. 每 tick 清连招链 CD/读条/伤害延迟 + 小顿帧
+            reset(); player.curSkillID = 9901; player.pauseTime = 120; physicalDown(3000);
+            filter.tick(3040);
+            check(skills[7101].coolTime == 0 && skills[7101].prepareTime == 0
+                && skills[7101].hitDelay == 0 && skills[7102].hitDelay == 0
+                && skills[7101].hitStop == 0 && skills[7102].hitStop == 0
+                && skills[9901].coolTime == 0 && player.pauseTime == 0
+                && skills[7101].attackMoveLens[0][0] == 0
+                && skills[7101].attackMoveLens[1][1] == 0
+                && skills[7102].attackMoveLens[0][1] == 0,
+                "chain skill timers/hit-stop are cleared and attack move tweens are canceled");
 
-            // 7. 攻击键被重绑定（gAttack_Code != 74）→ 按新键码补
-            reset(false, -1, 88);
-            filter.noteKeyDown(88);
-            filter.tick(1006);
-            check(healKeys.length == 1 && healKeys[0] == 88,
-                "remapped attack key is healed under its own keycode");
+            // 7. 大顿帧（buff 冻结 9999）绝不触碰
+            reset(); player.pauseTime = 9999; physicalDown(4000);
+            filter.tick(4040);
+            check(player.pauseTime == 9999, "the 9999ms buff freeze is never cleared");
 
-            // 8. 血量为 0 → 不补
-            reset(false, -1);
-            filter.noteKeyDown(74);
-            player = {HP:0};
-            filter.tick(1007);
-            check(healKeys.length == 0, "zero HP does not inject presses");
-            player = {HP:100};
+            // 8. 挂机脚本运行 → 自动暂停
+            reset(); paused = true; physicalDown(5000);
+            filter.tick(5040);
+            check(downs.length == 0, "running farm scripts pause the assist");
 
-            // 9. 未进入游戏（无 me）→ 不补
-            reset(false, -1);
-            filter.noteKeyDown(74);
+            // 9. 攻击键改绑 88 → 按新键码出边沿
+            reset(88);
+            filter.noteKeyDown(88, 6000);
+            kc.state[88] = true; kc.keyDown = true; kc.nowKeyDownCode = 88;
+            ups = []; downs = [];
+            filter.tick(6040);
+            check(ups.length == 1 && downs.length == 1 && downs[0] == 88 && ups[0] == 88,
+                "remapped attack key pulses under its own keycode");
+
+            // 10. 血量为 0 / 无角色 → 不按键
+            reset(); physicalDown(7000);
+            player.HP = 0;
+            filter.tick(7040);
+            check(downs.length == 0, "zero HP does not press");
+            reset(); physicalDown(8000);
             player = null;
-            filter.tick(1008);
-            check(healKeys.length == 0, "missing player data does not inject presses");
-            player = {HP:100};
+            filter.tick(8040);
+            check(downs.length == 0, "missing player data does not press");
 
-            // 10. 聊天输入中 → 不补（避免打字时挥刀）
-            reset(false, -1);
-            filter.noteKeyDown(74);
-            chatFocused = true;
-            filter.tick(1009);
-            check(healKeys.length == 0, "chat input focus blocks the assist");
-            chatFocused = false;
+            // 11. 聊天输入 / 大厅 / 窗口未激活 → 不按键
+            reset(); physicalDown(8500); chatFocused = true;
+            filter.tick(8540);
+            check(downs.length == 0, "chat input focus blocks the assist");
+            reset(); physicalDown(8600); commonArea = true;
+            filter.tick(8640);
+            check(downs.length == 0, "common area (hall) blocks the assist");
+            reset(); physicalDown(8700); stageActive = false;
+            filter.tick(8740);
+            check(downs.length == 0, "inactive stage blocks the assist");
 
-            // 11. 大厅（common area）→ 不补
-            reset(false, -1);
-            filter.noteKeyDown(74);
-            commonArea = true;
-            filter.tick(1010);
-            check(healKeys.length == 0, "common area (hall) blocks the assist");
-            commonArea = false;
+            // 12. 松手且那一下已落地 → 彻底停火
+            reset(); physicalDown(9000);
+            filter.tick(9040);
+            player.stiff = false;               // 出招成功（渲染镜像会覆盖强写值）
+            filter.noteKeyUp(74);
+            kc.state[74] = false;
+            filter.tick(9130);
+            filter.tick(9200);
+            check(downs.length == 1, "releasing after a landed attack stops all firing");
 
-            // 12. 窗口未激活 → 不补（与 StateGamePlay 的 isStageActivate 闸一致）
-            reset(false, -1);
-            filter.noteKeyDown(74);
-            stageActive = false;
-            filter.tick(1011);
-            check(healKeys.length == 0, "inactive stage blocks the assist");
-            stageActive = true;
+            // 13. 连续被吞（stiff 卡在 true）→ 欠按下封顶 2，节拍不乱
+            reset(); player.stiff = true; physicalDown(10000);
+            filter.tick(10040);                 // 边沿 1
+            filter.tick(10120);                 // 复查被吞 → 记欠（封顶）
+            filter.tick(10250);                 // 边沿 2
+            filter.tick(10380);                 // 边沿 2 复查 → 欠仍封顶
+            filter.tick(10520);                 // 边沿 3
+            check(downs.length == 3 && filter.owedCount <= 2,
+                "owed presses stay capped at two while edges keep being swallowed");
 
-            // 13. 全程只有用例 2/4/7 补过 → healCount 恰为 3
-            check(filter.healCount == 3,
-                "heal counter totals only the presses the broken flags required");
+            // 14. 重击段换装（顿帧规则）：不删段，只把最重段的动作换成轻击动作
+            reset(); boxArr = [7101, 7102, 7103, 7104];
+            skills[7103] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:100, attackActions:[31]};
+            skills[7104] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:700, attackActions:[41,42]};
+            physicalDown(11000);
+            filter.tick(11040);
+            check(boxArr.length == 4 && skills[7104].attackActions.length == 2
+                && skills[7104].attackActions[0] == 11 && skills[7103].attackActions[0] == 31,
+                "the heaviest segment keeps its place in the chain but gets the light action");
+
+            // 15. 重击段换装（位置规则）：9位段末位=连击位次，末位4换轻击动作
+            reset(); boxArr = [215011001, 215011002, 215011003, 215011004];
+            skills[215011001] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[51]};
+            skills[215011002] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[52]};
+            skills[215011003] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[53]};
+            skills[215011004] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:0, attackActions:[61]};
+            physicalDown(12000);
+            filter.tick(12200);
+            check(boxArr.length == 4 && skills[215011004].attackActions[0] == 51
+                && skills[215011003].attackActions[0] == 53,
+                "position-four segment (id%10==4) is dressed with the light action");
+
+            // 16. 两段小盒也照换（不删段就没有"候选<2"的断链问题了）
+            reset(); boxArr = [7301, 7304];
+            skills[7301] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[11]};
+            skills[7304] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:700, attackActions:[21]};
+            physicalDown(13000);
+            filter.tick(13200);
+            check(boxArr.length == 2 && skills[7304].attackActions[0] == 11,
+                "a two-skill box still keeps both and dresses the heavy one");
+
+            // 17. 游戏重建技能数据（动作被打回原样）后，下个 tick 自动再换
+            reset(); boxArr = [7101, 7102, 7104];
+            skills[7104] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:700, attackActions:[41]};
+            physicalDown(14000);
+            filter.tick(14200);
+            skills[7104].attackActions = [41];              // 模拟重建后动作被打回
+            filter.tick(14400);
+            check(skills[7104].attackActions[0] == 11 && boxArr.length == 3,
+                "a rebuilt skill data has the heavy segment dressed again next tick");
+
+            // 18. 远程/突进技保护：位移是"必经路径"的技能不清 Lens（清了人物到不了
+            //     服务器校验的落点 → 人物消失），普通技能照清
+            reset(); boxArr = [7401, 7415, 7412, 7420, 7430];
+            skills[7401] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0,
+                            attackActions:[11], attackMoveLens:[[90,0,0]], type:1};
+            skills[7415] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0,
+                            attackActions:[12], attackMoveLens:[[90,30,0]], type:15};
+            skills[7412] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0,
+                            attackActions:[12], attackMoveLens:[[70,0,0]], type:1,
+                            frontKeyCode:[3,12]};
+            skills[7420] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0,
+                            attackActions:[12], attackMoveLens:[[80,0,0]], type:1,
+                            isMoveTween:true};
+            skills[7430] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0,
+                            attackActions:[12], attackMoveLens:[[60,20,0,1]], type:1};
+            physicalDown(15000);
+            filter.tick(15200);
+            check(skills[7415].attackMoveLens[0][0] == 90
+                && skills[7412].attackMoveLens[0][0] == 70
+                && skills[7420].attackMoveLens[0][0] == 80
+                && skills[7430].attackMoveLens[0][0] == 60
+                && skills[7401].attackMoveLens[0][0] == 0,
+                "ranged/dash skills keep their mandatory move lenses; plain ones are canceled");
+
+            // 19. 切武魂 → 动作参照重取：新武魂的重击段用它自己的轻击动作换装，
+            //     绝不拿上一个武魂的动作 id（实测会让人物渲染异常/消失）
+            reset(); boxArr = [7101, 7104];
+            skills[7104] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:700, attackActions:[41]};
+            physicalDown(16000);
+            filter.tick(16200);
+            var dressedFirst:Boolean = (skills[7104].attackActions[0] == 11);
+            player.soulID = 10217;                  // 切换到另一个武魂
+            boxArr = [7901, 7904];
+            skills[7901] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[91]};
+            skills[7904] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:700, attackActions:[94]};
+            filter.tick(16600);
+            check(dressedFirst && skills[7904].attackActions[0] == 91,
+                "a soul switch re-captures the light action from the new soul's box");
+
+            // 20. 盒序规则（规则C）：新武魂 id 短（A不中）、各段顿帧全0（B不中）
+            //     → 直接认定盒下标3为"第4下"换装（用户实测切武魂后第4下没提速的场景）
+            reset(); boxArr = [7501, 7502, 7503, 7504];
+            skills[7501] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[11]};
+            skills[7502] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[12]};
+            skills[7503] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[13]};
+            skills[7504] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[14]};
+            physicalDown(17000);
+            filter.tick(17200);
+            check(boxArr.length == 4 && skills[7504].attackActions[0] == 11
+                && skills[7503].attackActions[0] == 13,
+                "box-order rule dresses the 4th entry even when id/stop rules fail");
+
+            // 21. _origStop 跨切武魂保留：切走再切回时，各段 hitStop 早被清成0，
+            //     只靠首次记录的原值还能认出重击段并重新换装
+            reset(); boxArr = [7104, 7101, 7102, 7103];
+            skills[7103] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[13]};
+            skills[7104] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:700, attackActions:[41]};
+            physicalDown(18000);
+            filter.tick(18200);                      // 首访：记录原值700并换装
+            player.soulID = 10217;                   // 切走
+            boxArr = [7901, 7902, 7903, 7904];
+            filter.tick(18500);
+            player.soulID = 10501;                   // 切回（字段已是0、动作被重建打回）
+            boxArr = [7104, 7101, 7102, 7103];
+            skills[7104].attackActions = [41];
+            filter.tick(18900);
+            check(skills[7104].attackActions[0] == 11 && boxArr.length == 4,
+                "switching back still recognizes the heavy from remembered original hitStop");
+
+            // 22. 远程后摇处理：失手锁标记 hasMiss 每拍清false；自身顿帧上限提到
+            //     1500ms（远程子弹顿帧来自子弹数据、>300曾拦住施放露出后摇）
+            reset(); player.hasMiss = true; player.pauseTime = 800;
+            physicalDown(19000);
+            filter.tick(19200);
+            check(player.hasMiss == false && player.pauseTime == 0,
+                "whiff lockout flag and 800ms self hit-stop are cleared while held");
+
+            // 23. 盒序规则扩展：重击位次不固定（用户实测第5/6下也有带控制普攻）
+            //     → 盒下标>=3 全部换轻击动作，前3下保持原样
+            reset(); boxArr = [7601, 7602, 7603, 7604, 7605, 7606];
+            skills[7601] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[11]};
+            skills[7602] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[12]};
+            skills[7603] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[13]};
+            skills[7604] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:0, attackActions:[14]};
+            skills[7605] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:0, attackActions:[15]};
+            skills[7606] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:0, attackActions:[16]};
+            physicalDown(20000);
+            filter.tick(20200);
+            check(boxArr.length == 6 && skills[7603].attackActions[0] == 13
+                && skills[7604].attackActions[0] == 11
+                && skills[7605].attackActions[0] == 11
+                && skills[7606].attackActions[0] == 11,
+                "every box entry from the 4th press on is dressed; first three keep own actions");
+
+            // 24. 实测出招次序观察：会话内第4个及以后才出现的不同出招id判重击换装
+            //     （覆盖盒序够不着的前排重击/不走盒的act驱动段——"看着没生效"场景）
+            reset(); boxArr = [7701, 7702];
+            skills[7701] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[11]};
+            skills[7702] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[12]};
+            skills[7703] = {coolTime:0, prepareTime:0, hitDelay:60, hitStop:0, attackActions:[31]};
+            skills[7704] = {coolTime:0, prepareTime:0, hitDelay:200, hitStop:0, attackActions:[41]};
+            physicalDown(21000);
+            player.curSkillID = 7701; filter.tick(21200);   // 出招#1 保持原动作
+            player.curSkillID = 7702; filter.tick(21400);   // 出招#2 保持
+            player.curSkillID = 7703; filter.tick(21600);   // 出招#3 保持（盒外段）
+            player.curSkillID = 7704; filter.tick(21800);   // 出招#4 → 判重击换装
+            check(skills[7703].attackActions[0] == 31
+                && skills[7704].attackActions[0] == 11
+                && skills[7701].attackActions[0] == 11,
+                "the 4th distinct observed cast is dressed even outside the box");
+
+            // 25. Ctrl+F1 总开关：关闭期间物理按下不产生意图/边沿；重开后按住即恢复
+            reset();
+            var edgesOff:int = filter.edgeCount;
+            filter.toggleEnabled();                 // 关（reset 里已开）
+            physicalDown(22000);
+            filter.tick(22200);
+            check(filter.edgeCount == edgesOff && filter.owedCount == 0,
+                "toggle-off J assist ignores physical presses");
+            filter.toggleEnabled();                 // 重新开启
+            filter.tick(22400);
+            check(filter.edgeCount > edgesOff,
+                "toggle-on resumes the chain on the currently held key");
+
+            // 26. 关闭开关 = 全量还原：被清零的频率字段（冷却/前摇/首帧）、被换装的
+            //     重击动作、被取消的攻击位移全部写回原值（用户实测：只停连发没还原频率）
+            reset();
+            boxArr = [7801, 7802, 7803, 7804];
+            skills[7801] = {coolTime:300, prepareTime:150, hitDelay:90, hitStop:0,
+                            attackActions:[11], attackMoveLens:[[100,20,0]]};
+            skills[7802] = {coolTime:0, prepareTime:0, hitDelay:80, hitStop:0, attackActions:[12]};
+            skills[7803] = {coolTime:0, prepareTime:0, hitDelay:80, hitStop:0, attackActions:[13]};
+            skills[7804] = {coolTime:250, prepareTime:120, hitDelay:70, hitStop:0,
+                            attackActions:[99], attackMoveLens:[[80,0,0]]};
+            physicalDown(23000);
+            filter.tick(23200);
+            check(skills[7801].coolTime == 0 && skills[7801].attackMoveLens[0][0] == 0
+                && skills[7804].coolTime == 0 && skills[7804].attackActions[0] == 11
+                && skills[7804].attackMoveLens[0][0] == 0,
+                "assist zeroes timers/move and dresses the 4th segment while on");
+            filter.toggleEnabled();
+            check(skills[7801].coolTime == 300 && skills[7801].hitDelay == 90
+                && skills[7801].attackMoveLens[0][0] == 100
+                && skills[7801].attackMoveLens[0][1] == 20
+                && skills[7804].coolTime == 250 && skills[7804].attackActions[0] == 99
+                && skills[7804].attackMoveLens[0][0] == 80,
+                "toggle-off restores timers, dressed action and attack move");
         }
     }
 }
@@ -738,6 +957,8 @@ class FixturePlayer
     public var y:Number = 100;
     public var mapID:int = 1001;
     public var social:int = 1;
+    public var iCurAMP:Number = 100;
+    public var stiff:Boolean = true;
 }
 
 class FixtureMonster

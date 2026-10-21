@@ -1,17 +1,17 @@
-package
+﻿package
 {
-    // 用户指定的每日额度；已使用次数必须来自服务器刷新后的限制组累计值。
-    // F3 支持多套武魂分支：
-    //   10501 无双关羽 - 原有分支，I 冷却即续放 + L/U 二段斩杀
-    //   10217 神孙策   - 新增分支，I 前三次蓄力 3 秒，蓝量不足用 J 积攒；
-    //                    跳过 280032 副本。
+    // 鐢ㄦ埛鎸囧畾鐨勬瘡鏃ラ搴︼紱宸蹭娇鐢ㄦ鏁板繀椤绘潵鑷湇鍔″櫒鍒锋柊鍚庣殑闄愬埗缁勭疮璁″€笺€?
+    // F3 鏀寔澶氬姝﹂瓊鍒嗘敮锛?
+    //   10501 鏃犲弻鍏崇窘 - 鍘熸湁鍒嗘敮锛孖 鍐峰嵈鍗崇画鏀?+ L/U 浜屾鏂╂潃
+    //   10217 绁炲瓩绛?  - 鏂板鍒嗘敮锛孖 鍓嶄笁娆¤搫鍔?3 绉掞紝钃濋噺涓嶈冻鐢?J 绉敀锛?
+    //                    璺宠繃 280032 鍓湰銆?
     public final class DailyDungeonPlan
     {
-        public static const SOUL:int = 10501;                       // 旧常量，向后兼容
-        public static const SOUL_GUANYU:int = 10501;                // 无双关羽
-        public static const SOUL_SUNCE:int = 10217;                 // 神孙策
-        public static const PASSES:Array = [700003, 710003, 730002, 181082, 280032];
-        public static const SUNCE_SKIPPED_PASSES:Array = [280032];  // 神孙策分支跳过的副本
+        public static const SOUL:int = 10501;                       // 鏃у父閲忥紝鍚戝悗鍏煎
+        public static const SOUL_GUANYU:int = 10501;                // 鏃犲弻鍏崇窘
+        public static const SOUL_SUNCE:int = 10217;                 // 绁炲瓩绛?
+        public static const PASSES:Array = [700003, 710003, 730002, 181082, 280032, 290042, 290092, 290142];
+        public static const SUNCE_SKIPPED_PASSES:Array = [280032];  // 绁炲瓩绛栧垎鏀烦杩囩殑鍓湰
 
         public static function limit(passId:int):int
         {
@@ -21,17 +21,17 @@ package
 
         public static function remaining(passId:int, used:int, serverRemaining:int):int
         {
-            if (used < 0 || serverRemaining < 0) throw new Error("副本次数数据无效");
-            // 700003 的4次只用来判断是否已消耗过；本流程最多需要完成1次。
+            if (used < 0 || serverRemaining < 0) throw new Error("鍓湰娆℃暟鏁版嵁鏃犳晥");
+            // 700003 鐨?娆″彧鐢ㄦ潵鍒ゆ柇鏄惁宸叉秷鑰楄繃锛涙湰娴佺▼鏈€澶氶渶瑕佸畬鎴?娆°€?
             if (passId == 700003) return used == 0 && serverRemaining >= limit(passId) ? 1 : 0;
             var cap:int = limit(passId);
-            // 新增固定本和动态活动不猜上限，使用原生剩余次数。
+            // 鏂板鍥哄畾鏈拰鍔ㄦ€佹椿鍔ㄤ笉鐚滀笂闄愶紝浣跨敤鍘熺敓鍓╀綑娆℃暟銆?
             return cap > 0 ? Math.max(0, Math.min(cap - used, serverRemaining)) : serverRemaining;
         }
 
         public static function shouldEnter(passId:int, used:int, serverRemaining:int):Boolean
         {
-            // 700003 只要求当日有一次消耗，不因重启脚本重复刷。
+            // 700003 鍙姹傚綋鏃ユ湁涓€娆℃秷鑰楋紝涓嶅洜閲嶅惎鑴氭湰閲嶅鍒枫€?
             return remaining(passId, used, serverRemaining) > 0;
         }
 
@@ -40,19 +40,19 @@ package
             return SoulCombatRegistry.supports(soulID);
         }
 
-        // 是否为神孙策分支
+        // 鏄惁涓虹瀛欑瓥鍒嗘敮
         public static function isSunCe(soulID:int):Boolean
         {
             return soulID == SOUL_SUNCE;
         }
 
-        // 是否为无双关羽分支
+        // 鏄惁涓烘棤鍙屽叧缇藉垎鏀?
         public static function isGuanYu(soulID:int):Boolean
         {
             return soulID == SOUL_GUANYU;
         }
 
-        // 该副本是否被当前分支跳过
+        // 璇ュ壇鏈槸鍚﹁褰撳墠鍒嗘敮璺宠繃
         public static function isSkippedFor(soulID:int, passId:int):Boolean
         {
             return isSunCe(soulID) && SUNCE_SKIPPED_PASSES.indexOf(passId) >= 0;
@@ -77,7 +77,7 @@ package
             return result;
         }
 
-        // 读取刷新5377后的模型；入场id与实际PassID分开使用，兼容活动别名。
+        // 璇诲彇鍒锋柊5377鍚庣殑妯″瀷锛涘叆鍦篿d涓庡疄闄匬assID鍒嗗紑浣跨敤锛屽吋瀹规椿鍔ㄥ埆鍚嶃€?
         public static function quota(game:*, model:*, room:*, job:Object, completed:int = 0):Object
         {
             var ad:* = model["getDataById"](int(job.id));
@@ -87,7 +87,7 @@ package
             var passId:int = int(pass["id"]) > 0 ? int(pass["id"]) : int(job.passId);
             var group:* = int(pass["limitGroup"]) > 0
                 ? game["g_limitGroupBox"]["getValue"](int(pass["limitGroup"])) : null;
-            if (int(pass["limitGroup"]) > 0 && !group) throw new Error("缺少副本限制组：" + pass["limitGroup"]);
+            if (int(pass["limitGroup"]) > 0 && !group) throw new Error("缂哄皯鍓湰闄愬埗缁勶細" + pass["limitGroup"]);
             var vip:Boolean = int(game["me"]["vipStatus"]) == 1 || int(game["me"]["vipStatus"]) == 3;
             var counts:Array = ad["countList"] as Array;
             var limited:Boolean = group != null || (counts && counts.length > 1) || int(pass["cycleCount"]) > 0;
@@ -113,3 +113,4 @@ package
         }
     }
 }
+

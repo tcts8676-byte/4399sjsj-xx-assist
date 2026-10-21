@@ -17,6 +17,44 @@ package
         private static const DODGE_TIMEOUT:int = 1500;  // 单次逃逸超时(ms)
         private static const DODGE_COOLDOWN:int = 3000; // 逃逸失败后的冷却(ms)
 
+        // 全局技能ID缓存：用于让其他武魂也能使用关羽的I技能
+        private static var _cachedSkillIDs:Object = {};  // soulID -> {iKey: [skillIds]}
+        private static var _cachedISkillID:int = 0;      // 关羽I技能ID缓存
+
+        public static function getCachedISkillID():int
+        {
+            return _cachedISkillID;
+        }
+
+        public static function cacheISkillID(id:int):void
+        {
+            _cachedISkillID = id;
+        }
+
+        // 静态方法：其他武魂可调用此方法释放关羽的I技能。
+        // 返回 true 表示已找到并准备释放（由调用方触发按键）。
+        public static function prepareISkill(resolve:Function, log:Function):Object
+        {
+            if (_cachedISkillID <= 0) return null;
+            try
+            {
+                var gd:* = resolve("data.GameData");
+                var skill:* = gd ? gd["g_skillList"]["getSkill"](_cachedISkillID) : null;
+                if (!skill) return null;
+                // 检查冷却和蓝量
+                if (Number(skill["coolTime"]) > 0) return null;
+                var me:* = resolve("control.player.me.SkillMeActControl");
+                me = me ? me["getInstance"]() : null;
+                var role:* = resolve("control.player.me.RoleMeControl");
+                role = role ? role["getInstance"]() : null;
+                if (role && !DailyCombatRules.affordable(skill, role)) return null;
+                // 返回技能对象供调用方按键释放
+                return skill;
+            }
+            catch (err:Error) { return null; }
+            return null;
+        }
+
         private var _resolve:Function;
         private var _log:Function;
         private var _moves:Array = [];
@@ -139,6 +177,11 @@ package
             var boss:Boolean = target && !target.neutral && target.monsterInfo
                 && int(target.monsterInfo["bossType"]) == 1;
             var iSkill:* = readySkill(control, gd, me, iKey);
+            if (iSkill && iSkill["id"] && _cachedISkillID == 0)
+            {
+                _cachedISkillID = int(iSkill["id"]);
+                _log("[关羽] I技能ID已缓存: " + _cachedISkillID);
+            }
             var lSkill:* = boss ? readySkill(control, gd, me, lKey) : null;
             var uPhase:Object = boss ? GuanYuSkillRules.uPhase(gd,
                 control["getSkillArrByKeyCode"](uKey, false), new Date().time) : {ids:[], followUp:false};
@@ -148,7 +191,7 @@ package
             // —— 斩杀优先（排在I前面）——
             // Boss到达斩杀线后随时可能被I/队友的伤害打死：一段/二段U必须立即出手，
             // 不能排在I后面等I的冷却或长按结束，否则会出现“还没按下二段U Boss就死了”。
-            if (execute && uPhase.followUp && uSkill && now - _executeAt >= 350)
+            if ((execute || int(me["iCurAMP"]) < 20) && uPhase.followUp && uSkill && now - _executeAt >= 350)
             {
                 // 二段窗口已由引擎确认；优先结束本脚本的长按，形成新的U按下沿。
                 // 只保留_executeAt的350ms防连按，不再等共用出手间隔，做到检测到窗口当拍就按。

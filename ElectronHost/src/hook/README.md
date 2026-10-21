@@ -18,7 +18,7 @@
 | — | `farm/AIBattle.as` | AI 自动战斗（被 F3 内部调用） |
 | — | `SunCeCombat.as` | **10217 神孙策** 专属战斗控制器（见下文） |
 | — | `GuanYuCombat.as` | **10501 神关羽** 专属战斗控制器 |
-| — | `src/util/JChainFilter.as` | J连段辅助（常驻：按住J维持连段、挂机自动暂停，见「前后摇过滤」） |
+| — | `src/util/JChainFilter.as` | J高速连击辅助 v3（**Ctrl+F1 开关·默认关闭**；开启后按住J清CD/跳前摇/首帧结算伤害/取消攻击位移（远程·突进技除外，防人物消失），重击段换轻击动作保留伤害（盒下标≥3全认+实测出招次序第4刀起，覆盖第4/5/6下带控制普攻；四规则：id末位/原始顿帧/盒序/出招次序观察，切武魂自动重置参照），远程后摇处理（清失手锁hasMiss+顿帧上限提至1500ms），约7~13刀/秒，挂机自动暂停） |
 
 ---
 
@@ -43,7 +43,6 @@
 | `DungeonScan.as` | 副本扫描核心 |
 | `DungeonScanCache.as` | 扫描结果缓存（TTL） |
 | `StarSoulDungeon.as` | 星魂副本 |
-| `ConquerProbe.as` | 征服探测（F1 城池状态） |
 | `DailyDungeonPlan.as` | 日常本计划 + `isSupported(soulID)` |
 | `DailyCombatRules.as` | 日常本战斗规则 |
 | `DailyCombatControl.as` | 日常本战斗控制 |
@@ -187,7 +186,6 @@ hook/
 ├── FrameRateControl.as        # 帧率控制
 ├── HeartProtocolObserver.as   # 心跳观测
 ├── LocalBattleLink.as         # 本地链接
-├── ConquerProbe.as            # 征服探测
 ├── mythkF5.as                 # F5 神话卡
 ├── mythkF9.as                 # F9 神话卡
 ├── COMBAT.md                  # 战斗策略文档
@@ -199,7 +197,6 @@ hook/
     ├── DailySettlement.as     # 日常结算
     ├── AIBattle.as            # AI 自动战斗
     ├── BootLoader.as          # 引导加载
-    ├── ConquerProbe.as        # 征服探测
     ├── HudPanel.as            # 悬浮面板
     ├── ManualCapture.as       # 手动截屏
     ├── ProtoBridge.as         # 协议桥

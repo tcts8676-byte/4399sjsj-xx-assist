@@ -19,6 +19,7 @@ package
     import flash.ui.Keyboard;
     import flash.utils.ByteArray;
     import flash.utils.clearInterval;
+    import flash.utils.describeType;
     import flash.utils.getDefinitionByName;
     import flash.utils.getQualifiedClassName;
     import flash.utils.getTimer;
@@ -40,8 +41,6 @@ package
 
         include "farm/ManualCapture.as";
 
-        include "farm/ConquerProbe.as";
-
         include "farm/CampaignFarm.as";
 
         include "farm/TianMingFarm.as";
@@ -51,6 +50,10 @@ package
         include "farm/DailyFarm.as";
 
         include "farm/DailySettlement.as";
+
+        include "farm/DailyActivities.as";
+
+        include "farm/SkillProbe.as";
 
         // ===== 基础设施（按键状态 / 脚本实例 / 帧率控制） =====
         private var _t0:int = -1;
@@ -83,13 +86,13 @@ package
             stage.addEventListener(MouseEvent.MOUSE_UP, onDragEnd);
             postLog("###CLEAR###\n===== Hook 启动 =====\n");
             logLine("[快捷键] F1城池 F2天命兽 F3日常 F4星魂石 F5魂器 F6校场 "
-                + "F9采集 F10帧率 F11 AI辅助 F12帮助 Ctrl+F7过关斩将");
+                + "F9采集 F10帧率 F11 AI辅助 F12帮助 Ctrl+F1开J连");
             logLine("[后台学习] 默认关闭，按 F9 开始采集");
             _frameRateControl = new FrameRateControl(stage, logLine, fpsExtraText);
-            // J连段辅助：常驻加载，按住攻击键才生效，挂机脚本运行时自动暂停。
+            // J连段辅助：模块常驻加载但默认关闭，Ctrl+F1 开启/关闭，挂机脚本运行时自动暂停。
             _jChain = new JChainFilter(def, logLine, jChainPaused);
             _jChainTick = setInterval(tickJChain, 40);
-            logLine("[J连段] 常驻辅助已加载：按住J自动维持连段（挂机脚本运行时自动暂停）");
+            logLine("[J连段] 辅助已加载（默认关闭，按 Ctrl+F1 开启）：按住J高速连击（清CD/跳前摇/首帧结算伤害），挂机脚本运行时自动暂停");
             aiStart();
             boot();
         }
@@ -98,14 +101,15 @@ package
         private function onKeyDown(e:KeyboardEvent):void
         {
             var key:int = int(e.keyCode);
-            if (key == 70 && e.ctrlKey && !e.altKey && !e.shiftKey)
+            if (key == Keyboard.F1 && e.ctrlKey && !e.altKey && !e.shiftKey)
             {
                 e.preventDefault(); e.stopImmediatePropagation();
-                var c7:String = "ctrl-f7";
-                if (_heldKeys[c7]) return;
-                _heldKeys[c7] = true;
-                logLine("[按键] Ctrl+F7 触发 → 过关斩将探查");
-                conquerProbeToggle(); hudUpdate(); return;
+                var c1:String = "ctrl-f1";
+                if (_heldKeys[c1]) return;
+                _heldKeys[c1] = true;
+                if (_jChain) _jChain.toggleEnabled();
+                hudUpdate();
+                return;
             }
             if (e.ctrlKey || e.altKey || e.shiftKey || !isScriptKey(key))
             {
@@ -192,6 +196,7 @@ package
         // ===== J连段辅助（常驻、按住攻击键生效；挂机运行时自动暂停） =====
         private function tickJChain():void
         {
+            skillProbeTick();
             if (_jChain) _jChain.tick();
         }
 
@@ -212,7 +217,7 @@ package
         {
             delete _heldKeys[e.keyCode];
             if (_jChain) _jChain.noteKeyUp(int(e.keyCode));
-            if (int(e.keyCode) == 70 && (e.ctrlKey || e.altKey || e.shiftKey)) delete _heldKeys["ctrl-f7"];
+            if (int(e.keyCode) == Keyboard.F1) delete _heldKeys["ctrl-f1"];
             if (!e.ctrlKey && !e.altKey && !e.shiftKey && isScriptKey(int(e.keyCode)))
             {
                 e.preventDefault();

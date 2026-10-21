@@ -12,8 +12,8 @@ package
 
         public function run():Array
         {
-            check(DailyDungeonPlan.PASSES.join(",") == "700003,710003,730002,181082,280032",
-                "fixed queue includes the two new requested dungeons in order");
+            check(DailyDungeonPlan.PASSES.join(",") == "700003,710003,730002,181082,280032,290042,290092,290142",
+                "fixed queue includes all requested dungeons in order");
             var list:Array = [ad(500001,600001),ad(500002,600002),ad(500003,600003),ad(500004,600004),
                 ad(500001,600001),ad(500005,600002),ad(181082,181082)];
             list[2].dateList = ["closed"];
@@ -33,7 +33,7 @@ package
             var jobs:Array = DailyDungeonPlan.jobs(model, activities);
             var ids:Array = [];
             for each (var job:Object in jobs) ids.push(job.id);
-            check(ids.join(",") == "700003,710003,730002,181082,280032,500001,500002",
+            check(ids.join(",") == "700003,710003,730002,181082,280032,290042,290092,290142,500001,500002",
                 "dynamic jobs append after fixed jobs without duplicating a fixed dungeon");
             list.shift(); flags[600002] = 1; list.push(ad(510001,610001));
             activities = DungeonScan.activityJobs(model, dates, hidden);
