@@ -317,13 +317,13 @@ package
             combat.attackAndAdvance(1400, 710003);
             check(count(76) == 1 && count(73) == 1, "selected MonBossType one target casts L in the I cooldown gap");
             combat.attackAndAdvance(1800, 710003);
-            check(count(85) == 1 && count(76) == 1, "selected boss also casts U after L");
+            check(count(85) == 0 && count(76) == 1, "selected boss never casts U after L");
             combat.attackAndAdvance(2200, 710003);
-            check(count(76) == 1 && count(85) == 1 && count(73) == 1, "boss L and U are not spammed while cooling down");
+            check(count(76) == 1 && count(85) == 0 && count(73) == 1, "boss L is not spammed while cooling down and U stays untouched");
             lSkill.coolTime = 0; combat.attackAndAdvance(2600, 710003);
             check(count(76) == 2, "L can be recast when ready while the boss remains selected");
             uSkill.coolTime = 0; combat.attackAndAdvance(3000, 710003);
-            check(count(85) == 2, "U can be recast when ready while the boss remains selected");
+            check(count(85) == 0, "U is never recast even when its cooldown is ready");
 
             setup(); enemies[2].classID = 999; iSkill.coolTime = 1000; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "boss monster metadata also triggers L");
@@ -464,25 +464,22 @@ package
 
             setup(); enableCombo(); enemies[2].HP = 20;
             combat.attackAndAdvance(1000,710003);
-            check(count(85) == 1 && count(76) == 0, "low-HP boss primes U before ordinary L or I casts");
+            check(count(85) == 0 && count(76) == 0, "low-HP boss never receives U and blocks nothing else");
             combat.attackAndAdvance(1400,710003);
-            check(count(85) == 2 && uSkill.coolTime > 0 && int(game.g_KeyNextSkill[0][0]) == 0,
-                "second U uses the native follow-up while first-stage cooldown is still running");
-            var executeLog:Boolean = false;
-            for each (var line:String in logs) if (line.indexOf("skill=10501011") >= 0) executeLog = true;
-            check(executeLog, "execution logs the resolved follow-up skill rather than a fabricated skill ID");
+            check(count(85) == 0 && int(game.g_KeyNextSkill[0][0]) == 0,
+                "the native follow-up window is never opened because U is never pressed");
 
             setup(); enableCombo(); enemies[2].HP = 60;
             iSkill.coolTime = 5000;                 // 先让出节奏给Boss技
             combat.attackAndAdvance(1000,710003); // L
-            combat.attackAndAdvance(1400,710003); // U一段(开窗)
-            check(count(85) == 1 && count(76) == 1 && count(73) == 0,
-                "high-HP boss reserves L and U while I stays cooling");
+            combat.attackAndAdvance(1400,710003); // 不按U
+            check(count(85) == 0 && count(76) == 1 && count(73) == 0,
+                "high-HP boss casts only L while I stays cooling; U is skipped");
             iSkill.coolTime = 0; iSkill.type = 4; iSkill.hitDelay = 10000;
             combat.attackAndAdvance(1800,710003); // I长按
-            check(count(73) == 1 && keys.state[73], "persistent I starts and holds after boss L and U");
+            check(count(73) == 1 && keys.state[73], "persistent I starts and holds after boss L");
             enemies[2].HP = 20; combat.attackAndAdvance(2200,710003);
-            check(count(85) == 2 && !keys.state[73], "low-HP execution preempts the script's held persistent I key");
+            check(count(85) == 0 && keys.state[73], "low-HP boss never preempts the held persistent I key with U");
 
             setup(); enableCombo(); enemies[2].HP = 25;
             game.g_KeyNextSkill[0] = [1050101,new Date().time]; uSkill.coolTime = 5000;

@@ -1,6 +1,6 @@
 package
 {
-    // 10501专用：I无消耗冷却即按(零等待)，陷阱/飞行道具闪避，选中的目标为MonBossType=1时按冷却施放L/U。
+    // 10501专用：I无消耗冷却即按(零等待)，陷阱/飞行道具闪避，选中的目标为MonBossType=1时按冷却施放L（不放U）。
     public final class GuanYuCombat
     {
         // 过图卡住判定：目标点没变、自身位移小于 STUCK_EPS 且持续 STUCK_MS。
@@ -63,13 +63,10 @@ package
         private var _pressedAt:int = 0;
         private var _attemptAt:int = -10000;
         private var _lAttemptAt:int = -10000;
-        private var _uAttemptAt:int = -10000;
-        private var _executeAt:int = -10000;
         private var _map:int = -1;
         private var _passId:int = 0;
         private var _lastLog:int = -10000;
         private var _ignoredClasses:Object = {};
-        private var _uBossId:int = 0;            // 本轮按U针对的Boss；死亡/离场立即松开U
 
         // 站桩挪位状态：长时间待在原地会被天降火球类落点陷阱盯上
         private var _stillX:Number = 0;
@@ -111,7 +108,6 @@ package
             release(); move(0, 0);
             _map = -1; _passId = 0;
             _ignoredClasses = {};
-            _uBossId = 0;
             clearWalk();
             _escapeEnd = 0; _escapeId = 0; _dodgeCool = 0; _dodgeGaveUp = {};
             _stepUntil = -10000; _stepFail = 0; _stepMoved = false; _stillAt = -10000;
@@ -140,7 +136,7 @@ package
             if (_map != int(me["mapID"]))
             {
                 reset(); _map = int(me["mapID"]);
-                _attemptAt = -10000; _lAttemptAt = -10000; _uAttemptAt = -10000; _executeAt = -10000;
+                _attemptAt = -10000; _lAttemptAt = -10000;
                 _log("[关羽场景] pass=" + passId + " map=" + _map);
             }
             _passId = passId;
@@ -148,9 +144,7 @@ package
 
             var iKey:int = int(kc["gAttack_2Code"]) > 0 ? int(kc["gAttack_2Code"]) : 73;
             var lKey:int = int(kc["gAttack_4Code"]) > 0 ? int(kc["gAttack_4Code"]) : 76;
-            var uKey:int = int(kc["gAttack_1Code"]) > 0 ? int(kc["gAttack_1Code"]) : 85;
 
-            // 先拿到目标，按住键的松手判定要用它判断“本轮Boss还活着吗”。
             var targets:Array = BattleTargets.collect(_resolve, me, true, logIgnoredSceneObject);
             var target:Object = BattleTargets.nearest(targets, me,
                 BattleTargets.blockedOnRoute(_resolve, me, BattleTargets.nearest(targets, me)));
@@ -161,15 +155,6 @@ package
                 else if (_releaseAt > 0 && now >= _releaseAt) release();
                 else if (_releaseAt == 0 && now - _pressedAt >= 1000
                     && int(control["KeepDelayBuffKeyCode"]) != _held) release();
-                else if (_held == uKey && _uBossId > 0 && !bossStillAlive(targets, _uBossId))
-                {
-                    // 斩杀没打出来 Boss 已经死了或离开视野：立刻松开U。
-                    // 不松的话 KeepDelayBuffKeyCode 一直是U，U会一直开着空耗怒气。
-                    release();
-                    _uBossId = 0;
-                    _log("[关羽按键] Boss已死亡，立即松开U key=" + uKey + " map=" + _map);
-                    show("Boss已死亡，松开U停止消耗怒气", now);
-                }
             }
 
             var portal:Object = visiblePortal(me, passId, serverPortal);
@@ -183,37 +168,9 @@ package
                 _log("[关羽] I技能ID已缓存: " + _cachedISkillID);
             }
             var lSkill:* = boss ? readySkill(control, gd, me, lKey) : null;
-            var uPhase:Object = boss ? GuanYuSkillRules.uPhase(gd,
-                control["getSkillArrByKeyCode"](uKey, false), new Date().time) : {ids:[], followUp:false};
-            var uSkill:* = boss ? readyFromIds(gd, me, uPhase.ids, Boolean(uPhase.followUp)) : null;
-            var execute:Boolean = boss && GuanYuSkillRules.executeTarget(target);
 
-            // —— 斩杀优先（排在I前面）——
-            // Boss到达斩杀线后随时可能被I/队友的伤害打死：一段/二段U必须立即出手，
-            // 不能排在I后面等I的冷却或长按结束，否则会出现“还没按下二段U Boss就死了”。
-            if ((execute || int(me["iCurAMP"]) < 20) && uPhase.followUp && uSkill && now - _executeAt >= 350)
-            {
-                // 二段窗口已由引擎确认；优先结束本脚本的长按，形成新的U按下沿。
-                // 只保留_executeAt的350ms防连按，不再等共用出手间隔，做到检测到窗口当拍就按。
-                release(); move(0, 0); _executeAt = now; _uAttemptAt = now;
-                _uBossId = int(target.id);
-                cast(kc, uKey, uSkill, now);
-                show("尝试U二段斩杀 目标=" + target.id + " HP=" + target.role["HP"]
-                    + "/" + target.role["maxHP"], now);
-                return;
-            }
-            if (execute && !uPhase.followUp && uSkill && (_held == 0 || _held == iKey)
-                && now - _uAttemptAt >= 350 && now - _attemptAt >= 350)
-            {
-                // 斩杀线处优先开窗：脚本自身节奏从1000ms收紧到350ms，引擎CD仍由uSkill把关。
-                release(); move(0, 0); _uAttemptAt = now;
-                _uBossId = int(target.id);
-                cast(kc, uKey, uSkill, now);
-                show("Boss低于25%，先施放U一段开启斩杀窗口 目标=" + target.id, now);
-                return;
-            }
             // 10501的I无消耗、无限使用：冷却一好立刻按，不排在传送门/Boss技/走位后面，也不加任何出手间隔。
-            // cast传false：I不刷新共用出手间隔(_attemptAt)，保证I永远不会拖慢斩杀窗口和L/U的节奏。
+            // cast传false：I不刷新共用出手间隔(_attemptAt)，保证I永远不会拖慢L的节奏。
             if (_held == 0 && iSkill)
             {
                 cast(kc, iKey, iSkill, now, false);
@@ -226,16 +183,6 @@ package
                 _lAttemptAt = now;
                 cast(kc, lKey, lSkill, now);
                 show("选中Boss施放L 目标=" + target.id + " MonBossType=1", now);
-                return;
-            }
-            // 高于斩杀线时保留原生二段窗口，不能把第二次U作为普通技能提前消耗。
-            if (_held == 0 && uSkill && !uPhase.followUp && now - _uAttemptAt >= 1000 && now - _attemptAt >= 350)
-            {
-                move(0, 0);
-                _uAttemptAt = now;
-                _uBossId = int(target.id);
-                cast(kc, uKey, uSkill, now);
-                show("选中Boss施放U 目标=" + target.id + " MonBossType=1", now);
                 return;
             }
             // 走位前先闪避：危险弹道逃逸/站桩挪位优先于传送门与追目标。
@@ -255,21 +202,6 @@ package
                     + (targetInfo ? " 分类=" + targetInfo["bossType"] + " 名称=" + targetInfo["name"] : ""), now);
             }
             else { move(0, 0); show("等待怪物或下一关传送门", now); }
-        }
-
-        // U 只对 Boss（MonBossType=1）有意义；Boss 死了、被过滤或离开视野都不能继续按着U。
-        private function bossStillAlive(targets:Array, id:int):Boolean
-        {
-            if (!targets) return false;
-            for (var i:int = 0; i < targets.length; i++)
-            {
-                var item:Object = targets[i];
-                if (!item || int(item.id) != id) continue;
-                if (item.neutral || !item.monsterInfo || !item.role) return false;
-                if (int(item.monsterInfo["bossType"]) != 1) return false;
-                return Number(item.role["HP"]) > 0;
-            }
-            return false;
         }
 
         // —— 陷阱闪避 ——
@@ -453,15 +385,15 @@ package
         private function readySkill(control:*, gd:*, me:*, key:int):*
         {
             var ids:* = control["getSkillArrByKeyCode"](key, false);
-            return readyFromIds(gd, me, ids, false);
+            return readyFromIds(gd, me, ids);
         }
 
-        private function readyFromIds(gd:*, me:*, ids:*, followUp:Boolean):*
+        private function readyFromIds(gd:*, me:*, ids:*):*
         {
             for (var i:int = 0; ids && i < ids.length; i++)
             {
                 var skill:* = gd["g_skillList"]["getSkill"](int(ids[i]));
-                if (skill && (followUp || Boolean(skill["castByKey"])) && Number(skill["coolTime"]) <= 0
+                if (skill && Boolean(skill["castByKey"]) && Number(skill["coolTime"]) <= 0
                     && DailyCombatRules.affordable(skill, me)) return skill;
             }
             return null;
