@@ -5,7 +5,7 @@
 
 
         // ===== F12 快捷键帮助 =====
-        private static const BUILD_TIME:String = "2026-10-22 01:35:24";
+        private static const BUILD_TIME:String = "2026-10-22 08:00:54";
         private static const HELP_LINES:Array = [
             "【副本操作】",
             "F1　城池征战　　　　　　开始 / 停止（自动刷城池）",
