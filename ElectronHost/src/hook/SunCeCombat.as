@@ -8,10 +8,11 @@ package
     //   * 消耗 curCMP 蓝量 —— 蓝量不足时用 J 普通攻击积攒。
     //
     // 节奏策略：
-    //   * 清完当前房间后，等 I 技能 CD 就绪再前往传送门；
+    //   * I 组技能 CD 每拍清零（进本直接加载，无限释放），实际频率受蓄力按住时长、
+    //     350ms 节拍与蓝量自然限制；
     //   * 进入新房间检测到怪物立即释放 I 技能；
-    //   * I 技能 CD 期间不与怪物贴近，保持约 1/3 屏距离带上下摆动。
-    //   * 最后房间选中 Boss 时追加 L，不使用 U；I 蓄力不被打断。
+    //   * 蓄力期间不移动、不走门、不用 J 打断；
+    //   * 最后房间选中 Boss 时每秒优先穿插 L，不使用 U。
     public final class SunCeCombat
     {
         private static const CHARGE_HOLD_MS:int = 3000;   // 前三次蓄力时长 3 秒
@@ -23,6 +24,7 @@ package
         private static const BAND_MIN:Number = 130;       // 1/3 屏距离带下限
         private static const BAND_MAX:Number = 470;       // 上限
         private static const SWAY_MS:int = 300;           // 上下摆动周期
+        private static const CLEAR_CD:Boolean = true;     // 进本直接加载：I 组技能清 CD 无限释放
 
         private var _resolve:Function;
         private var _log:Function;
@@ -202,16 +204,8 @@ package
                 return;
             }
 
-            // [3 释放I技能] CD 就绪且蓝量足够 → 直接释放（全屏伤害，不贴近）
-            if (_held == 0 && iCastNow && now - _attemptAt >= CAST_GAP_MS)
-            {
-                move(0, 0);
-                faceTarget(me, target);
-                castI(iKey, iSkill, now);
-                return;
-            }
-
-            // I 优先；最后房间当前选中的目标为 Boss 时，参照关羽按冷却追加 L。
+            // [2 最后房间Boss·L] I 组 CD 已清零、每拍都就绪；最后房间选中 Boss 时
+            // 每秒优先穿插一次 L，否则下面的 I 分支永远先手、轮不到 L。
             if (isFinalRoomBoss(gd, me, passId, target)
                 && now - _lAttemptAt >= 1000 && now - _attemptAt >= CAST_GAP_MS)
             {
@@ -230,6 +224,15 @@ package
                     show("最后房间选中Boss施放L 目标=" + target.id + " MonBossType=1", now);
                     return;
                 }
+            }
+
+            // [3 释放I技能] CD 已清零 → 蓝量足够且过了 350ms 节拍就释放（全屏伤害，不贴近）
+            if (_held == 0 && iCastNow && now - _attemptAt >= CAST_GAP_MS)
+            {
+                move(0, 0);
+                faceTarget(me, target);
+                castI(iKey, iSkill, now);
+                return;
             }
 
             // [4 CD期间] 保持约 1/3 屏距离带，上下摆动，不贴近
@@ -374,6 +377,15 @@ package
                 if (!selected && Boolean(skill["castByKey"])) selected = skill;
                 var first:* = gd["g_skillList"]["getSkill"](int(skill["firstSkill"]));
                 if (first) skills.push(first);
+            }
+            // 无限释放（进本直接加载）：读取前清零 I 组全部技能的客户端 CD。
+            // CD 只是 SkillData.coolTime 字段，客户端唯一拦截点是
+            // isSkillAlowToCast(SkillMeActControl.as:841) 的 coolTime > 0 判定；清零后整组永远就绪，
+            // 实际释放频率由技能动作互顶、直放走位锁与蓝量自然限制。
+            // 若服务端独立校验 CD（表现为有动作无伤害），把常量 CLEAR_CD 改回 false 重编译即可。
+            if (CLEAR_CD)
+            {
+                for each (skill in skills) skill["coolTime"] = 0;
             }
             var cd:Number = 0, detail:Array = [];
             for each (skill in skills)

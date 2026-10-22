@@ -39,6 +39,8 @@ package
                 testSoulSelectionFix();
                 testDodgeFilter();
                 testJChainFilter();
+                testGuanYuIEnhance();
+                testSunCeIEnhance();
                 var settlement:DailySettlementFixture = new DailySettlementFixture();
                 addChild(settlement);
                 checks = checks.concat(settlement.run());
@@ -113,12 +115,10 @@ package
                 "loading suspend preserves charge count: fourth cast uses quick hold");
 
             portals[1002] = {id:1002,x:1850,y:100};
-            iSkill.coolTime = 1000;
+            iSkill.coolTime = 1000;   // 无限释放：getIState 读取前把整组 CD 清零，不再等 CD
             sun.attackAndAdvance(3000, 710003, 1002);
-            check(!keys.state[68], "SunCe does not move into portal while I is cooling down");
-            iSkill.coolTime = 0;
-            sun.attackAndAdvance(3100, 710003, 1002);
-            check(keys.state[68] && count(73) == 4, "SunCe goes to portal with I ready without wasting it");
+            check(keys.state[68] && count(73) == 4,
+                "SunCe walks into the portal immediately because the I group CD is cleared");
             sun.suspend();
 
             setup(1003); me.soulID = 10217; enemies[2].classID = 999;
@@ -139,10 +139,17 @@ package
             { return {quickKeys:{getValue:function(slot:int):Object { return iSkill; }}}; }};
             sun = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);
-            check(count(73) == 0, "zero-CD child never masks shortcut/root I cooldown on room entry");
-            iSkill.coolTime = 0;
-            sun.attackAndAdvance(1050, 710003);
-            check(count(73) == 1, "pending entry I fires on first ready tick even without monsters");
+            check(count(73) == 1 && sun.holding,
+                "cooling I still fires on room entry because the group CD is cleared");
+            sun.reset();
+
+            // 无限释放：I 组 CD 每拍清零；按键写入的 coolTime=2000 不再挡住下一发。
+            setup(); me.soulID = 10217;   // 保留怪物：常规释放分支需要有目标
+            sun = new SunCeCombat(resolve, log);
+            sun.attackAndAdvance(1000, 710003);
+            check(count(73) == 1 && sun.holding, "SunCe casts I on first room tick");
+            sun.attackAndAdvance(4300, 710003);   // 蓄力松键后立即重按，不等 2000ms 冷却
+            check(count(73) == 2, "I group cooldown is cleared so recasting needs no CD wait");
             sun.reset();
 
             // 换房瞬间按键被游戏吞掉（state置位但技能不启动）：验证失败后立即松开重按，
@@ -284,7 +291,7 @@ package
 
             for each (var passId:int in DailyDungeonPlan.PASSES)
             {
-                setup(); delete enemies[2]; iSkill.coolTime = 1000;
+                setup(); delete enemies[2]; iSkill.castByKey = false; // 关闭I：本用例只验证场景物件过滤
                 enemies[-100] = new FixtureMonster(-100, 900, 1001, -100);
                 combat.attackAndAdvance(1000, passId);
                 check(presses.length == 0, "scene traps are excluded in pass " + passId);
@@ -325,12 +332,12 @@ package
             uSkill.coolTime = 0; combat.attackAndAdvance(3000, 710003);
             check(count(85) == 0, "U is never recast even when its cooldown is ready");
 
-            setup(); enemies[2].classID = 999; iSkill.coolTime = 1000; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 999; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "boss monster metadata also triggers L");
-            setup(); enemies[2].classID = 998; iSkill.coolTime = 1000; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 998; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "MonBossType one boss with native monType two triggers L");
 
-            setup(); enemies[2].classID = 993; iSkill.coolTime = 1000; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 993; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "MonBossType rather than render monType determines boss skill eligibility");
             setup(1003); enemies[2].classID = 995; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0, "render boss type alone does not enable L or U");
@@ -352,7 +359,7 @@ package
             combat.attackAndAdvance(1400, 710003, 1002);
             check(keys.state[68] && count(73) == 1, "the server-opened portal is walked to right after the I press releases");
 
-            setup(1002); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(1002); delete enemies[2]; iSkill.castByKey = false;
             portals[1001] = {id:1001, x:50, y:100}; portals[1003] = {id:1003, x:600, y:100};
             combat.attackAndAdvance(1000, 710003);
             check(keys.state[68] && !keys.state[65], "automatic advancement ignores the backward portal");
@@ -361,34 +368,34 @@ package
             combat.attackAndAdvance(1000, 710003, 1002);
             check(count(73) == 1 && !keys.state[68], "hidden portals are not used");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-263856] = new FixtureMonster(-263856, 901, 1001, -100);
             combat.attackAndAdvance(1000, 730002);
             check(presses.length == 0, "scene-object classification excludes traps before chasing and boss detection");
 
-            setup(); iSkill.coolTime = 1000;
+            setup(); iSkill.castByKey = false;
             enemies[-263856] = new FixtureMonster(-263856, 900, 1001, -100);
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68] && !keys.state[65], "positive enemy is selected instead of a nearer negative trap");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-263856] = new FixtureMonster(-263856, 900, 1001, -100);
             portals[1002] = {id:1002, x:600, y:100};
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68] && count(73) == 0, "negative trap does not prevent automatic forward advancement");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-263855] = new FixtureMonster(-263855, 10, 1001, 1000);
             enemies[-263856] = new FixtureMonster(-263856, 900, 1001, -100);
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68] && !keys.state[65], "other negative monster IDs remain valid tracking targets");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-263855] = new FixtureMonster(-263855, 999, 1001, 1000);
             combat.attackAndAdvance(1000, 730002);
             check(count(76) == 1, "other negative boss IDs still trigger the L buff");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-272228] = new FixtureMonster(-272228, 900, 1001, -100);
             combat.attackAndAdvance(1000, 730002);
             delete enemies[-272228];
@@ -400,27 +407,27 @@ package
                 if (message.indexOf("MonBossType=3") >= 0) ignored++;
             check(ignored == 1, "trap diagnostics are emitted once per configuration class per room");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-263856] = new FixtureMonster(-263856, 10, 1001, 1000);
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68], "the old fixed ID is trackable when its configuration is a normal monster");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-272228] = new FixtureMonster(-272228, 997, 1001, 1000);
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68], "negative elite-monster IDs are preserved");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[12345] = new FixtureMonster(12345, 900, 1001, -100);
             combat.attackAndAdvance(1000, 730002);
             check(presses.length == 0, "positive-ID scene traps are also excluded by configuration");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-272228] = new FixtureMonster(-272228, 996, 1001, 1000);
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68], "missing configuration does not falsely discard an enemy");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[12345] = {id:12345, classID:900, HP:100, x:1000, y:100, mapID:1001, social:2};
             combat.attackAndAdvance(1000, 730002);
             check(keys.state[68], "non-monster roles are not misclassified through colliding configuration IDs");
@@ -470,12 +477,12 @@ package
                 "the native follow-up window is never opened because U is never pressed");
 
             setup(); enableCombo(); enemies[2].HP = 60;
-            iSkill.coolTime = 5000;                 // 先让出节奏给Boss技
+            iSkill.castByKey = false;                // 先让出节奏给Boss技（I组CD已清零，改用禁用按键静默I）
             combat.attackAndAdvance(1000,710003); // L
             combat.attackAndAdvance(1400,710003); // 不按U
             check(count(85) == 0 && count(76) == 1 && count(73) == 0,
-                "high-HP boss casts only L while I stays cooling; U is skipped");
-            iSkill.coolTime = 0; iSkill.type = 4; iSkill.hitDelay = 10000;
+                "high-HP boss casts only L while I stays silent; U is skipped");
+            iSkill.castByKey = true; iSkill.type = 4; iSkill.hitDelay = 10000;
             combat.attackAndAdvance(1800,710003); // I长按
             check(count(73) == 1 && keys.state[73], "persistent I starts and holds after boss L");
             enemies[2].HP = 20; combat.attackAndAdvance(2200,710003);
@@ -558,7 +565,7 @@ package
                 "sealed instances missing the field fall back to the old dodging behavior");
 
             // —— 集成：房间里的无害弹道不再把状态切成躲避 ——
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             portals[1002] = {id:1002, x:600, y:100};
             shootList.push({id:7001, lifecycle:600, showTime:0, sendPlayerID:2, social:2,
                 rangeX:80, rangeY:60, rangeR:0, x:90, y:100, dir:1, speedX:0, speedY:0, hurtAction:0});
@@ -566,13 +573,69 @@ package
             check(keys.state[68] && combat.status != "躲避陷阱/飞行道具",
                 "a non-knockdown projectile overlapping the player does not trigger dodging");
 
-            setup(); delete enemies[2]; iSkill.coolTime = 1000;
+            setup(); delete enemies[2]; iSkill.castByKey = false;
             portals[1002] = {id:1002, x:600, y:100};
             shootList.push({id:7002, lifecycle:600, showTime:0, sendPlayerID:2, social:2,
                 rangeX:80, rangeY:60, rangeR:0, x:90, y:100, dir:1, speedX:0, speedY:0, hurtAction:8});
             combat.attackAndAdvance(1000, 710003, 1002);
             check(combat.status == "躲避陷阱/飞行道具",
                 "a knockdown projectile overlapping the player still triggers dodging");
+        }
+
+        private function testGuanYuIEnhance():void
+        {
+            // 常驻增强（不依赖F3）：I本体保留CD，只清技能链后续段，每图dump一次链路配置。
+            setup(); me.soulID = 10501;
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var log:Function = function(message:String):void { logs.push(message); };
+            iSkill.coolTime = 5000;
+            iSkill.nextSkill = [10501999];
+            var pulse:Object = {id:10501999, castByKey:false, coolTime:3000, consumeMP:0,
+                consumeType:0, type:0, nextSkill:[], nextSkillCtrl:[], nextSkillCtrlTime:2000};
+            game.g_skillList.getSkill = function(id:int):*
+            { return id == 1050102 ? iSkill : id == 10501999 ? pulse : id == 1050104
+                ? lSkill : id == 1050101 ? uSkill : id == 10501011 ? uFollow : null; };
+            var wu:GuanYuIEnhance = new GuanYuIEnhance(resolve, log);
+            wu.tick(100);
+            check(iSkill.coolTime == 5000 && pulse.coolTime == 0,
+                "always-on enhance keeps the I skill CD but clears its chain segments");
+            var text:String = logs.join("\n");
+            check(text.indexOf("进图增强生效") >= 0, "enhance logs its map activation");
+            check(text.split("[无双关羽I配置]").length - 1 == 2, "chain config is dumped once per chain skill per map");
+            iSkill.coolTime = 1500; pulse.coolTime = 800; wu.tick(400);
+            check(iSkill.coolTime == 1500 && pulse.coolTime == 0
+                && logs.join("\n").split("[无双关羽I配置]").length - 1 == 2,
+                "repeated ticks keep clearing chain CD without touching the I skill");
+            // 换图后重新dump一次
+            me.mapID = 1002; wu.tick(700);
+            check(logs.join("\n").split("[无双关羽I配置]").length - 1 == 4,
+                "map change dumps the chain config again");
+            // 非10501武魂/死亡状态完全不生效
+            pulse.coolTime = 4000; me.soulID = 10001;
+            wu.tick(900);
+            check(pulse.coolTime == 4000, "enhance never touches other souls");
+            me.soulID = 10501; me.HP = 0;
+            wu.tick(1100);
+            check(pulse.coolTime == 4000, "enhance is silent while dead");
+        }
+
+        private function testSunCeIEnhance():void
+        {
+            // 常驻增强（不依赖F3）：神孙策进图即清I组CD。
+            setup(); me.soulID = 10217;
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var log:Function = function(message:String):void { logs.push(message); };
+            iSkill.coolTime = 3000;
+            var sc:SunCeIEnhance = new SunCeIEnhance(resolve, log);
+            sc.tick(100);
+            check(iSkill.coolTime == 0, "always-on enhance clears the SunCe I group CD without F3");
+            check(logs.join("\n").indexOf("神孙策I] 进图增强生效") >= 0, "SunCe enhance logs its map activation");
+            iSkill.coolTime = 4000; me.soulID = 10501;
+            sc.tick(400);
+            check(iSkill.coolTime == 4000, "SunCe enhance never touches other souls");
+            me.soulID = 10217; me.HP = 0;
+            sc.tick(700);
+            check(iSkill.coolTime == 4000, "SunCe enhance is silent while dead");
         }
 
         private function testJChainFilter():void
@@ -956,6 +1019,8 @@ class FixturePlayer
     public var social:int = 1;
     public var iCurAMP:Number = 100;
     public var stiff:Boolean = true;
+    public var curSkillID:int = 0;
+    public var buffContainer:Object = null;
 }
 
 class FixtureMonster

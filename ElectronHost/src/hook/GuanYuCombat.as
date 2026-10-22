@@ -17,6 +17,11 @@ package
         private static const DODGE_TIMEOUT:int = 1500;  // 单次逃逸超时(ms)
         private static const DODGE_COOLDOWN:int = 3000; // 逃逸失败后的冷却(ms)
 
+        // 无双关羽I（武圣之境）：本体保留CD（用户要求），此开关仅在挂机路径清CD时使用。
+        // 重铸门 I_REALM_MS 防止按键连打（重复施放只会重置动作），≈领域时长。
+        private static const CLEAR_I_CD:Boolean = false;
+        private static const I_REALM_MS:int = 4800;
+
         // 全局技能ID缓存：用于让其他武魂也能使用关羽的I技能
         private static var _cachedSkillIDs:Object = {};  // soulID -> {iKey: [skillIds]}
         private static var _cachedISkillID:int = 0;      // 关羽I技能ID缓存
@@ -96,6 +101,12 @@ package
         private var _forceUntil:int = -10000;
         private var _lastAxis:int = 0;           // 上一拍实际走的轴（卡住时据此换轴）
 
+        // I无缝续放状态 + 武圣之境探针状态
+        private var _iCastAt:int = -10000;       // 上次按I的时间（重铸门）
+        private var _iDumpedMap:int = -1;        // 每张图只dump一次I配置
+        private var _iSnapUntil:int = 0;         // I释放后的状态快照窗口
+        private var _iSnapAt:int = -10000;
+
         public var status:String = "等待进入副本";
 
         public function GuanYuCombat(resolve:Function, log:Function)
@@ -111,6 +122,7 @@ package
             clearWalk();
             _escapeEnd = 0; _escapeId = 0; _dodgeCool = 0; _dodgeGaveUp = {};
             _stepUntil = -10000; _stepFail = 0; _stepMoved = false; _stillAt = -10000;
+            _iCastAt = -10000; _iSnapUntil = 0;
             status = "已停止按键";
         }
 
@@ -140,6 +152,8 @@ package
                 _log("[关羽场景] pass=" + passId + " map=" + _map);
             }
             _passId = passId;
+            // 武圣之境探针：I释放后6秒内每秒快照Buff/技能act/自有弹道，定位持续攻击的驱动源。
+            if (_iSnapUntil > now && now - _iSnapAt >= 1000) { _iSnapAt = now; snapIState(gd); }
             var control:* = _resolve("control.player.me.SkillMeActControl")["getInstance"]();
 
             var iKey:int = int(kc["gAttack_2Code"]) > 0 ? int(kc["gAttack_2Code"]) : 73;
@@ -161,20 +175,28 @@ package
 
             var boss:Boolean = target && !target.neutral && target.monsterInfo
                 && int(target.monsterInfo["bossType"]) == 1;
+            // 无限释放：I组技能CD每拍清零（客户端CD只是 SkillData.coolTime 字段，
+            // 唯一拦截点 isSkillAlowToCast 的 coolTime>0 判定）。
+            if (CLEAR_I_CD) clearGroupCD(control, gd, iKey);
             var iSkill:* = readySkill(control, gd, me, iKey);
             if (iSkill && iSkill["id"] && _cachedISkillID == 0)
             {
                 _cachedISkillID = int(iSkill["id"]);
                 _log("[关羽] I技能ID已缓存: " + _cachedISkillID);
             }
+            // 重铸门（仅清CD开启时需要）：领域约5s，期间重复按键只会重置动作/动画。
+            if (CLEAR_I_CD && iSkill && now - _iCastAt < I_REALM_MS) iSkill = null;
             var lSkill:* = boss ? readySkill(control, gd, me, lKey) : null;
 
-            // 10501的I无消耗、无限使用：冷却一好立刻按，不排在传送门/Boss技/走位后面，也不加任何出手间隔。
+            // 10501的I无消耗：冷却即按（CD已清零→实为领域到点即续），不排在传送门/Boss技/走位后面。
             // cast传false：I不刷新共用出手间隔(_attemptAt)，保证I永远不会拖慢L的节奏。
             if (_held == 0 && iSkill)
             {
+                _iCastAt = now;
+                if (_iDumpedMap != _map) { _iDumpedMap = _map; dumpIConfig(gd); }
+                _iSnapUntil = now + 6000; _iSnapAt = now - 1000; // 下一拍开始快照
                 cast(kc, iKey, iSkill, now, false);
-                show("I冷却就绪立即释放 技能=" + iSkill["id"], now);
+                show("I领域续放 技能=" + iSkill["id"], now);
                 return;
             }
             if (_held == 0 && lSkill && now - _lAttemptAt >= 1000 && now - _attemptAt >= 350)
@@ -397,6 +419,97 @@ package
                     && DailyCombatRules.affordable(skill, me)) return skill;
             }
             return null;
+        }
+
+        // 无限释放：把按键组全部技能的客户端 CD 清零。
+        // CD 只是 SkillData.coolTime 字段，客户端唯一拦截点是
+        // isSkillAlowToCast(SkillMeActControl.as:841) 的 coolTime>0 判定。
+        private function clearGroupCD(control:*, gd:*, key:int):void
+        {
+            try
+            {
+                var ids:* = control["getSkillArrByKeyCode"](key, false);
+                for (var i:int = 0; ids && i < ids.length; i++)
+                {
+                    var skill:* = gd["g_skillList"]["getSkill"](int(ids[i]));
+                    if (skill) skill["coolTime"] = 0;
+                }
+            }
+            catch (e:Error) {}
+        }
+
+        // —— 探针：武圣之境及其后续段的运行时配置 ——
+        // 每张图第一次按I时dump一次，用于确认"持续攻击周围敌人"的驱动方
+        // （nextSkill链/buff interval/repeatAction/弹道），决定频率能否客户端上调。
+        private function dumpIConfig(gd:*):void
+        {
+            try
+            {
+                var ids:Array = [_cachedISkillID];
+                var first:* = gd["g_skillList"]["getSkill"](_cachedISkillID);
+                var ns:* = first ? first["nextSkill"] : null;
+                if (ns && ns.length > 0) ids.push(int(ns[0]));
+                for (var i:int = 0; i < ids.length; i++)
+                {
+                    var s:* = gd["g_skillList"]["getSkill"](ids[i]);
+                    if (!s) { _log("[关羽I配置] id=" + ids[i] + " 不存在"); continue; }
+                    _log("[关羽I配置] id=" + s["id"] + " name=" + s["name"]
+                        + " type=" + s["type"] + " cool=" + s["cool"]
+                        + " hitDelay=" + s["hitDelay"] + " prepareTime=" + s["prepareTime"]
+                        + " attackActions=" + s["attackActions"]
+                        + " nextSkill=" + s["nextSkill"] + " repeatAction=" + s["repeatAction"]
+                        + " nextSkillCtrl=" + s["nextSkillCtrl"]
+                        + " nextSkillCtrlTime=" + s["nextSkillCtrlTime"]
+                        + " nextSkillCtrlType=" + s["nextSkillCtrlType"]
+                        + " buffSkill=" + s["buffSkill"] + " hasBuffId=" + s["hasBuffId"]
+                        + " buffCheck=" + s["buffCheck"] + " keepDelay=" + s["isKeepDelayBuff"]
+                        + " lockTimeNew=" + s["lockTimeNew"]
+                        + " completeTime=" + s["completeTime"] + " releaseTime=" + s["releaseTime"]
+                        + " autoCast=" + s["autoCast"] + " completeAutoSkill=" + s["completeAutoSkill"]
+                        + " rangeX=" + s["rangeX"] + " rangeY=" + s["rangeY"]
+                        + " rangeR=" + s["rangeR"] + " targetType=" + s["targetType"]
+                        + " sendCastSkillId=" + s["sendCastSkillId"]
+                        + " castByServer=" + s["castByServer"] + " map=" + _map);
+                }
+            }
+            catch (e:Error) { _log("[关羽I配置] dump异常 " + e.message); }
+        }
+
+        // I释放后6秒内每秒快照：自身Buff列表(含时长)、当前技能act、自有弹道id。
+        private function snapIState(gd:*):void
+        {
+            try
+            {
+                var me:* = gd["me"];
+                var buffs:Array = [];
+                var bc:* = me ? me["buffContainer"] : null;
+                var dict:* = bc ? bc["getAllBuff"]() : null;
+                if (dict)
+                {
+                    for (var k:* in dict)
+                    {
+                        var b:* = dict[k];
+                        var d:* = b ? b["data"] : null;
+                        if (d) buffs.push(int(d["id"]) + "/" + Number(d["time"]));
+                    }
+                }
+                var actCls:* = _resolve("control.skill.SkillActControl");
+                var act:* = actCls && me ? actCls["getInstance"]()["getActSkill"](me["id"]) : null;
+                var actId:int = act && act["skillData"] ? int(act["skillData"]["id"]) : 0;
+                var myId:int = int(me["id"]);
+                var shoots:Array = [];
+                var sl:* = gd["g_shootList"];
+                var vals:* = sl ? sl["getValues"]() : null;
+                for (var i:int = 0; vals && i < vals.length; i++)
+                {
+                    var sd:* = vals[i];
+                    if (sd && int(sd["sendPlayerID"]) == myId) shoots.push(int(sd["id"]));
+                }
+                _log("[关羽I状态] buffs=" + (buffs.length ? buffs.join(",") : "无")
+                    + " act=" + actId + " 自有弹道=" + (shoots.length ? shoots.join(",") : "无")
+                    + " curCMP=" + Number(me["curCMP"]) + " map=" + _map);
+            }
+            catch (e:Error) { _log("[关羽I状态] 快照异常 " + e.message); }
         }
 
         // touchGate=false 时刷新不了共用出手间隔(_attemptAt)：用于I这种“冷却即按、不能拖累别的技能节奏”的键。

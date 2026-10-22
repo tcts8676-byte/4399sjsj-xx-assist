@@ -35,6 +35,8 @@
 | `SunCeCombat.as` | 神孙策策略（详见下文） |
 | `GuanYuCombat.as` | 神关羽策略 |
 | `GuanYuSkillRules.as` | 神关羽技能规则 |
+| `GuanYuIEnhance.as` | 无双关羽 I 常驻增强（斩杀段清CD+频率探针，I本体保留CD，无需F3） |
+| `SunCeIEnhance.as` | 神孙策 I 常驻增强（进图即清CD，无需F3） |
 
 ### 扫描 / 寻路
 
@@ -85,7 +87,7 @@ TYPES = {"10501": GuanYuCombat, "10217": SunCeCombat}
 ### 战斗流程
 
 ```
-入口判定 → I 技能（3 秒蓄力，连放 3 次后瞬发）→ CD 清屏 → J 回复（血量 <85% 或 CD 空转时）→ 循环
+入口判定 → I 技能（3 秒蓄力，连放 3 次后瞬发；I 组 CD 每拍清零、无限释放）→ CD 清屏 → J 回复（血量 <85% 或蓝量不足时）→ 循环
 ```
 
 ### 关键机制
@@ -93,10 +95,23 @@ TYPES = {"10501": GuanYuCombat, "10217": SunCeCombat}
 | 机制 | 说明 |
 |------|------|
 | **入口 I 技能** | 检测到 `mapID` 变化时设置 `_entryCastPending = true`，下一个节拍直接施放 I（无需等 CD/J 空转） |
+| **I 无 CD 无限释放** | `getIState` 读取前把 I 组全部技能的客户端 `coolTime` 清零（进本直接加载，常量 `SunCeCombat.CLEAR_CD`）。CD 在客户端只是 `SkillData.coolTime` 字段，唯一拦截点是 `isSkillAlowToCast`（`SkillMeActControl.as:841`）；清零后整组永远就绪，实际频率由蓄力按住时长、350ms 节拍与蓝量自然限制。若实测"有动作无伤害"（服务端独立校验 CD），把 `CLEAR_CD` 改回 `false` 重编译即可回退 |
 | **I 蓄力** | 前 3 次 I 施放后等待 3 秒蓄力，第 4 次起瞬发 |
 | **CD 清屏** | I 之后施放 CD，清屏后重置所有状态 |
 | **J 回复** | 血量 <85% 时施放 J；或 CD 空转（连续 N 次无目标）时施放 J |
 | **入口强制** | 进入新房间时，即使 CD 还在冷却，只要 I 就绪且资源足够就立即施放 I |
+
+### I 技能常驻增强（进图直接生效，无需 F3）
+
+**神孙策（`SunCeIEnhance.as`）**：出战 10217 且存活时，每 100ms 清零 I 键技能组（含蓄力段/效果段）的客户端 CD——I（蓄力拳）可连续释放，蓄力时长节奏不受影响。日志 `[神孙策I] 进图增强生效`。
+
+**无双关羽（`GuanYuIEnhance.as`）**：出战 10501 且存活时，**I 本体（武圣之境）保留 10 秒 CD**，只清零 I 技能链后续段（`nextSkill` 指向的斩杀/特效段，如 216604052）的客户端 CD——领域开启期间手动连按 I 可追加斩杀段（引擎链路节流 `nextSkillCtrlTime` 内的连按会映射到链路段）。
+
+> **领域"持续斩杀"频率结论（2026-10-22 静态排查）**：武圣之境的范围持续攻击**由服务器按自身节拍结算，客户端无法上调**。排查证据：① 客户端 50+ 个 Buff 类无一实现周期性攻击周围（仅 BuffChangeHPMPConstant 按 `interval` 改自身 HP/MP）；② 技能 act 命中测试是一次性的（`StateSkillRelease.checkHitTest` 的 `m_isHitTested` 置位后不再触发）；③ Buff 配置的 `eventList`（周期事件的天然载体）客户端完全不解析（`BuffData` 无此字段，全仓脚零引用），属服务端配置；④ 客户端唯一周期性伤害源是弹道按帧命中（`bulletHitTestNowFrame`），领域不是弹道；⑤ 伤害结果由服务端批量下发（36865 `playerAttackPlayer`/`playerAttackMonster` 带 finalHP）。探针 `[无双关羽I配置]`/`[无双关羽I状态]` 保留用于实证复核（若快照中出现自有弹道则为弹道驱动，可另行提速）。
+
+**F3 挂机路径（`GuanYuCombat.as`，常量 `CLEAR_I_CD=false`）**：无双关羽 I 本体在挂机中同样保留 CD（`CLEAR_I_CD=false`，仅开关保留供回退/实验）。神孙策挂机路径的清 CD 见 `SunCeCombat.CLEAR_CD`。
+
+> 机制说明：客户端 CD 只是 `SkillData.coolTime` 字段，唯一拦截点是 `isSkillAlowToCast`（`SkillMeActControl.as:841`）的 `coolTime>0` 判定；清零该字段即可无视 CD 施放。玩家→怪物伤害链路为客户端本地命中检测→上报→服务器结算（`battle-buff-context.txt` 结论 1），故客户端调度的节拍（技能链节流 / buff interval / 弹道按帧）可上调；服务器调度的节拍不可改。
 
 ### 入场检测
 

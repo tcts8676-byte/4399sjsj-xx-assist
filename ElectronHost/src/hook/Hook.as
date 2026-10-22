@@ -64,6 +64,8 @@ package
         private var _frameRateControl:FrameRateControl;
         private var _jChain:JChainFilter;
         private var _jChainTick:int = -1;
+        private var _giEnhance:GuanYuIEnhance;    // 无双关羽I常驻增强（斩杀段清CD+频率探针，无需F3）
+        private var _siEnhance:SunCeIEnhance;     // 神孙策I常驻增强（进图即清CD，无需F3）
 
         public function Hook()
         {
@@ -92,6 +94,10 @@ package
             // J连段辅助：模块常驻加载但默认关闭，Ctrl+F1 开启/关闭，挂机脚本运行时自动暂停。
             _jChain = new JChainFilter(def, logLine, jChainPaused);
             _jChainTick = setInterval(tickJChain, 40);
+            // 无双关羽I常驻增强：进图直接生效（斩杀段CD清零+频率探针），不依赖F3。
+            _giEnhance = new GuanYuIEnhance(def, logLine);
+            // 神孙策I常驻增强：进图直接生效（I组CD清零），不依赖F3。
+            _siEnhance = new SunCeIEnhance(def, logLine);
             logLine("[J连段] 辅助已加载（默认关闭，按 Ctrl+F1 开启）：按住J高速连击（清CD/跳前摇/首帧结算伤害），挂机脚本运行时自动暂停");
             aiStart();
             boot();
@@ -197,6 +203,8 @@ package
         private function tickJChain():void
         {
             skillProbeTick();
+            if (_giEnhance) _giEnhance.tick(getTimer());
+            if (_siEnhance) _siEnhance.tick(getTimer());
             if (_jChain) _jChain.tick();
         }
 
