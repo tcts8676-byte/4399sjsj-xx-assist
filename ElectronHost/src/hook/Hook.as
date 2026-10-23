@@ -53,7 +53,6 @@ package
 
         include "farm/DailyActivities.as";
 
-        include "farm/SkillProbe.as";
 
         // ===== 基础设施（按键状态 / 脚本实例 / 帧率控制） =====
         private var _t0:int = -1;
@@ -64,8 +63,6 @@ package
         private var _frameRateControl:FrameRateControl;
         private var _jChain:JChainFilter;
         private var _jChainTick:int = -1;
-        private var _giEnhance:GuanYuIEnhance;    // 无双关羽I常驻增强（斩杀段清CD+频率探针，无需F3）
-        private var _siEnhance:SunCeIEnhance;     // 神孙策I常驻增强（进图即清CD，无需F3）
 
         public function Hook()
         {
@@ -91,14 +88,12 @@ package
                 + "F9采集 F10帧率 F11 AI辅助 F12帮助 Ctrl+F1开J连");
             logLine("[后台学习] 默认关闭，按 F9 开始采集");
             _frameRateControl = new FrameRateControl(stage, logLine, fpsExtraText);
-            // J连段辅助：模块常驻加载但默认关闭，Ctrl+F1 开启/关闭，挂机脚本运行时自动暂停。
+            // J连段辅助：模块常驻加载但默认关闭，Ctrl+F1 开启/关闭，挂机脚本运行时自动暂停；
+            // F1/F2/F3/F4 运行期间由各脚本自动开启，战斗策略经 JChainBridge 虚拟按住驱动。
             _jChain = new JChainFilter(def, logLine, jChainPaused);
             _jChainTick = setInterval(tickJChain, 40);
-            // 无双关羽I常驻增强：进图直接生效（斩杀段CD清零+频率探针），不依赖F3。
-            _giEnhance = new GuanYuIEnhance(def, logLine);
-            // 神孙策I常驻增强：进图直接生效（I组CD清零），不依赖F3。
-            _siEnhance = new SunCeIEnhance(def, logLine);
-            logLine("[J连段] 辅助已加载（默认关闭，按 Ctrl+F1 开启）：按住J高速连击（清CD/跳前摇/首帧结算伤害），挂机脚本运行时自动暂停");
+            JChainBridge.filter = _jChain;
+            logLine("[J连段] 辅助已加载（默认关闭，按 Ctrl+F1 开启）：按住J高速连击（清CD/跳前摇/首帧结算伤害）；F1/F2/F3/F4运行期间自动开启（技能空档期追打J），采集/AI托管时自动暂停");
             aiStart();
             boot();
         }
@@ -202,15 +197,14 @@ package
         // ===== J连段辅助（常驻、按住攻击键生效；挂机运行时自动暂停） =====
         private function tickJChain():void
         {
-            skillProbeTick();
-            if (_giEnhance) _giEnhance.tick(getTimer());
-            if (_siEnhance) _siEnhance.tick(getTimer());
             if (_jChain) _jChain.tick();
         }
 
         private function jChainPaused():Boolean
         {
-            return Boolean(_zcOn || _tmOn || _starOn || _dailyOn || _demoOn
+            // F1/F2/F3/F4 运行期间不暂停：各脚本会自动开启 J连段，由战斗策略虚拟
+            // 按住驱动（技能空档期追打J）；采集/PK/AI托管照旧暂停。
+            return Boolean(_demoOn
                 || (_mythk && _mythk.capturing) || (_pk && _pk.running) || aiOwnsCombat());
         }
 

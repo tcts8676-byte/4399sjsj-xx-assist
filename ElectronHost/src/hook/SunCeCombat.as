@@ -1,18 +1,15 @@
 package
 {
-    // 10217 神孙策专用战斗控制器。
+    // F1-F4 统一攻击引擎·神孙策变体（2026-10-23 用户口径，任意武魂共用；
+    // 10217 与无双关羽走同一套流程，仅多"前3次I蓄力3秒"的区分）：
+    //   * I 就绪（I组CD=0、蓝够）且有屏内目标 → 立即按 I；
+    //   * I 空档期（CD中/蓝量不足）→ 虚拟按住 J 连段，追着锁定目标高频追打；
+    //   * 只躲"在飞且判定带≥0.8屏"的整屏飞行陷阱（FlyingTrapDodge）；
+    //   * 传送门：服务器推开的门或无目标时直接走，不等 I CD（2026-10-23）。
     //
-    // I 技能特性：
-    //   * 全屏伤害 —— 只需与怪物同屏即可命中，无需贴近或朝向。
-    //   * 蓄力 —— 使用前 3 次释放需要按住 I 键蓄力 3 秒，之后可以直接瞬发。
-    //   * 消耗 curCMP 蓝量 —— 蓝量不足时用 J 普通攻击积攒。
-    //
-    // 节奏策略：
-    //   * I 组技能 CD 每拍清零（进本直接加载，无限释放），实际频率受蓄力按住时长、
-    //     350ms 节拍与蓝量自然限制；
-    //   * 进入新房间检测到怪物立即释放 I 技能；
-    //   * 蓄力期间不移动、不走门、不用 J 打断；
-    //   * 最后房间选中 Boss 时每秒优先穿插 L，不使用 U。
+    // I 技能特性：全屏伤害（只需同屏命中，无需贴近或朝向）；前 3 次释放需按住
+    // I 键蓄力 3 秒，之后瞬发；消耗 curCMP 蓝量，蓝量不足自动改用 J 积攒。
+    // 蓄力期间不移动、不走门、不用 J 打断；被游戏吞键立即松开重按。
     public final class SunCeCombat
     {
         private static const CHARGE_HOLD_MS:int = 3000;   // 前三次蓄力时长 3 秒
@@ -20,11 +17,10 @@ package
         private static const CAST_GAP_MS:int = 350;       // 两次按 I 的最小间隔
         private static const VERIFY_MS:int = 80;          // 按键后确认技能是否真正启动的窗口
         private static const VERIFY_FAIL_MAX:int = 20;    // 连续未生效上限（保险栓：异常版本退回原行为）
-        private static const J_GAP_MS:int = 250;          // J 攻击最小间隔
-        private static const BAND_MIN:Number = 130;       // 1/3 屏距离带下限
-        private static const BAND_MAX:Number = 470;       // 上限
-        private static const SWAY_MS:int = 300;           // 上下摆动周期
-        private static const CLEAR_CD:Boolean = true;     // 进本直接加载：I 组技能清 CD 无限释放
+        private static const CLEAR_CD:Boolean = false;    // 撤销I无CD（2026-10-23）：I 组走自然 CD
+        // 技能出手后抑制J追打的保护窗：J连段的连发按键会 killSkillAct 顶掉技能动作、
+        // 且会清掉 curSkillID(=刚放的技能) 的CD/读条 → 出手后静默一会让技能放完。
+        private static const J_CAST_SUPPRESS_MS:int = 900;
 
         private var _resolve:Function;
         private var _log:Function;
@@ -33,17 +29,13 @@ package
         private var _releaseAt:int = 0;
         private var _pressedAt:int = 0;
         private var _attemptAt:int = -10000;
-        private var _jAttemptAt:int = -10000;
-        private var _lAttemptAt:int = -10000;
         private var _map:int = -1;
         private var _passId:int = 0;
         private var _lastLog:int = -10000;
         private var _iCastCount:int = 0;     // I 技能累计释放次数（决定是否需要蓄力）
-        private var _side:int = 1;
-        private var _swayAt:int = 0;
-        private var _lastMapAt:int = 0;      // 进入新房间的时间戳（用于优先释放 I）
         private var _cdLogAt:int = -10000;
-        private var _entryCastPending:Boolean = false;
+        private var _skillCastAt:int = -10000;   // 上次按I的时间（J追打保护窗起点）
+        private var _trap:FlyingTrapDodge;      // 整屏飞行陷阱逃逸（判定+状态共用）
         private var _verifySkill:* = null;    // 刚按下的技能，短窗口内确认是否真正启动
         private var _verifyCharge:Boolean = false; // 该次按下是否按蓄力计数（被吞要回退）
         private var _verifyFail:int = 0;      // 连续未生效次数（保险栓计数）
@@ -52,6 +44,7 @@ package
         public function SunCeCombat(resolve:Function, log:Function)
         {
             _resolve = resolve; _log = log;
+            _trap = new FlyingTrapDodge(resolve, log);
         }
 
         public function reset():void
@@ -59,9 +52,10 @@ package
             release(); move(0, 0);
             _map = -1; _passId = 0;
             _iCastCount = 0;
-            _lAttemptAt = -10000;
-            _entryCastPending = false;
+            _skillCastAt = -10000;
             _verifySkill = null; _verifyCharge = false; _verifyFail = 0;
+            _trap.reset();
+            JChainBridge.clear();
             status = "已停止按键";
         }
 
@@ -71,13 +65,15 @@ package
         public function suspend():void
         {
             release(); move(0, 0);
+            JChainBridge.clear();
+            _trap.suspend();
         }
 
         public function attackAndAdvance(now:int, passId:int, serverPortal:int = -1):void
         {
             var gd:* = _resolve("data.GameData");
             var me:* = gd ? gd["me"] : null;
-            if (!me || int(me["soulID"]) != DailyDungeonPlan.SOUL_SUNCE || Number(me["HP"]) <= 0)
+            if (!me || Number(me["HP"]) <= 0)
             { reset(); return; }
             var kc:* = _resolve("control.KeyControl");
             if (!kc) return;
@@ -87,13 +83,14 @@ package
             {
                 release(); move(0, 0);
                 _map = int(me["mapID"]);
-                _attemptAt = -10000; _jAttemptAt = -10000; _lAttemptAt = -10000;
-                _lastMapAt = now;  // 记录进入新房间的时间，用于优先释放 I
-                _entryCastPending = true;
+                _attemptAt = -10000;
                 _verifySkill = null; _verifyFail = 0; // 新房间重新确认按键生效
                 _log("[神孙策场景] pass=" + passId + " map=" + _map);
             }
             _passId = passId;
+            // 每拍先松开J追打：蓄力/甩技能/走门/等待等所有提前返回的分支都保持释放，
+            // 只有下方"I空档期追打目标"的分支会重新按住。
+            JChainBridge.hold(false);
 
             // 释放按钮状态机：引擎松手 / 到达松手时间 / KeepDelayBuff 结束。
             var control:* = _resolve("control.player.me.SkillMeActControl")["getInstance"]();
@@ -110,8 +107,7 @@ package
                     {
                         if (_verifyCharge) _iCastCount--;
                         _verifyCharge = false;
-                        _entryCastPending = true;
-                        _attemptAt = -10000; _lAttemptAt = -10000;
+                        _attemptAt = -10000;
                         _verifyFail++;
                         release();
                         _log("[神孙策按键] 按键被游戏吞掉，松开重按 map=" + _map
@@ -143,47 +139,38 @@ package
             var iAffordable:Boolean = iSkill != null && DailyCombatRules.affordable(iSkill, me);
             var iCastNow:Boolean = iReady && iAffordable;
 
-            // 共享技能：如果自身I技能未就绪，尝试释放关羽缓存的I技能
-            if (!iCastNow)
-            {
-                var sharedSkill:* = GuanYuCombat.prepareISkill(_resolve, _log);
-                if (sharedSkill)
-                {
-                    _log("[神孙策共享] 使用关羽I技能 id=" + sharedSkill["id"]);
-                    castI(iKey, sharedSkill, now);
-                    return;
-                }
-            }
-            
-            // 地图变化后首个可操作节拍直接按 I，不依赖怪物生成/目标扫描，也不等待固定秒数。
-            if (_entryCastPending && iCastNow)
-            {
-                move(0, 0);
-                _log("[神孙策进房I] map=" + _map + " 检测后延迟ms=" + (now - _lastMapAt));
-                castI(iKey, iSkill, now);
-                _entryCastPending = false;
-                return;
-            }
-
             var targets:Array = BattleTargets.collect(_resolve, me, true);
             var target:Object = BattleTargets.nearest(targets, me,
                 BattleTargets.blockedOnRoute(_resolve, me, BattleTargets.nearest(targets, me)));
+            // Boss优先（与统一逻辑一致）：视野内有MonBossType=1的Boss时目标锁定为最近Boss。
+            var bossTarget:Object = BattleTargets.nearestBoss(targets);
+            if (bossTarget) target = bossTarget;
             var portal:Object = visiblePortal(me, passId, serverPortal);
 
-            // [1 传送门] 有门 → 等 I CD 就绪再走（全屏伤害，蓝量不够可以进新房间用 J 积攒）
-            if (!_entryCastPending && portal && (serverPortal == int(portal.id) || !target))
+            // 走位前先闪避：整屏飞行陷阱逃逸优先于甩I/传送门/追目标。
+            var d:Object = _trap.escapeTarget(now, me);
+            if (d)
             {
-                if (iReady)
-                {
-                    release();
-                    moveToPortal(me, portal);
-                    show("传送门(I就绪) → 门=" + portal.id, now);
-                    return;
-                }
+                moveToPortal(me, d);
+                show("躲避陷阱/飞行道具", now);
+                return;
+            }
+
+            // [1 释放I] I组就绪、蓝够且过了350ms节拍 → 释放（全屏伤害，不贴近）。
+            if (target && iCastNow && now - _attemptAt >= CAST_GAP_MS)
+            {
                 move(0, 0);
-                show("等I技能CD后传送 门=" + portal.id
-                    + " CD(ms)=" + iState.cd
-                    + " I累计=" + _iCastCount, now);
+                faceTarget(me, target);
+                castI(iKey, iSkill, now);
+                return;
+            }
+
+            // [2 传送门] 服务器推开的门或无目标时直接走，不等 I CD（2026-10-23 用户口径）。
+            if (portal && (serverPortal == int(portal.id) || !target))
+            {
+                release();
+                moveToPortal(me, portal);
+                show("传送门 → 门=" + portal.id, now);
                 return;
             }
 
@@ -194,73 +181,15 @@ package
                 return;
             }
 
-            // [2 蓝量不足] 前靠近并用 J 普攻积攒 curCMP
-            if (iReady && !iAffordable)
-            {
-                approach(me, target);
-                tapJ(kc, now);
-                show("蓝量不足 J积攒 目标=" + target.id
-                    + " curCMP=" + Number(me["curCMP"]), now);
-                return;
-            }
-
-            // [2 最后房间Boss·L] I 组 CD 已清零、每拍都就绪；最后房间选中 Boss 时
-            // 每秒优先穿插一次 L，否则下面的 I 分支永远先手、轮不到 L。
-            if (isFinalRoomBoss(gd, me, passId, target)
-                && now - _lAttemptAt >= 1000 && now - _attemptAt >= CAST_GAP_MS)
-            {
-                var lKey:int = int(kc["gAttack_4Code"]) > 0 ? int(kc["gAttack_4Code"]) : 76;
-                var lSkill:* = readyLSkill(control, gd, me, lKey);
-                if (lSkill)
-                {
-                    move(0, 0); faceTarget(me, target);
-                    var hold:int = DailyCombatRules.holdTime(lSkill);
-                    _lAttemptAt = now; _attemptAt = now; _pressedAt = now;
-                    _held = lKey; _releaseAt = hold < 0 ? 0 : now + hold;
-                    kc["doKeyDown"](lKey);
-                    _verifySkill = lSkill; _verifyCharge = false;
-                    _log("[神孙策按键] key=" + lKey + " skill=" + lSkill["id"]
-                        + " cool=" + lSkill["coolTime"] + " hold=" + hold + " map=" + _map);
-                    show("最后房间选中Boss施放L 目标=" + target.id + " MonBossType=1", now);
-                    return;
-                }
-            }
-
-            // [3 释放I技能] CD 已清零 → 蓝量足够且过了 350ms 节拍就释放（全屏伤害，不贴近）
-            if (_held == 0 && iCastNow && now - _attemptAt >= CAST_GAP_MS)
-            {
-                move(0, 0);
-                faceTarget(me, target);
-                castI(iKey, iSkill, now);
-                return;
-            }
-
-            // [4 CD期间] 保持约 1/3 屏距离带，上下摆动，不贴近
-            keepDistance(me, target, now);
-            show("CD走位(1/3屏) CD(ms)=" + iState.cd
-                + " I累计=" + _iCastCount, now);
-        }
-
-        private function isFinalRoomBoss(gd:*, me:*, passId:int, target:Object):Boolean
-        {
-            if (!target || target.neutral || !target.monsterInfo
-                || int(target.monsterInfo["bossType"]) != 1) return false;
-            var pass:* = gd["g_passKeyBox"]["getValue"](passId);
-            var scenes:Array = pass ? pass["sceneIds"] as Array : null;
-            return scenes != null && scenes.length > 0
-                && int(scenes[scenes.length - 1]) == int(me["mapID"]);
-        }
-
-        private function readyLSkill(control:*, gd:*, me:*, key:int):*
-        {
-            var ids:* = control["getSkillArrByKeyCode"](key, false);
-            for (var i:int = 0; ids && i < ids.length; i++)
-            {
-                var skill:* = gd["g_skillList"]["getSkill"](int(ids[i]));
-                if (skill && Boolean(skill["castByKey"]) && Number(skill["coolTime"]) <= 0
-                    && DailyCombatRules.affordable(skill, me)) return skill;
-            }
-            return null;
+            // [3 I空档期] 追着锁定目标用J：虚拟按住J连段高频连击（60-140ms/刀），
+            // 含"CD中"与"蓝量不足"两种空档（都用J积攒/补刀）；出手保护窗(900ms)内
+            // 不按，避免连发按键顶掉刚放的技能/蓄力。
+            var jFill:Boolean = _held == 0 && !iCastNow
+                && now - _skillCastAt >= J_CAST_SUPPRESS_MS;
+            JChainBridge.hold(jFill);
+            approach(me, target);
+            show("追打目标=" + target.id + (jFill ? " J连段中" : " 出手保护")
+                + " CD(ms)=" + iState.cd + " I累计=" + _iCastCount, now);
         }
 
         private function castI(iKey:int, iSkill:*, now:int):void
@@ -269,6 +198,7 @@ package
             if (!kc) return;
             _attemptAt = now;
             _pressedAt = now;
+            _skillCastAt = now;   // J追打保护窗从出手时刻起算
             // 前 3 次蓄力 3 秒，之后走技能配置的默认时长（多为瞬发）。
             var hold:int;
             var charge:Boolean;
@@ -291,31 +221,6 @@ package
                 + " hold=" + hold + " 累计I=" + _iCastCount
                 + " " + (charge ? "蓄力" + hold + "ms" : "瞬发") + " map=" + _map);
             show(charge ? "释放I(蓄力3s) 第" + _iCastCount + "次" : "释放I(瞬发) 第" + _iCastCount + "次", now);
-        }
-
-        private function tapJ(kc:*, now:int):void
-        {
-            var jKey:int = int(kc["gAttack_Code"]) > 0 ? int(kc["gAttack_Code"]) : 74;
-            if (now - _jAttemptAt < J_GAP_MS) return;
-            _jAttemptAt = now;
-            kc["doKeyDown"](jKey);
-            kc["doKeyUp"](jKey);
-        }
-
-        // 保持约 1/3 屏距离带；Y 对齐后上下小步摆动躲避弹道。
-        private function keepDistance(me:*, target:Object, now:int):void
-        {
-            var want:Number = 960 / 3;
-            if (want < BAND_MIN) want = BAND_MIN;
-            if (want > BAND_MAX) want = BAND_MAX;
-            var dx:Number = Number(target.x) - Number(me["x"]);
-            var adx:Number = Math.abs(dx);
-            if (adx < want * 0.7) { move(dx > 0 ? -1 : 1, 0); return; }
-            if (adx > want * 1.35) { move(dx > 0 ? 1 : -1, 0); return; }
-            var dy:Number = Number(target.y) - Number(me["y"]);
-            if (Math.abs(dy) > 30) { move(0, dy > 0 ? 1 : -1); return; }
-            if (now >= _swayAt) { _swayAt = now + SWAY_MS; _side = -_side; }
-            move(0, _side);
         }
 
         // 靠近到普攻射程内；只对齐 Y 后水平推进。
@@ -342,6 +247,7 @@ package
             kc["doKeyUp"](turn);
         }
 
+        // 通用走到点（传送门/陷阱逃逸点共用）。
         private function moveToPortal(me:*, td:Object):void
         {
             var dx:Number = Number(td["x"]) - Number(me["x"]);
@@ -378,11 +284,9 @@ package
                 var first:* = gd["g_skillList"]["getSkill"](int(skill["firstSkill"]));
                 if (first) skills.push(first);
             }
-            // 无限释放（进本直接加载）：读取前清零 I 组全部技能的客户端 CD。
-            // CD 只是 SkillData.coolTime 字段，客户端唯一拦截点是
-            // isSkillAlowToCast(SkillMeActControl.as:841) 的 coolTime > 0 判定；清零后整组永远就绪，
-            // 实际释放频率由技能动作互顶、直放走位锁与蓝量自然限制。
-            // 若服务端独立校验 CD（表现为有动作无伤害），把常量 CLEAR_CD 改回 false 重编译即可。
+            // 原“无限释放（进本直接加载）”已撤销：CLEAR_CD=false 时不清 CD，I 组走
+            // 自然客户端 CD（唯一拦截点 isSkillAlowToCast 的 coolTime > 0 判定）。
+            // 若将来要恢复无CD，把常量 CLEAR_CD 改回 true 重编译即可。
             if (CLEAR_CD)
             {
                 for each (skill in skills) skill["coolTime"] = 0;

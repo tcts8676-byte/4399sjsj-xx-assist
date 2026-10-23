@@ -106,6 +106,7 @@ package
         private var _origActs:Object = {};         // 技能id → attackActions 原值拷贝（关开关还原换装）
         private var _origLens:Object = {};         // "id_段" → [sid,段,x,y,h] 原位移（关开关还原位移）
         private var _phys:Object = {};
+        private var _virt:Boolean = false;           // 挂机脚本虚拟按住（F3战斗策略驱动，见 setVirtualHold）
         private var _lastPhysDown:int = -1000000;
         private var _lastPhysDownStiff:Boolean = true; // 按下瞬间的 stiff 快照
         private var _checkedPhysDown:int = -1000000;
@@ -150,6 +151,7 @@ package
             _enabled = !_enabled;
             if (!_enabled)
             {
+                _virt = false;   // 关总开关连虚拟按住一并失效（防止F3残留状态）
                 _owed = 0;
                 _edgePending = false;
                 restoreNative();
@@ -247,6 +249,20 @@ package
             delete _phys[key];
         }
 
+        // 虚拟按住（F3战斗策略驱动，经 JChainBridge）：开启期间等同玩家物理按住攻击键。
+        // 不写 _phys，物理按键状态完全不受影响；连击节奏/清CD/节拍走物理按住同一条路。
+        // 战斗策略甩技能/走门/停止前必须先关掉——连发的J按键会 killSkillAct 顶掉技能动作。
+        public function setVirtualHold(on:Boolean):void
+        {
+            _virt = on;
+        }
+
+        // 当前虚拟按住状态（测试/HUD）。
+        public function get virtualHolding():Boolean
+        {
+            return _virt;
+        }
+
         // 合成边沿次数（测试/统计）。
         public function get edgeCount():int
         {
@@ -286,7 +302,7 @@ package
             }
             _prevNow = now;
             var jKey:int = attackKey();
-            var held:Boolean = _phys[jKey] == true;
+            var held:Boolean = _phys[jKey] == true || _virt;
             if (!held && (_owed <= 0 || now - _owedAt > TAP_LATCH))
             {
                 _owed = 0;                 // 意图过期：彻底静默

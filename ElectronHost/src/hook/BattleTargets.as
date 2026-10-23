@@ -74,6 +74,21 @@ package
             return enemy;
         }
 
+        // 最近的MonBossType=1 Boss（F3 Boss优先：L技能与CD期J补刀都围着它打）。
+        // 场景物件(bossType=3)已在 collect 阶段排除；中立阻挡物不算Boss。
+        public static function nearestBoss(targets:Array):Object
+        {
+            var best:Object = null;
+            for (var i:int = 0; i < targets.length; i++)
+            {
+                var item:Object = targets[i];
+                if (!item || item.neutral || !item.monsterInfo) continue;
+                if (int(item.monsterInfo["bossType"]) != 1) continue;
+                if (!best || item.dist < best.dist) best = item;
+            }
+            return best;
+        }
+
         // True when the map grid stops movement before the target, i.e. a destructible blocker is in the way.
         public static function blockedOnRoute(resolve:Function, me:*, target:Object):Boolean
         {

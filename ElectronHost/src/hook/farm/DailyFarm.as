@@ -27,6 +27,7 @@
         private var _dailyLogAt:int = 0;
         private var _dailySoulID:int = 0;                       // 本轮 F3 的出战武魂
         private var _dailyCombat:FarmFight;
+        private var _jChainAuto:Boolean = false;                // F3自动开启过J连段（结束时恢复原状态）
 
         private function toggleDaily():void
         {
@@ -41,14 +42,21 @@
             _dailyJobs = []; _dailyJob = null; _dailyBudget = {}; _dailyPlanBuilt = false;
             _dailyOwnDungeon = false;
             _dailySoulID = int(gd["me"]["soulID"]);
+            // F3运行期间自动开启J连段（Ctrl+F1同款能力）：战斗策略在Boss技能CD期
+            // 虚拟按住J追打；F3结束时恢复用户原开关状态（我们开的才关）。
+            if (_jChain && !_jChain.isEnabled) { _jChain.toggleEnabled(); _jChainAuto = true; }
             logLine("[F3启动] 版本=soul-combat-v6 出战武魂=" + _dailySoulID
-                + "；先赠心，再由统一武魂策略执行固定本+动态活动");
+                + "；先赠心，再由统一武魂策略执行固定本+动态活动"
+                + (_jChainAuto ? "；J连段已随F3自动开启" : ""));
             startGiftHearts();
         }
 
         private function dailyStop(reason:String):void
         {
             _dailyOn = false;
+            JChainBridge.clear();                     // 兜底释放J补刀虚拟按住
+            if (_jChainAuto && _jChain && _jChain.isEnabled) _jChain.toggleEnabled();
+            _jChainAuto = false;
             if (_dailyTimer >= 0) clearInterval(_dailyTimer);
             _dailyTimer = -1;
             if (_dailyActTimer >= 0) clearInterval(_dailyActTimer);
@@ -79,8 +87,6 @@
             if (!gd || !gd["me"] || int(gd["me"]["id"]) != _dailyAccount)
             { dailyStop("赠心后账号已变化"); return; }
             _dailySoulID = int(gd["me"]["soulID"]);
-            if (!DailyDungeonPlan.isSupported(_dailySoulID))
-            { dailyStop("赠心完成；出战武魂=" + _dailySoulID + "，尚未注册战斗策略，结束刷本流程"); return; }
             try
             {
                 logLine("[F3武魂检查] soul=" + _dailySoulID + "；使用统一武魂战斗策略");
@@ -139,9 +145,9 @@
             {
                 _dailyJob = _dailyJobs[_dailyPassIndex];
                 _dailyPassId = int(_dailyJob.id);
-                // 神孙策分支跳过 280032。
-                if (DailyDungeonPlan.isSkippedFor(_dailySoulID, _dailyPassId))
-                { logLine("[F3副本跳过] " + _dailyPassId + " 神孙策分支排除"); _dailyPassIndex++; continue; }
+                // 黑名单副本（182522，2026-10-23 放开副本限制后F3唯一保留的排除项）。
+                if (DailyDungeonPlan.isBlocked(_dailyPassId))
+                { logLine("[F3副本跳过] " + _dailyPassId + " 黑名单副本（F3永久排除）"); _dailyPassIndex++; continue; }
                 var quota:Object = dailyQuota(_dailyJob);
                 if (!quota)
                 { logLine("[F3副本跳过] " + _dailyPassId + " 当前版本/账号缺少副本配置"); _dailyPassIndex++; continue; }
@@ -206,7 +212,6 @@
                 var gd:* = def("data.GameData");
                 var me:* = gd ? gd["me"] : null;
                 if (!me || int(me["id"]) != _dailyAccount) { dailyStop("账号已切换或离线"); return; }
-                if (!DailyDungeonPlan.isSupported(int(me["soulID"]))) { dailyStop("出战武魂已切换，不再是10501/10217：" + me["soulID"]); return; }
                 if (now - _dailyLogAt > 5000)
                 {
                     _dailyLogAt = now;

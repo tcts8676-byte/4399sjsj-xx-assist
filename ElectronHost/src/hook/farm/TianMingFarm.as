@@ -72,6 +72,7 @@
 
         // ===== F2 天命兽剧情副本 状态 =====
         private var _tmOn:Boolean = false;
+        private var _tmJChainAuto:Boolean = false;           // F2/F4自动开启过J连段（结束时恢复原状态）
         private var _starOn:Boolean = false;
         private var _starVitalityTries:int = 0;
         private var _tmState:int = TM_OFF;
@@ -126,14 +127,9 @@
                 logLine("[天命兽] 城池征战运行中，先 F1 关闭再开天命兽");
                 return;
             }
-            // 与F3一致：未注册武魂拒绝启动，避免走通用战斗逻辑导致误操作
-            var gdCheck:* = def("data.GameData");
-            if (gdCheck && gdCheck["me"] && !DailyDungeonPlan.isSupported(int(gdCheck["me"]["soulID"])))
-            {
-                logLine("[" + (star ? "星魂石" : "天命兽") + "] 出战武魂=" + int(gdCheck["me"]["soulID"])
-                    + "，尚未注册战斗策略，结束流程");
-                return;
-            }
+            // F2/F4运行期间自动开启J连段（2026-10-23 统一攻击）：战斗策略在技能空档期
+            // 虚拟按住J追打；流程结束时恢复用户原开关状态（我们开的才关）。
+            if (_jChain && !_jChain.isEnabled) { _jChain.toggleEnabled(); _tmJChainAuto = true; }
             tmInstallHooks();
             _starOn = star;
             _starVitalityTries = 0;
@@ -181,6 +177,9 @@
             tmReleaseMove();
             tmSetState(TM_OFF);
             if (_farm) _farm.reset();
+            JChainBridge.clear();
+            if (_tmJChainAuto && _jChain && _jChain.isEnabled) _jChain.toggleEnabled();
+            _tmJChainAuto = false;
             _tmMsg = "已停止：" + msg;
             _starOn = false;
             logLine("[" + feature + "] 停止：" + msg);
@@ -244,14 +243,6 @@
                 return;
             }
             var now:int = getTimer();
-            // 与F3一致：运行中若武魂切换为未注册，立即停止避免通用逻辑误操作
-            var gdTick:* = def("data.GameData");
-            var meTick:* = gdTick ? gdTick["me"] : null;
-            if (meTick && !DailyDungeonPlan.isSupported(int(meTick["soulID"])))
-            {
-                tmStop("出战武魂已切换为未注册策略：" + meTick["soulID"]);
-                return;
-            }
             var inRoom:Boolean = zcIsInRoom();
 
             // 房间沿检测

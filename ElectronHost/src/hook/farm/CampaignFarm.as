@@ -68,6 +68,7 @@
         private var _zcRoomEnterAt:int = 0;
         private var _zcRoomExitAt:int = 0;
         private var _zcEvaluateAuto:Boolean = false;
+        private var _zcJChainAuto:Boolean = false;      // F1自动开启过J连段（结束时恢复原状态）
 
         // ===== F1 城池征战 =====
         private function toggleCampaign():void
@@ -83,18 +84,17 @@
                 zcCloseAttackPanel();
                 zcSetState(ZC_OFF);
                 if (_farm) _farm.reset();
+                JChainBridge.clear();
+                if (_zcJChainAuto && _jChain && _jChain.isEnabled) _jChain.toggleEnabled();
+                _zcJChainAuto = false;
                 _zcMsg = "已停止（可随时 F1 再开）";
                 logLine("[F1城池] 城池征战已停止（完成 " + _zcRounds + " 轮）");
                 hudUpdate();
                 return;
             }
-            // 与F3一致：未注册武魂拒绝启动，避免走通用战斗逻辑导致误操作
-            var gdCheck:* = def("data.GameData");
-            if (gdCheck && gdCheck["me"] && !DailyDungeonPlan.isSupported(int(gdCheck["me"]["soulID"])))
-            {
-                logLine("[F1城池] 出战武魂=" + int(gdCheck["me"]["soulID"]) + "，尚未注册战斗策略，结束城池征战流程");
-                return;
-            }
+            // F1运行期间自动开启J连段（2026-10-23 统一攻击）：战斗策略在技能空档期
+            // 虚拟按住J追打；F1结束时恢复用户原开关状态（我们开的才关）。
+            if (_jChain && !_jChain.isEnabled) { _jChain.toggleEnabled(); _zcJChainAuto = true; }
             zcInstallHooks();
             if (_dailyOn) dailyStop("切换到城池征战");
             _zcOn = true;
@@ -171,14 +171,6 @@
                 return;
             }
             var now:int = getTimer();
-            // 与F3一致：运行中若武魂切换为未注册，立即停止避免通用逻辑误操作
-            var gdTick:* = def("data.GameData");
-            var meTick:* = gdTick ? gdTick["me"] : null;
-            if (meTick && !DailyDungeonPlan.isSupported(int(meTick["soulID"])))
-            {
-                zcStop("出战武魂已切换为未注册策略：" + meTick["soulID"]);
-                return;
-            }
             var inRoom:Boolean = zcIsInRoom();
 
             // 房间进出沿检测（详细日志）
@@ -977,6 +969,9 @@
             zcCloseAttackPanel();
             zcSetState(ZC_OFF);
             if (_farm) _farm.reset();
+            JChainBridge.clear();
+            if (_zcJChainAuto && _jChain && _jChain.isEnabled) _jChain.toggleEnabled();
+            _zcJChainAuto = false;
             _zcMsg = "已停止：" + msg;
             logLine("[F1城池] 城池征战停止：" + msg);
             hudUpdate();

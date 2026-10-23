@@ -39,8 +39,7 @@ package
                 testSoulSelectionFix();
                 testDodgeFilter();
                 testJChainFilter();
-                testGuanYuIEnhance();
-                testSunCeIEnhance();
+                testBossJFill();
                 var settlement:DailySettlementFixture = new DailySettlementFixture();
                 addChild(settlement);
                 checks = checks.concat(settlement.run());
@@ -83,6 +82,16 @@ package
             }
             check(schedule.join(",") == "700003,710003,710003,710003,710003,730002,730002,730002",
                 "fresh daily schedule is exactly one plus four plus three");
+            // 2026-10-23 放开副本限制：神孙策4本跳过删除，仅保留182522黑名单
+            check(DailyDungeonPlan.isBlocked(182522),
+                "pass 182522 stays on the F3 blacklist");
+            check(!DailyDungeonPlan.isBlocked(280032) && !DailyDungeonPlan.isBlocked(290042)
+                && !DailyDungeonPlan.isBlocked(290092) && !DailyDungeonPlan.isBlocked(290142),
+                "the four former SunCe-skipped passes are no longer excluded");
+            check(DailyDungeonPlan.PASSES[DailyDungeonPlan.PASSES.length - 3] == 290042
+                && DailyDungeonPlan.PASSES[DailyDungeonPlan.PASSES.length - 2] == 290092
+                && DailyDungeonPlan.PASSES[DailyDungeonPlan.PASSES.length - 1] == 290142,
+                "the three passes sort last in the F3 fixed order");
         }
 
         private function testSoulStrategies():void
@@ -91,42 +100,52 @@ package
             var resolve:Function = function(name:String):* { return registry[name]; };
             var log:Function = function(message:String):void { logs.push(message); };
             check(SoulCombatRegistry.create(10501, resolve, log) is GuanYuCombat
-                && SoulCombatRegistry.create(10217, resolve, log) is SunCeCombat,
-                "shared registry resolves both souls for all farm hotkeys");
-            check(!SoulCombatRegistry.supports(99999) && DailyDungeonPlan.isSupported(10217),
-                "daily support comes from shared registry");
+                && SoulCombatRegistry.create(10217, resolve, log) is SunCeCombat
+                && SoulCombatRegistry.create(10001, resolve, log) is GuanYuCombat,
+                "registry maps SunCe to its variant and every other soul to the unified engine");
+            check(SoulCombatRegistry.supports(99999) && DailyDungeonPlan.isSupported(10217),
+                "soul restriction is lifted: every soul is supported");
             me.soulID = 10217;
             delete enemies[2];
             var sun:SunCeCombat = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);
-            check(count(73) == 1 && sun.holding, "SunCe casts I on first room tick without monsters");
-            sun.attackAndAdvance(2000, 710003);
+            check(count(73) == 0 && !sun.holding,
+                "SunCe never casts I in an empty room (target-gated like GuanYu)");
+            enemies[2] = new FixtureMonster(2, 10, 1001, 1000);
+            sun.attackAndAdvance(1100, 710003);
+            check(count(73) == 1 && sun.holding, "SunCe charges I once a target is on screen");
+            sun.attackAndAdvance(2100, 710003);
             check(count(73) == 1 && keys.state[73], "SunCe first cast stays held for charge");
             sun.suspend();
-            iSkill.coolTime = 0; me.mapID = 1002;
-            sun.attackAndAdvance(2100, 710003);
-            check(count(73) == 2, "SunCe immediately casts I after loading without target or 350ms wait");
-            sun.suspend(); iSkill.coolTime = 0; me.mapID = 1003;
-            sun.attackAndAdvance(2200, 710003);
-            sun.suspend(); iSkill.coolTime = 0; me.mapID = 1001;
-            sun.attackAndAdvance(2300, 710003);
-            sun.attackAndAdvance(2500, 710003);
+            iSkill.coolTime = 0; me.mapID = 1002; enemies[2].mapID = 1002;
+            sun.attackAndAdvance(2150, 710003);
+            check(count(73) == 2, "SunCe immediately re-casts I after loading a new room");
+            sun.suspend(); iSkill.coolTime = 0; me.mapID = 1003; enemies[2].mapID = 1003;
+            sun.attackAndAdvance(2550, 710003);
+            sun.suspend(); iSkill.coolTime = 0; me.mapID = 1001; enemies[2].mapID = 1001;
+            sun.attackAndAdvance(2950, 710003);
+            sun.attackAndAdvance(3300, 710003);
             check(!sun.holding && count(73) == 4,
                 "loading suspend preserves charge count: fourth cast uses quick hold");
 
             portals[1002] = {id:1002,x:1850,y:100};
-            iSkill.coolTime = 1000;   // 无限释放：getIState 读取前把整组 CD 清零，不再等 CD
-            sun.attackAndAdvance(3000, 710003, 1002);
+            iSkill.coolTime = 1000;   // 撤销无CD：I 组有残余 CD
+            sun.attackAndAdvance(3400, 710003, 1002);
             check(keys.state[68] && count(73) == 4,
-                "SunCe walks into the portal immediately because the I group CD is cleared");
+                "the server-opened portal is walked immediately without waiting for the I cooldown");
+            iSkill.coolTime = 0;
+            sun.attackAndAdvance(3700, 710003, 1002);
+            check(count(73) == 5, "a ready I still fires before the next portal-walk beat");
             sun.suspend();
 
             setup(1003); me.soulID = 10217; enemies[2].classID = 999;
             sun = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);
-            check(count(73) == 1 && count(76) == 0, "SunCe room-entry I precedes boss L");
+            check(count(73) == 1 && count(76) == 0,
+                "SunCe room-entry I fires while the J chain stays released");
             sun.attackAndAdvance(4100, 710003);
-            check(count(76) == 1 && count(85) == 0, "SunCe final-room boss gets L but never U");
+            check(count(76) == 0 && JChainBridge.holding,
+                "SunCe routes the I cooldown gap into virtual J hits on the prioritized boss");
             sun.reset();
 
             setup(); me.soulID = 10217; delete enemies[2];
@@ -139,22 +158,25 @@ package
             { return {quickKeys:{getValue:function(slot:int):Object { return iSkill; }}}; }};
             sun = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);
-            check(count(73) == 1 && sun.holding,
-                "cooling I still fires on room entry because the group CD is cleared");
+            check(count(73) == 0,
+                "cooling I waits on its natural cooldown instead of firing on room entry");
             sun.reset();
 
-            // 无限释放：I 组 CD 每拍清零；按键写入的 coolTime=2000 不再挡住下一发。
+            // 撤销无CD：I 组自然 CD 未结束不重按；CD 归零后才允许下一发。
             setup(); me.soulID = 10217;   // 保留怪物：常规释放分支需要有目标
             sun = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);
             check(count(73) == 1 && sun.holding, "SunCe casts I on first room tick");
-            sun.attackAndAdvance(4300, 710003);   // 蓄力松键后立即重按，不等 2000ms 冷却
-            check(count(73) == 2, "I group cooldown is cleared so recasting needs no CD wait");
+            sun.attackAndAdvance(4300, 710003);   // 按键写入的 coolTime=2000 仍然挡住重按
+            check(count(73) == 1, "I recast waits out the natural cooldown written by the press");
+            iSkill.coolTime = 0;
+            sun.attackAndAdvance(4400, 710003);
+            check(count(73) == 2, "I recasts as soon as its cooldown reaches zero");
             sun.reset();
 
             // 换房瞬间按键被游戏吞掉（state置位但技能不启动）：验证失败后立即松开重按，
-            // 不再空等整个蓄力时长。
-            setup(); me.soulID = 10217; delete enemies[2];
+            // 不再空等整个蓄力时长。（保留怪物：目标门控下空房不按I）
+            setup(); me.soulID = 10217;
             var originalDown:Function = keys.doKeyDown;
             var swallowNext:Boolean = true;
             keys.doKeyDown = function(key:int):void
@@ -190,6 +212,7 @@ package
         {
             presses = []; logs = []; enemies = {}; neutrals = {}; portals = {}; hidden = {};
             comboEnabled = false; shootList = [];
+            JChainBridge.clear();   // 防止用例之间虚拟按住状态残留
             me = new FixturePlayer(); me.mapID = map;
             iSkill = {id:1050102, castByKey:true, coolTime:0, consumeMP:0, consumeType:0, type:0};
             lSkill = {id:1050104, castByKey:true, coolTime:0, consumeMP:0, consumeType:0, type:0};
@@ -301,7 +324,8 @@ package
         private function testCombat():void
         {
             setup(); me.soulID = 10001; combat.attackAndAdvance(1000, 710003);
-            check(presses.length == 0, "other souls never execute GuanYu combat");
+            check(count(73) == 1 && count(76) == 0 && count(85) == 0,
+                "unregistered souls run the unified engine (I ready → press I)");
 
             setup(); combat.attackAndAdvance(1000, 710003);
             check(count(73) == 1 && count(76) == 0 && count(85) == 0, "I starts immediately even while the enemy is far away");
@@ -322,36 +346,52 @@ package
             setup(); enemies[2].classID = 999; combat.attackAndAdvance(1000, 710003);
             check(count(73) == 1 && count(76) == 0 && count(85) == 0, "ready I fires first even when a boss is selected");
             combat.attackAndAdvance(1400, 710003);
-            check(count(76) == 1 && count(73) == 1, "selected MonBossType one target casts L in the I cooldown gap");
-            combat.attackAndAdvance(1800, 710003);
-            check(count(85) == 0 && count(76) == 1, "selected boss never casts U after L");
+            check(count(76) == 0 && count(73) == 1 && count(85) == 0,
+                "the post-cast protection window keeps the J chain silent; U/L are gone");
             combat.attackAndAdvance(2200, 710003);
-            check(count(76) == 1 && count(85) == 0 && count(73) == 1, "boss L is not spammed while cooling down and U stays untouched");
-            lSkill.coolTime = 0; combat.attackAndAdvance(2600, 710003);
-            check(count(76) == 2, "L can be recast when ready while the boss remains selected");
-            uSkill.coolTime = 0; combat.attackAndAdvance(3000, 710003);
-            check(count(85) == 0, "U is never recast even when its cooldown is ready");
+            check(JChainBridge.holding && count(76) == 0 && count(85) == 0 && count(73) == 1,
+                "boss CD gap opens the virtual J hold; L and U no longer exist");
+            combat.attackAndAdvance(2300, 710003);
+            check(JChainBridge.holding && count(73) == 1,
+                "virtual J hold persists while the boss stays selected");
+            iSkill.coolTime = 0; combat.attackAndAdvance(2400, 710003);
+            check(count(73) == 2 && !JChainBridge.holding,
+                "recasting I releases the virtual J hold before pressing the skill key");
+            uSkill.coolTime = 0; combat.attackAndAdvance(3400, 710003);
+            check(count(85) == 0 && JChainBridge.holding, "U is never pressed even when ready; J hold resumes");
 
             setup(); enemies[2].classID = 999; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 1, "boss monster metadata also triggers L");
+            check(count(76) == 0 && JChainBridge.holding,
+                "boss metadata with I disabled goes straight to the virtual J hold (no L)");
             setup(); enemies[2].classID = 998; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 1, "MonBossType one boss with native monType two triggers L");
+            check(count(76) == 0 && JChainBridge.holding,
+                "MonBossType one boss with native monType two also rides the J hold");
 
             setup(); enemies[2].classID = 993; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 1, "MonBossType rather than render monType determines boss skill eligibility");
-            setup(1003); enemies[2].classID = 995; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 0 && count(85) == 0, "render boss type alone does not enable L or U");
-            setup(1003); enemies[2].classID = 994; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 0 && count(85) == 0, "MonBossType two elite target does not enable L or U");
+            check(count(76) == 0 && JChainBridge.holding,
+                "MonBossType one (993) selects the boss and keeps the J hold");
+            setup(1003); enemies[2].classID = 995; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
+            check(count(76) == 0 && count(85) == 0 && JChainBridge.holding,
+                "render boss type alone never casts removed skills; J hold serves the target");
+            setup(1003); enemies[2].classID = 994; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
+            check(count(76) == 0 && count(85) == 0 && JChainBridge.holding,
+                "MonBossType two elite rides the unified J hold without L/U");
             setup(); enemies[2].x = 180; enemies[3] = new FixtureMonster(3, 999, 1001, 1500);
             combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 0 && count(85) == 0, "an unselected boss elsewhere in the room does not enable L or U");
+            check(count(73) == 1 && count(76) == 0, "ready I still fires first in the far-boss room");
+            combat.attackAndAdvance(2200, 710003);
+            check(count(76) == 0 && JChainBridge.holding
+                && combat.status.indexOf("目标=3") >= 0,
+                "boss priority selects the far boss over the nearer trash for the J hold");
             setup(1003); delete enemies[2]; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0, "no selected target does not enable boss skills even in the final room");
             setup(); enemies[2].classID = 999;
             neutrals[4] = new FixtureMonster(4, 999, 1001, 200); neutrals[4].social = 0;
             combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 0 && count(85) == 0, "selecting a neutral blocker instead of the boss does not enable L or U");
+            combat.attackAndAdvance(2200, 710003);
+            check(count(76) == 0 && count(85) == 0 && JChainBridge.holding
+                && combat.status.indexOf("目标=2") >= 0,
+                "boss priority overrides a neutral blocker standing in front of the boss");
 
             setup(); portals[1002] = {id:1002, x:600, y:100};
             combat.attackAndAdvance(1000, 710003, 1002);
@@ -393,7 +433,8 @@ package
             setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-263855] = new FixtureMonster(-263855, 999, 1001, 1000);
             combat.attackAndAdvance(1000, 730002);
-            check(count(76) == 1, "other negative boss IDs still trigger the L buff");
+            check(count(76) == 0 && JChainBridge.holding,
+                "other negative boss IDs still prioritize into the J hold");
 
             setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-272228] = new FixtureMonster(-272228, 900, 1001, -100);
@@ -437,6 +478,129 @@ package
             check(!keys.state[73] && count(73) == 1, "death releases held keys without casting again");
         }
 
+        // —— F3 Boss优先 + 技能CD期虚拟按住J连段（JChainBridge）——
+        private function testBossJFill():void
+        {
+            setup();
+            var tlist:Array = [
+                {id:1, x:0, y:0, dist:10, neutral:false, monsterInfo:{bossType:0}},
+                {id:2, x:0, y:0, dist:5, neutral:false, monsterInfo:{bossType:0}},
+                {id:3, x:0, y:0, dist:50, neutral:false, monsterInfo:{bossType:1}},
+                {id:4, x:0, y:0, dist:1, neutral:true, monsterInfo:{bossType:1}}];
+            check(BattleTargets.nearestBoss(tlist) != null
+                && int(BattleTargets.nearestBoss(tlist).id) == 3,
+                "nearestBoss picks the nearest non-neutral MonBossType one target");
+            check(BattleTargets.nearestBoss([tlist[0], tlist[1]]) == null
+                && BattleTargets.nearestBoss([]) == null,
+                "nearestBoss returns null when no boss is present");
+
+            // 统一攻击引擎（2026-10-23）：Boss优先锁定；I空档期一律虚拟按住J追打
+            // （没有距离门槛）；甩技能前必须先释放；L/U已从引擎移除。
+            setup(); delete enemies[2];
+            enemies[3] = new FixtureMonster(3, 999, 1001, 1400);   // Boss(999→bossType=1)
+            iSkill.castByKey = false;                               // I不可用
+            combat.attackAndAdvance(1000, 710003);                  // I空档 → 立即J追打远端Boss
+            check(JChainBridge.holding && combat.status.indexOf("目标=3") >= 0,
+                "GuanYu opens the virtual J hold at once when I is unavailable, even across the room");
+            me.x = 200; combat.attackAndAdvance(1100, 710003);      // 追打持续（每拍重申）
+            check(JChainBridge.holding, "the J hold persists while chasing the boss");
+            me.x = 1000; lSkill.coolTime = 0;
+            combat.attackAndAdvance(2200, 710003);                  // 无L可甩 → 继续J追打
+            check(count(76) == 0 && JChainBridge.holding,
+                "the L skill is gone from the unified engine; J chasing continues");
+            me.x = 1300; iSkill.castByKey = true; iSkill.coolTime = 0;
+            combat.attackAndAdvance(2400, 710003);                  // I就绪 → 甩I并释放J
+            check(count(73) == 1 && !JChainBridge.holding,
+                "a ready I releases the virtual J hold before pressing the skill key");
+            me.x = 1320; iSkill.coolTime = 5000; iSkill.castByKey = false;
+            combat.attackAndAdvance(3800, 710003);                  // I又进CD → J恢复
+            check(JChainBridge.holding, "virtual J hold resumes while I cools down");
+            me.x = 1340; delete enemies[3];                          // Boss倒了 → 立即释放
+            combat.attackAndAdvance(3900, 710003);
+            check(!JChainBridge.holding, "virtual J hold releases once the boss is gone");
+            combat.reset();
+            check(!JChainBridge.holding, "GuanYu reset clears the virtual J hold");
+
+            // 统一口径（2026-10-23）：任意锁定目标在I空档期都追打（不再仅限Boss）
+            setup();                                               // enemies[2] classID=10 普通怪
+            iSkill.castByKey = false; lSkill.coolTime = 5000;
+            combat.attackAndAdvance(1000, 710003);
+            check(JChainBridge.holding,
+                "trash targets also ride the virtual J hold once I is unavailable");
+
+            // 空房进图不甩I（2026-10-23 用户反馈"进图后自动释放I技能"）：
+            // I 释放要求屏内有目标，空房直接走门/等待，不把领域丢在空房间里
+            setup(); delete enemies[2]; iSkill.coolTime = 0;
+            combat.attackAndAdvance(1000, 710003);
+            check(count(73) == 0, "empty room entry never auto-casts I");
+            combat.attackAndAdvance(2000, 710003);
+            check(count(73) == 0, "standing around an empty room keeps I uncast");
+            combat.reset();
+
+            // 整屏飞行陷阱逃逸（2026-10-23 用户口径）：只躲"在飞(speedX/speedY≠0)
+            // 且判定带跨度≥0.8屏宽(768px)/高(432px)"的敌方击倒弹；原地落点/静态
+            // 陷阱、小型弹一律不躲；站桩挪位整套已删除。
+            // A. 原地大范围击倒场（不飞）→ 不躲
+            setup(); delete enemies[2]; iSkill.castByKey = false;
+            shootList.push({id:41, shootid:1, sendPlayerID:99, hurtAction:12,
+                lifecycle:2000, showTime:0, rangeX:900, rangeY:60, rangeR:0,
+                dir:1, speedX:0, speedY:0, x:100, y:100, social:2});
+            combat.attackAndAdvance(1000, 710003);
+            check(combat.status.indexOf("躲避陷阱") < 0 && !keys.state[65] && !keys.state[68],
+                "a static (non-flying) knockdown field is never dodged");
+            // B. 在飞但判定带太小 → 不躲
+            shootList.push({id:42, shootid:1, sendPlayerID:99, hurtAction:8,
+                lifecycle:2000, showTime:0, rangeX:80, rangeY:60, rangeR:0,
+                dir:1, speedX:5, speedY:0, x:90, y:100, social:2});
+            combat.attackAndAdvance(1100, 710003);
+            check(combat.status.indexOf("躲避陷阱") < 0,
+                "a small flying bullet below the 0.8-screen span is never dodged");
+            // C. 在飞且整屏跨度 → 躲（向最近的可走边逃逸）
+            shootList.push({id:51, shootid:1, sendPlayerID:99, hurtAction:8,
+                lifecycle:2000, showTime:0, rangeX:900, rangeY:60, rangeR:0,
+                dir:1, speedX:5, speedY:0, x:90, y:100, social:2});
+            combat.attackAndAdvance(1200, 710003);
+            check(combat.status == "躲避陷阱/飞行道具"
+                && (keys.state[65] || keys.state[68] || keys.state[87] || keys.state[83]),
+                "a full-screen flying knockdown band triggers the escape walk");
+            // D. 逃逸超时 → 放弃名单+冷却，状态恢复干净（mock里人物不会真移动）
+            combat.attackAndAdvance(2800, 710003);
+            check(logs.join("\n").indexOf("逃逸超时放弃") >= 0
+                && combat.status.indexOf("躲避陷阱") < 0,
+                "an unescapable trap is put on the give-up list after the timeout");
+
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var log:Function = function(message:String):void { logs.push(message); };
+
+            // 神孙策：I整组不可用 → I空档期对锁定Boss虚拟按住J追打
+            setup(); me.soulID = 10217;
+            iSkill.coolTime = 5000;   // I组残余CD（自然CD口径）
+            registry["control.player.me.SkillMeActControl"] = {getInstance:function():Object
+            { return {KeepDelayBuffKeyCode:0, getSkillArrByKeyCode:function(key:int, ignored:Boolean):Array { return []; }}; }};
+            registry["control.QuickKeyControl"] = {getInstance:function():Object
+            { return {quickKeys:{getValue:function(slot:int):Object { return null; }}}; }};
+            enemies[3] = new FixtureMonster(3, 999, 1001, 1400); // Boss
+            var sun:SunCeCombat = new SunCeCombat(resolve, log);
+            sun.attackAndAdvance(1000, 710003);
+            check(JChainBridge.holding,
+                "SunCe opens the virtual J hold during the CD kiting phase against the boss");
+            sun.reset();
+            check(!JChainBridge.holding, "SunCe reset clears the virtual J hold");
+
+            // 神孙策：Boss优先——小怪更近也锁Boss；进房I后CD期J追打远端Boss
+            setup(1003); me.soulID = 10217; enemies[2].x = 180;
+            enemies[3] = new FixtureMonster(3, 999, 1003, 1400);   // Boss
+            sun = new SunCeCombat(resolve, log);
+            sun.attackAndAdvance(1000, 710003);                    // 进房I（蓄力）
+            check(count(73) == 1 && count(76) == 0,
+                "SunCe room-entry I fires before boss handling");
+            sun.attackAndAdvance(4100, 710003);                    // 蓄力结束 → I组CD → J追打Boss
+            check(count(76) == 0 && JChainBridge.holding
+                && sun.status.indexOf("追打目标=3") >= 0,
+                "SunCe boss priority routes the J hits to the far boss instead of trash");
+            sun.reset();
+        }
+
         private function enableCombo():void
         {
             comboEnabled = true;
@@ -477,11 +641,11 @@ package
                 "the native follow-up window is never opened because U is never pressed");
 
             setup(); enableCombo(); enemies[2].HP = 60;
-            iSkill.castByKey = false;                // 先让出节奏给Boss技（I组CD已清零，改用禁用按键静默I）
-            combat.attackAndAdvance(1000,710003); // L
+            iSkill.castByKey = false;                // 静默I，验证U/L已从引擎移除
+            combat.attackAndAdvance(1000,710003); // I不可用 → J追打
             combat.attackAndAdvance(1400,710003); // 不按U
-            check(count(85) == 0 && count(76) == 1 && count(73) == 0,
-                "high-HP boss casts only L while I stays silent; U is skipped");
+            check(count(85) == 0 && count(76) == 0 && count(73) == 0 && JChainBridge.holding,
+                "with I silent the unified engine only J-fills; U and L are gone");
             iSkill.castByKey = true; iSkill.type = 4; iSkill.hitDelay = 10000;
             combat.attackAndAdvance(1800,710003); // I长按
             check(count(73) == 1 && keys.state[73], "persistent I starts and holds after boss L");
@@ -511,7 +675,8 @@ package
             setup(); enableCombo(); enemies[2].HP = 20; me.soulID = 10001;
             game.g_KeyNextSkill[0] = [1050101,new Date().time];
             combat.attackAndAdvance(1000,710003);
-            check(presses.length == 0, "the entire execution strategy remains exclusive to soul 10501");
+            check(count(73) == 1 && count(85) == 0,
+                "unregistered souls run the unified engine: I fires at the boss, U stays untouched");
         }
 
         private function testSoulSelectionFix():void
@@ -573,69 +738,22 @@ package
             check(keys.state[68] && combat.status != "躲避陷阱/飞行道具",
                 "a non-knockdown projectile overlapping the player does not trigger dodging");
 
+            // 2026-10-23 口径：只有"在飞且判定带≥0.8屏"的敌方击倒弹才躲
             setup(); delete enemies[2]; iSkill.castByKey = false;
             portals[1002] = {id:1002, x:600, y:100};
             shootList.push({id:7002, lifecycle:600, showTime:0, sendPlayerID:2, social:2,
                 rangeX:80, rangeY:60, rangeR:0, x:90, y:100, dir:1, speedX:0, speedY:0, hurtAction:8});
             combat.attackAndAdvance(1000, 710003, 1002);
+            check(combat.status != "躲避陷阱/飞行道具" && keys.state[68],
+                "a small static knockdown field no longer triggers dodging under the full-screen rule");
+
+            setup(); delete enemies[2]; iSkill.castByKey = false;
+            portals[1002] = {id:1002, x:600, y:100};
+            shootList.push({id:7003, lifecycle:600, showTime:0, sendPlayerID:2, social:2,
+                rangeX:900, rangeY:60, rangeR:0, x:90, y:100, dir:1, speedX:4, speedY:0, hurtAction:8});
+            combat.attackAndAdvance(1000, 710003, 1002);
             check(combat.status == "躲避陷阱/飞行道具",
-                "a knockdown projectile overlapping the player still triggers dodging");
-        }
-
-        private function testGuanYuIEnhance():void
-        {
-            // 常驻增强（不依赖F3）：I本体保留CD，只清技能链后续段，每图dump一次链路配置。
-            setup(); me.soulID = 10501;
-            var resolve:Function = function(name:String):* { return registry[name]; };
-            var log:Function = function(message:String):void { logs.push(message); };
-            iSkill.coolTime = 5000;
-            iSkill.nextSkill = [10501999];
-            var pulse:Object = {id:10501999, castByKey:false, coolTime:3000, consumeMP:0,
-                consumeType:0, type:0, nextSkill:[], nextSkillCtrl:[], nextSkillCtrlTime:2000};
-            game.g_skillList.getSkill = function(id:int):*
-            { return id == 1050102 ? iSkill : id == 10501999 ? pulse : id == 1050104
-                ? lSkill : id == 1050101 ? uSkill : id == 10501011 ? uFollow : null; };
-            var wu:GuanYuIEnhance = new GuanYuIEnhance(resolve, log);
-            wu.tick(100);
-            check(iSkill.coolTime == 5000 && pulse.coolTime == 0,
-                "always-on enhance keeps the I skill CD but clears its chain segments");
-            var text:String = logs.join("\n");
-            check(text.indexOf("进图增强生效") >= 0, "enhance logs its map activation");
-            check(text.split("[无双关羽I配置]").length - 1 == 2, "chain config is dumped once per chain skill per map");
-            iSkill.coolTime = 1500; pulse.coolTime = 800; wu.tick(400);
-            check(iSkill.coolTime == 1500 && pulse.coolTime == 0
-                && logs.join("\n").split("[无双关羽I配置]").length - 1 == 2,
-                "repeated ticks keep clearing chain CD without touching the I skill");
-            // 换图后重新dump一次
-            me.mapID = 1002; wu.tick(700);
-            check(logs.join("\n").split("[无双关羽I配置]").length - 1 == 4,
-                "map change dumps the chain config again");
-            // 非10501武魂/死亡状态完全不生效
-            pulse.coolTime = 4000; me.soulID = 10001;
-            wu.tick(900);
-            check(pulse.coolTime == 4000, "enhance never touches other souls");
-            me.soulID = 10501; me.HP = 0;
-            wu.tick(1100);
-            check(pulse.coolTime == 4000, "enhance is silent while dead");
-        }
-
-        private function testSunCeIEnhance():void
-        {
-            // 常驻增强（不依赖F3）：神孙策进图即清I组CD。
-            setup(); me.soulID = 10217;
-            var resolve:Function = function(name:String):* { return registry[name]; };
-            var log:Function = function(message:String):void { logs.push(message); };
-            iSkill.coolTime = 3000;
-            var sc:SunCeIEnhance = new SunCeIEnhance(resolve, log);
-            sc.tick(100);
-            check(iSkill.coolTime == 0, "always-on enhance clears the SunCe I group CD without F3");
-            check(logs.join("\n").indexOf("神孙策I] 进图增强生效") >= 0, "SunCe enhance logs its map activation");
-            iSkill.coolTime = 4000; me.soulID = 10501;
-            sc.tick(400);
-            check(iSkill.coolTime == 4000, "SunCe enhance never touches other souls");
-            me.soulID = 10217; me.HP = 0;
-            sc.tick(700);
-            check(iSkill.coolTime == 4000, "SunCe enhance is silent while dead");
+                "a full-screen flying knockdown band still triggers dodging");
         }
 
         private function testJChainFilter():void
@@ -992,6 +1110,34 @@ package
                 && skills[7804].coolTime == 250 && skills[7804].attackActions[0] == 99
                 && skills[7804].attackMoveLens[0][0] == 80,
                 "toggle-off restores timers, dressed action and attack move");
+
+            // 27. 虚拟按住（F1-F4战斗策略经JChainBridge驱动）：无物理按键也能连发、
+            //     释放后立即静默、关总开关一并清状态；静态桥与filter双向同步
+            reset();
+            filter.setVirtualHold(true);
+            filter.tick(24040);
+            check(downs.length == 1 && downs[0] == 74,
+                "virtual hold fires the chain without any physical key press");
+            filter.tick(24200);
+            check(downs.length == 2, "virtual hold keeps the rapid cadence");
+            filter.setVirtualHold(false);
+            filter.tick(24300);
+            check(downs.length == 2 && !filter.virtualHolding,
+                "releasing the virtual hold stops firing immediately");
+            filter.setVirtualHold(true);
+            filter.toggleEnabled();                       // 关总开关（Ctrl+F1）
+            check(!filter.virtualHolding, "toggling the assist off clears the virtual hold");
+            filter.tick(24400);
+            check(downs.length == 2, "toggle-off also silences the virtual hold");
+            filter.toggleEnabled();                       // 重开
+            JChainBridge.filter = filter;
+            JChainBridge.hold(true);
+            check(filter.virtualHolding && JChainBridge.holding,
+                "the static bridge forwards hold state into the filter");
+            JChainBridge.clear();
+            check(!filter.virtualHolding && !JChainBridge.holding,
+                "bridge clear releases both the bridge and the filter");
+            JChainBridge.filter = null;
         }
     }
 }

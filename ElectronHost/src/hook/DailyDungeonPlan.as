@@ -4,14 +4,14 @@
     // F3 鏀寔澶氬姝﹂瓊鍒嗘敮锛?
     //   10501 鏃犲弻鍏崇窘 - 鍘熸湁鍒嗘敮锛孖 鍐峰嵈鍗崇画鏀?+ L/U 浜屾鏂╂潃
     //   10217 绁炲瓩绛?  - 鏂板鍒嗘敮锛孖 鍓嶄笁娆¤搫鍔?3 绉掞紝钃濋噺涓嶈冻鐢?J 绉敀锛?
-    //                    璺宠繃 280032 鍓湰銆?
+    //           BLOCKED_PASSES=[182522] never entered (2026-10-23: all other pass skips lifted).
     public final class DailyDungeonPlan
     {
         public static const SOUL:int = 10501;                       // 鏃у父閲忥紝鍚戝悗鍏煎
         public static const SOUL_GUANYU:int = 10501;                // 鏃犲弻鍏崇窘
         public static const SOUL_SUNCE:int = 10217;                 // 绁炲瓩绛?
         public static const PASSES:Array = [700003, 710003, 730002, 181082, 280032, 290042, 290092, 290142];
-        public static const SUNCE_SKIPPED_PASSES:Array = [280032];  // 绁炲瓩绛栧垎鏀烦杩囩殑鍓湰
+        public static const BLOCKED_PASSES:Array = [182522];   // F3 blacklist (2026-10-23): the only kept pass restriction
 
         public static function limit(passId:int):int
         {
@@ -52,10 +52,10 @@
             return soulID == SOUL_GUANYU;
         }
 
-        // 璇ュ壇鏈槸鍚﹁褰撳墠鍒嗘敮璺宠繃
-        public static function isSkippedFor(soulID:int, passId:int):Boolean
+        // Pass blacklist: F3 never enters a blocked pass (2026-10-23).
+        public static function isBlocked(passId:int):Boolean
         {
-            return isSunCe(soulID) && SUNCE_SKIPPED_PASSES.indexOf(passId) >= 0;
+            return BLOCKED_PASSES.indexOf(passId) >= 0;
         }
 
         public static function jobs(model:*, activities:Array):Array
