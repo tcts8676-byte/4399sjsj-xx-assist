@@ -476,6 +476,9 @@
         {
             _heldKeys = {}; _demoFocused = false; _demoHeld = {};
             _demoEvents = []; _demoSegment++;
+            // 失焦后 KEY_UP 不再派发：清掉 J 连段的物理按住记录，否则重新聚焦后会
+            // 误判玩家仍按住 J 而无限连发（虚拟按住不受影响，挂机照跑）。
+            if (_jChain) _jChain.clearPhysical();
         }
 
         private function dailyInstance(name:String):*

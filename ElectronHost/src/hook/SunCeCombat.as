@@ -6,6 +6,9 @@ package
     //   * I 空档期（CD中/蓝量不足）→ 虚拟按住 J 连段，追着锁定目标高频追打；
     //   * 只躲"在飞且判定带≥0.8屏"的整屏飞行陷阱（FlyingTrapDodge）；
     //   * 传送门：服务器推开的门或无目标时直接走，不等 I CD（2026-10-23）。
+    // Boss 应对（2026-10-24）：选中目标是 Boss 时补放 L（所有武魂，I 优先）；同时按
+    //   服务器 Boss 出手信号预判地面危险区并提前走出命中框（BossDodge）——真免伤。
+    //   L 施放不计入 I 累计次数（"前3次蓄力"只针对 I），故单独走 castL。
     //
     // I 技能特性：全屏伤害（只需同屏命中，无需贴近或朝向）；前 3 次释放需按住
     // I 键蓄力 3 秒，之后瞬发；消耗 curCMP 蓝量，蓝量不足自动改用 J 积攒。
@@ -35,7 +38,9 @@ package
         private var _iCastCount:int = 0;     // I 技能累计释放次数（决定是否需要蓄力）
         private var _cdLogAt:int = -10000;
         private var _skillCastAt:int = -10000;   // 上次按I的时间（J追打保护窗起点）
+        private var _noTargetAt:int = -10000;    // 上次"无目标"诊断日志时间（限频）
         private var _trap:FlyingTrapDodge;      // 整屏飞行陷阱逃逸（判定+状态共用）
+        private var _bossDodge:BossDodge;       // Boss 地面危险区逃逸（判定+状态共用）
         private var _verifySkill:* = null;    // 刚按下的技能，短窗口内确认是否真正启动
         private var _verifyCharge:Boolean = false; // 该次按下是否按蓄力计数（被吞要回退）
         private var _verifyFail:int = 0;      // 连续未生效次数（保险栓计数）
@@ -45,6 +50,7 @@ package
         {
             _resolve = resolve; _log = log;
             _trap = new FlyingTrapDodge(resolve, log);
+            _bossDodge = new BossDodge(resolve, log);
         }
 
         public function reset():void
@@ -53,8 +59,10 @@ package
             _map = -1; _passId = 0;
             _iCastCount = 0;
             _skillCastAt = -10000;
+            _noTargetAt = -10000;
             _verifySkill = null; _verifyCharge = false; _verifyFail = 0;
             _trap.reset();
+            _bossDodge.reset();
             JChainBridge.clear();
             status = "已停止按键";
         }
@@ -67,6 +75,7 @@ package
             release(); move(0, 0);
             JChainBridge.clear();
             _trap.suspend();
+            _bossDodge.suspend();
         }
 
         public function attackAndAdvance(now:int, passId:int, serverPortal:int = -1):void
@@ -127,6 +136,8 @@ package
             if (_held > 0) { move(0, 0); show("保持技能按键 key=" + _held, now); return; }
 
             var iKey:int = int(kc["gAttack_2Code"]) > 0 ? int(kc["gAttack_2Code"]) : 73;
+            // L（默认 keyCode 76 = gAttack_4Code）：Boss 应对专用（2026-10-24，所有武魂）。
+            var lKey:int = int(kc["gAttack_4Code"]) > 0 ? int(kc["gAttack_4Code"]) : 76;
             var iState:Object = getIState(control, gd, iKey);
             var iSkill:* = iState.skill;
             var iReady:Boolean = iSkill != null && isFinite(Number(iState.cd)) && Number(iState.cd) <= 0;
@@ -147,12 +158,13 @@ package
             if (bossTarget) target = bossTarget;
             var portal:Object = visiblePortal(me, passId, serverPortal);
 
-            // 走位前先闪避：整屏飞行陷阱逃逸优先于甩I/传送门/追目标。
-            var d:Object = _trap.escapeTarget(now, me);
+            // 走位前先闪避：整屏飞行陷阱 / Boss 地面危险区逃逸优先于甩I、传送门、追目标。
+            var boss:Object = _bossDodge.escapeTarget(now, me);
+            var d:Object = boss != null ? boss : _trap.escapeTarget(now, me);
             if (d)
             {
                 moveToPortal(me, d);
-                show("躲避陷阱/飞行道具", now);
+                show(boss != null ? "规避Boss攻击" : "躲避陷阱/飞行道具", now);
                 return;
             }
 
@@ -163,6 +175,22 @@ package
                 faceTarget(me, target);
                 castI(iKey, iSkill, now);
                 return;
+            }
+
+            // [1b Boss补L] 选中目标是真Boss时补放 L（2026-10-24，所有武魂）：I 优先，
+            // L 只在 I 不可用时补。同样受保护窗约束（J_CAST_SUPPRESS_MS）——刚按完技能的
+            // 900ms 内再按别的技能键会 killSkillAct 顶掉技能动作；按住期间已由上方
+            // "蓄力期间不动/不走门"分支挡住，这里只需补上保护窗判定。
+            if (bossTarget && now - _skillCastAt >= J_CAST_SUPPRESS_MS)
+            {
+                var lSkill:* = DailyCombatRules.readySkillByCode(control, gd, me, lKey);
+                if (lSkill)
+                {
+                    move(0, 0);
+                    faceTarget(me, bossTarget);
+                    castL(lKey, lSkill, now);
+                    return;
+                }
             }
 
             // [2 传送门] 服务器推开的门或无目标时直接走，不等 I CD（2026-10-23 用户口径）。
@@ -177,18 +205,26 @@ package
             if (!target)
             {
                 move(0, 0);
-                show("等待怪物或下一关传送门", now);
+                noTargetDiag(now, me, "等待怪物或下一关传送门");
                 return;
             }
 
             // [3 I空档期] 追着锁定目标用J：虚拟按住J连段高频连击（60-140ms/刀），
             // 含"CD中"与"蓝量不足"两种空档（都用J积攒/补刀）；出手保护窗(900ms)内
             // 不按，避免连发按键顶掉刚放的技能/蓄力。
-            var jFill:Boolean = _held == 0 && !iCastNow
+            // 距离门槛（2026-10-24 用户点破根因）：KeyMoveMeControl.key4DirectionMovePlayer
+            // 在 curSkillID!=0 时只有 checkdRunFrame()（动画尾部）才放行移动，否则 return
+            // 吞掉按键。J 连段让 curSkillID 几乎永远非 0 → 角色原地只普工走不动。
+            // 所以出攻击半径先松开J赶路，进入半径内才连打。
+            var jR:Number = jAttackRange();
+            var inMelee:Boolean = Number(target.dist) <= jR + 30;
+            var jFill:Boolean = _held == 0 && !iCastNow && inMelee
                 && now - _skillCastAt >= J_CAST_SUPPRESS_MS;
             JChainBridge.hold(jFill);
             approach(me, target);
-            show("追打目标=" + target.id + (jFill ? " J连段中" : " 出手保护")
+            show("追打目标=" + target.id + (jFill ? " J连段中"
+                : (inMelee ? " 出手保护" : " 赶路中(J已松开)"))
+                + " 距离=" + Number(target.dist).toFixed(0) + "/半径=" + jR.toFixed(0)
                 + " CD(ms)=" + iState.cd + " I累计=" + _iCastCount, now);
         }
 
@@ -221,6 +257,72 @@ package
                 + " hold=" + hold + " 累计I=" + _iCastCount
                 + " " + (charge ? "蓄力" + hold + "ms" : "瞬发") + " map=" + _map);
             show(charge ? "释放I(蓄力3s) 第" + _iCastCount + "次" : "释放I(瞬发) 第" + _iCastCount + "次", now);
+        }
+
+        // L 施放（2026-10-24 Boss 应对）：与 castI 分开——不计入 _iCastCount（那决定
+        // "前3次I蓄力"），也不走蓄力验证；只借用同一套按住/松手状态机与 J 保护窗。
+        private function castL(lKey:int, lSkill:*, now:int):void
+        {
+            var kc:* = _resolve("control.KeyControl");
+            if (!kc) return;
+            var hold:int = DailyCombatRules.holdTime(lSkill);
+            _attemptAt = now;
+            _pressedAt = now;
+            _skillCastAt = now;   // J追打保护窗从出手时刻起算
+            _held = lKey;
+            _releaseAt = hold < 0 ? 0 : now + hold;
+            kc["doKeyDown"](lKey);
+            _verifySkill = lSkill; _verifyCharge = false;  // 下一拍确认按键是否生效
+            _log("[神孙策按键] key=" + lKey + " skill=" + lSkill["id"] + " cool=" + lSkill["coolTime"]
+                + " hold=" + hold + " map=" + _map);
+            show("Boss补放L 技能=" + lSkill["id"], now);
+        }
+
+        // 限频诊断（2026-10-24）：状态卡在"等待怪物"时把阵营表与排除原因打出来，
+        // 否则只能看到"没目标"却看不到为什么没目标（用户实测：站着原地不动）。
+        // 每 3 秒最多一条。
+        private function noTargetDiag(now:int, me:*, status:String):void
+        {
+            if (now - _noTargetAt >= 3000)
+            {
+                _noTargetAt = now;
+                _log("[目标诊断] pass=" + _passId + " map=" + _map + " " + BattleTargets.noTargetReason(_resolve, me));
+            }
+            show(status, now);
+        }
+
+        // J 普工的攻击半径（rangeR 与 rangeX 取大者），读不到时兜底 2000（退回旧的
+        // 无门槛行为）。根因同 GuanYuCombat：curSkillID!=0 时只有动画尾部才放行移动。
+        private function jAttackRange():Number
+        {
+            var r:Number = 0;
+            try
+            {
+                var kc:* = _resolve("control.KeyControl");
+                var code:int = int(kc["gAttack_Code"]);
+                if (code > 0)
+                {
+                    var sc:* = _resolve("control.player.me.SkillMeActControl");
+                    var inst:* = sc ? sc["getInstance"]() : null;
+                    if (inst)
+                    {
+                        var arr:* = inst["getSkillArrByKeyCode"](code, false);
+                        if (arr && int(arr.length) > 0)
+                        {
+                            var gd:* = _resolve("data.GameData");
+                            var sd:* = gd && gd["g_skillAll"] ? gd["g_skillAll"]["getSkill"](int(arr[0])) : null;
+                            if (sd)
+                            {
+                                r = Number(sd["rangeR"]);
+                                var rx:Number = "rangeX" in sd ? Number(sd["rangeX"]) : 0;
+                                if (rx > r) r = rx;
+                            }
+                        }
+                    }
+                }
+            }
+            catch (ignored:Error) { r = 0; }
+            return r > 0 ? r : 2000;
         }
 
         // 靠近到普攻射程内；只对齐 Y 后水平推进。

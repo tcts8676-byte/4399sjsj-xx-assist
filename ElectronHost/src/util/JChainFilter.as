@@ -92,7 +92,7 @@ package
         private static const MAX_GAP:int = 140;        // 节拍上限(帧率骤降时的安全余量)
         private static const MIN_GAP:int = 60;         // 节拍下限(ms)
         private static const MAX_OWED:int = 2;         // 欠按下上限
-        private static const HITSTOP_MAX:int = 1500;   // 自身顿帧清到<=1500ms。远程子弹的顿帧来自
+        private static const HITSTOP_MAX:int = 3000;   // 自身顿帧清到<=1500ms。远程子弹的顿帧来自
                                                        // 子弹数据（SkillActBullet:306-320 把子弹hitStop
                                                        // 写进 m_sender.pauseTime，scrub 清不到子弹数据），
                                                        // >300 会卡住施放、露出后摇 → 提到1500；
@@ -249,6 +249,14 @@ package
             delete _phys[key];
         }
 
+        // 窗口失焦时清掉全部物理按住状态：Flash 不会为失焦期间松开的键派发 KEY_UP，
+        // _phys 会残留 → 重新聚焦后连击会误以为玩家仍按住而无限连发。
+        // 只清物理记录，虚拟按住（_virt）由挂机脚本自己管理，不受影响。
+        public function clearPhysical():void
+        {
+            _phys = {};
+        }
+
         // 虚拟按住（F3战斗策略驱动，经 JChainBridge）：开启期间等同玩家物理按住攻击键。
         // 不写 _phys，物理按键状态完全不受影响；连击节奏/清CD/节拍走物理按住同一条路。
         // 战斗策略甩技能/走门/停止前必须先关掉——连发的J按键会 killSkillAct 顶掉技能动作。
@@ -308,7 +316,8 @@ package
                 _owed = 0;                 // 意图过期：彻底静默
                 return;
             }
-            if (!contextAllows()) return;
+            // 虚拟按住（挂机脚本驱动）不要求窗口激活，物理按住仍要求——见 contextAllows。
+            if (!contextAllows(_virt)) return;
             var gd:* = null;
             try { gd = _resolve("data.GameData"); } catch (eGd:Error) { gd = null; }
             var me:* = null;
@@ -391,6 +400,13 @@ package
             var ids:Array = [];
             var cur:int = 0;
             try { cur = int(me["curSkillID"]); } catch (eCur:Error) { cur = 0; }
+            // 2026-10-24 诊断：跟踪第4段回环时的 curSkillID 和 pauseTime
+            if (cur > 0 && _pressKeep >= 4 && _log != null)
+            {
+                var pt2:Number = 0;
+                try { pt2 = Number(me["pauseTime"]); } catch (ePt3:Error) {}
+                _log("[J连段诊断] 第4段期间 curSkillID=" + cur + " pauseTime=" + pt2);
+            }
             if (cur > 0) ids.push(cur);
             var box:* = null;
             var arr:* = null;
@@ -541,7 +557,7 @@ package
                                             }
                                         }
                                         var ax:int = 0;
-                                        while (ax < 3 && ax < (one as Array).length)
+                                        while (ax < (one as Array).length)
                                         {
                                             (one as Array)[ax] = 0;
                                             ax++;
@@ -569,6 +585,7 @@ package
             if (pt > 0 && pt <= HITSTOP_MAX)
             {
                 try { me["pauseTime"] = 0; } catch (ePt2:Error) {}
+                if (_log != null && pt >= 200) _log("[J连段诊断] 清pauseTime=" + pt + "ms");
             }
         }
 
@@ -663,13 +680,20 @@ package
                     if (hsk == null) continue;
                     var acts:* = hsk["attackActions"];
                     if (acts == null || !(acts is Array) || (acts as Array).length < 1) continue;
-                    if (int((acts as Array)[0]) == _lightAct) continue;   // 已换过
+                    // 2026-10-24 修复：原来只检查第一个元素是否已换装，但游戏可能在
+                    // 两个 tick 之间重建技能数据，导致第一个元素是轻击但后续元素仍是
+                    // 原重击动作。改为始终换装，确保所有元素都是轻击动作。
                     var newArr:Array = [];
                     var k:int = 0;
                     while (k < (acts as Array).length)
                     {
                         newArr.push(_lightAct);
                         k++;
+                    }
+                    // 2026-10-24 诊断：检查换装前后的 attackActions
+                    if (_log != null && n == 130701054)
+                    {
+                        _log("[J连段诊断] 重击段换装 skill=" + n + " 原=" + acts[0] + " 新=" + _lightAct);
                     }
                     // 【还原记忆·动作】换装前存原数组拷贝，关闭开关时写回
                     if (_origActs[n] == undefined) _origActs[n] = (acts as Array).slice();
@@ -716,8 +740,16 @@ package
             return ok;
         }
 
-        // 与游戏物理按键相同的前置条件：窗口激活 / 非大厅 / 聊天未输入。
-        private function contextAllows():Boolean
+        // 与游戏物理按键相同的前置条件：非大厅 / 聊天未输入；"窗口激活"仅对物理按住生效。
+        //
+        // 2026-10-24 用户实测：窗口挂后台（未选中）时 J 不再连击。根因是这里读的
+        // staticCFG.isStageActivate——它只由窗口焦点驱动（StateGamePlay.onStageFoucsInActive
+        // 置 false / onStageFocusActive 置 true），并非游戏按键闸门：KeyControl.doKeyDown 与
+        // SkillMeActControl.keyDownToCastSkill 都不查它（只查 isHideScene/新手引导/hasMiss 等）。
+        // 挂机脚本经 JChainBridge 明确要求连击，窗口焦点不该改变它的行为 → 虚拟按住放宽。
+        // 物理按住保留该门：窗口失焦后玩家其实早已松手，而 Flash 不会为失焦期间松开的键
+        // 派发 KEY_UP，_phys 可能残留，这扇门兜住"无限连发"。
+        private function contextAllows(allowInBg:Boolean):Boolean
         {
             var cfg:* = null;
             var chat:* = null;
@@ -726,12 +758,10 @@ package
             try { chat = _resolve("control.ui.ChatControl"); } catch (eChat:Error) { chat = null; }
             if (cfg != null)
             {
-                try
-                {
-                    if (!Boolean(cfg["isStageActivate"])) ok = false;
-                    else if (Boolean(cfg["isCommonArea"]())) ok = false;
-                }
-                catch (eGate:Error) {}
+                var active:Boolean = true;
+                try { active = Boolean(cfg["isStageActivate"]); } catch (eA:Error) {}
+                if (!active && !allowInBg) ok = false;
+                else if (Boolean(cfg["isCommonArea"]())) ok = false;
             }
             if (ok && chat != null)
             {

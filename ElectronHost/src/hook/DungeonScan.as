@@ -34,6 +34,7 @@ package
             if (!model || !dateControl) throw new Error("活动列表或开放日期模块未就绪");
             var result:Array = [], seen:Object = {};
             var list:* = model["getTeamListByType"](4);
+            var rows:int = 0, openRows:int = 0, dateClosed:int = 0, hiddenRows:int = 0;
             for (var i:int = 0; list && i < int(list.length); i++)
             {
                 var ad:* = list[i];
@@ -41,6 +42,12 @@ package
                 var id:int = int(ad["id"]);
                 var passId:int = int(ad["passId"]) > 0 ? int(ad["passId"]) : id;
                 var open:Boolean = visibleActivity(ad, dateControl, hiddenMap);
+                rows++;
+                // 诊断（2026-10-24）：区分"今日未开放"与"原生列表隐藏"，否则 99 行全是
+                // 可见=false 时看不出到底哪一类占多数。只对不可见的行再查一次日期。
+                if (open) openRows++;
+                else if (dateOpen(ad, dateControl)) hiddenRows++;
+                else dateClosed++;
                 if (log != null) log("[F3活动扫描] 行=" + (i + 1) + " entry=" + id + " pass=" + passId
                     + " 可见=" + open + " 名称=" + ad["title"] + " " + ad["passName"]);
                 if (!open || seen["id" + id] || seen["pass" + passId]) continue;
@@ -48,7 +55,20 @@ package
                 result.push({id:id, passId:passId, name:String(ad["title"]) + " " + String(ad["passName"]),
                     source:"activity", group:4, row:i + 1});
             }
+            if (log != null) log("[F3活动扫描汇总] 活动渠道共 " + rows + " 行；今日可见 " + openRows
+                + "（去重后入计划 " + result.length + "）；日期未开放 " + dateClosed
+                + "；原生列表隐藏 " + hiddenRows);
             return result;
+        }
+
+        // 只看开放日期，不看隐藏标记（供 activityJobs 统计"日期未开放 vs 原生列表隐藏"）。
+        private static function dateOpen(ad:*, dateControl:*):Boolean
+        {
+            if (!ad || !dateControl) return false;
+            var open:Boolean = true;
+            try { open = Boolean(dateControl["checkActivityDateOpen"](int(ad["passId"]), ad["dateList"])); }
+            catch (e:Error) { open = true; }
+            return open;
         }
 
         public static function visibleActivity(ad:*, dateControl:*, hiddenMap:*):Boolean

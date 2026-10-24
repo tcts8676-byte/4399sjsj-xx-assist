@@ -51,8 +51,6 @@ package
 
         include "farm/DailySettlement.as";
 
-        include "farm/DailyActivities.as";
-
 
         // ===== 基础设施（按键状态 / 脚本实例 / 帧率控制） =====
         private var _t0:int = -1;
@@ -94,6 +92,12 @@ package
             _jChainTick = setInterval(tickJChain, 40);
             JChainBridge.filter = _jChain;
             logLine("[J连段] 辅助已加载（默认关闭，按 Ctrl+F1 开启）：按住J高速连击（清CD/跳前摇/首帧结算伤害）；F1/F2/F3/F4运行期间自动开启（技能空档期追打J），采集/AI托管时自动暂停");
+            // Boss 攻击规避（2026-10-24，启动即安装；取代实测无效的怪物静默方案）：
+            // 监听服务器 Boss 出手信号（协议 36870/36866），按 SkillData 命中几何
+            // 预判地面危险区，战斗策略提前走出命中框（伤害由服务器结算，但玩家坐标
+            // 是客户端上报的，所以提前走位能真免伤）。本宿主要先 boot() 加载游戏本体
+            // （BootLoader.as:36 载入当前 ApplicationDomain），此时类定义还不存在，
+            // 真正的打补丁由 tickJChain 每 40ms 重试直到成功。
             aiStart();
             boot();
         }
@@ -198,6 +202,9 @@ package
         private function tickJChain():void
         {
             if (_jChain) _jChain.tick();
+            // Boss 规避补丁：游戏本体加载完成前类定义不存在，install() 返回 false；
+            // 装成功后每次调用直接返回 true（幂等）。
+            BossDodge.install(def, logLine);
         }
 
         private function jChainPaused():Boolean

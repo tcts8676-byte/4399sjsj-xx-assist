@@ -1,6 +1,10 @@
         // F3 编排：赠心 → 检查武魂（10501/10217） → 固定本 → 创建队伍"活动"分类动态本。
         // 所有武魂战斗策略统一由 FarmFight / SoulCombatRegistry 选择。
         // 神孙策分支跳过 280032 副本。
+        //
+        // 2026-10-24 用户要求：F3 只做刷副本。副本全部跑完（含跳过）即结束，不再接
+        // 日常活动状态机——原 farm/DailyActivities.as（魂力品质/技能灵炼/烽火拼/研习心法/
+        // 躲猫猫/过关斩将/卧龙塔/领取奖励）连同 Hook.as 的 include 一并删除。
         private var _dailyOn:Boolean = false;
         private var _dailyState:String = "OFF";
         private var _dailyTimer:int = -1;
@@ -15,6 +19,7 @@
         private var _dailyJobs:Array = [];
         private var _dailyJob:Object;
         private var _dailyBudget:Object = {};
+        private var _dailyExhausted:Object = {};         // 已打过的"跳过"日志，D_CHECK 重入时不重复刷
         private var _dailyPlanBuilt:Boolean = false;
         private var _dailyOwnDungeon:Boolean = false;
         private var _dailyEnterSent:Boolean = false;
@@ -39,14 +44,14 @@
             _dailyAccount = int(gd["me"]["id"]);
             _dailyOn = true; _dailyPassIndex = 0; _dailyPassId = 0;
             _dailyCompleted = 0; _dailyRuns = {}; _dailyReplies = {};
-            _dailyJobs = []; _dailyJob = null; _dailyBudget = {}; _dailyPlanBuilt = false;
+            _dailyJobs = []; _dailyJob = null; _dailyBudget = {}; _dailyExhausted = {}; _dailyPlanBuilt = false;
             _dailyOwnDungeon = false;
             _dailySoulID = int(gd["me"]["soulID"]);
             // F3运行期间自动开启J连段（Ctrl+F1同款能力）：战斗策略在Boss技能CD期
             // 虚拟按住J追打；F3结束时恢复用户原开关状态（我们开的才关）。
             if (_jChain && !_jChain.isEnabled) { _jChain.toggleEnabled(); _jChainAuto = true; }
             logLine("[F3启动] 版本=soul-combat-v6 出战武魂=" + _dailySoulID
-                + "；先赠心，再由统一武魂策略执行固定本+动态活动"
+                + "；先赠心，再由统一武魂策略执行固定本+动态活动副本（副本跑完即结束）"
                 + (_jChainAuto ? "；J连段已随F3自动开启" : ""));
             startGiftHearts();
         }
@@ -59,8 +64,6 @@
             _jChainAuto = false;
             if (_dailyTimer >= 0) clearInterval(_dailyTimer);
             _dailyTimer = -1;
-            if (_dailyActTimer >= 0) clearInterval(_dailyActTimer);
-            _dailyActTimer = -1;
             if (_dailyCombat) _dailyCombat.reset();
             heartCleanup(reason);
             dailyReleaseDungeonHooks();
@@ -129,7 +132,8 @@
             _dailyJobs = DailyDungeonPlan.jobs(model, activities);
             _dailyPlanBuilt = true;
             var names:Array = [];
-            for each (var job:Object in _dailyJobs) names.push(job.id + "/" + job.passId + ":" + job.name);
+            for each (var job:Object in _dailyJobs)
+                names.push(job.id + "/" + job.passId + ":" + job.name + "(" + (job.source ? job.source : "?") + ")");
             logLine("[F3副本计划] 固定5项+当前活动，共=" + _dailyJobs.length + "；" + names.join(" | "));
         }
 
@@ -139,36 +143,102 @@
                 dailyInstance("control.room.RoomControl"), job, int(_dailyRuns[job.id]));
         }
 
+        // 每天一次副本的落地标记（2026-10-24 用户实测 700003 被打完次数）。
+        // 记在"进入战斗"这一刻：服务器是在进本时扣次数的、失败不返还，所以卡死/失败
+        // 那一轮同样要标记，否则下一次 F3 会再进一次再烧一次。
+        private function markDailyOnce():void
+        {
+            if (!DailyDungeonPlan.isPerDayOnce(_dailyPassId)) return;
+            if (DailyDungeonPlan.doneToday(_dailyPassId)) return;
+            DailyDungeonPlan.markDoneToday(_dailyPassId);
+            logLine("[F3今日标记] " + _dailyPassId + " 每天一次：今日已消耗该本次数，完成后不再重试");
+        }
+
+        // 进了本但从未进入战斗（进本流程本身失败，次数可能还没扣）→ 放行今天的额度。
+        private function releaseDailyOnce():void
+        {
+            if (!DailyDungeonPlan.isPerDayOnce(_dailyPassId)) return;
+            if (!DailyDungeonPlan.doneToday(_dailyPassId)) return;
+            DailyDungeonPlan.releaseToday(_dailyPassId);
+            logLine("[F3今日标记] " + _dailyPassId + " 进本失败且未进入战斗，今日额度已放行");
+        }
+
+        // 顺序选本：同一本刷到本流程预算用尽才前进游标。
+        //
+        // 2026-10-24 曾改成"绕圈轮转"（每本各刷一次再回起点），理由是共享限制组(limitGroup)
+        // 下同组动态副本共用一个剩余次数池，贪心重复会把整池打空、兄弟本全部被跳过。
+        // 但实测日志（hook-log-50469）本队列 10 个副本各占独立共享组
+        // （31/32/33/165/133/51/52/53/294/295），根本不存在同组兄弟本——轮转只带来代价：
+        // 290042 从序列第 13 个本提前到第 6 个本，角色累计消耗更大、更容易死在那一本，
+        // 表面症状就是"每个本只打一次就停"（分项恒为前 5 本各 1 次）。故恢复原顺序行为。
+        // 游标只前进不绕回，整队列走完即结束；进不了本的副本仍逐个跳过、不终止整轮。
         private function dailyChooseDungeon():void
         {
+            if (_dailyJobs.length == 0) { dailyStop("无副本计划"); return; }
             while (_dailyPassIndex < _dailyJobs.length)
             {
                 _dailyJob = _dailyJobs[_dailyPassIndex];
                 _dailyPassId = int(_dailyJob.id);
-                // 黑名单副本（182522，2026-10-23 放开副本限制后F3唯一保留的排除项）。
+                // 黑名单副本（2026-10-24 已清空，见 BLOCKED_PASSES 注释）。
                 if (DailyDungeonPlan.isBlocked(_dailyPassId))
                 { logLine("[F3副本跳过] " + _dailyPassId + " 黑名单副本（F3永久排除）"); _dailyPassIndex++; continue; }
+                // 每天一次的副本（700003）：今日已进过就直接跳过，不读服务器次数——
+                // 服务器把组 31 的次数记在 700002 头上，700003 自己的计数恒为 0。
+                if (DailyDungeonPlan.isPerDayOnce(_dailyPassId) && DailyDungeonPlan.doneToday(_dailyPassId))
+                {
+                    if (!_dailyExhausted[_dailyPassId])
+                    {
+                        _dailyExhausted[_dailyPassId] = true;
+                        logLine("[F3副本跳过] " + _dailyPassId + " 今日已进过一次（每天一次，组内次数已扣且失败不返还，不再重试）");
+                    }
+                    _dailyPassIndex++; continue;
+                }
                 var quota:Object = dailyQuota(_dailyJob);
                 if (!quota)
                 { logLine("[F3副本跳过] " + _dailyPassId + " 当前版本/账号缺少副本配置"); _dailyPassIndex++; continue; }
                 _dailyJob.passId = int(quota.passId);
                 logLine("[F3副本次数] entry=" + _dailyPassId + " pass=" + quota.passId + " 来源=" + _dailyJob.source
                     + " 共享组=" + quota.group + " 限次=" + quota.limited
-                    + " 已用=" + quota.used + " 游戏上限=" + quota.total
-                    + " 游戏剩余=" + quota.serverRemaining + " 本流程剩余=" + quota.remaining);
+                    + " 组已用合计=" + quota.used + " 本本计数=" + quota.usedSelf
+                    + " 游戏上限=" + quota.total
+                    + " 游戏剩余=" + quota.serverRemaining + " 本流程剩余=" + quota.remaining
+                    + (DailyDungeonPlan.isPerDayOnce(_dailyPassId)
+                        ? " 每天一次" + (DailyDungeonPlan.doneToday(_dailyPassId) ? "(今日已进)" : "(今日未进)") : ""));
                 if (int(quota.remaining) <= 0)
                 {
-                    logLine("[F3副本跳过] " + _dailyPassId + (_dailyPassId == 700003
-                        ? " 当天已有消耗或剩余额度不足完整4次，无需重复刷" : " 剩余次数为0"));
+                    if (!_dailyExhausted[_dailyPassId])
+                    {
+                        _dailyExhausted[_dailyPassId] = true;
+                        logLine("[F3副本跳过] " + _dailyPassId + (DailyDungeonPlan.isPerDayOnce(_dailyPassId)
+                            ? " 每天一次且今日已进过，不再重复" : " 剩余次数为0"));
+                        // 共享限制组诊断：动态活动副本常与别的活动本同组，剩余 0 时打出组内
+                        // 构成，可核对组上限与组内每个副本各已用多少次。
+                        if (int(quota.group) > 0)
+                            logLine("[F3共享组诊断] " + _dailyPassId + " " + quota.detail);
+                    }
                     _dailyPassIndex++; continue;
                 }
                 if (_dailyBudget[_dailyPassId] == null) _dailyBudget[_dailyPassId] = int(quota.remaining);
                 if (int(_dailyRuns[_dailyPassId]) >= int(_dailyBudget[_dailyPassId]))
-                    throw new Error("次数未同步或已跨日，停止重复挑战：" + _dailyPassId);
+                {
+                    // 已达本流程预算（次数未同步/已跨日）：跳过该副本继续下一本，不终止整轮。
+                    if (!_dailyExhausted[_dailyPassId])
+                    {
+                        _dailyExhausted[_dailyPassId] = true;
+                        logLine("[F3副本跳过] " + _dailyPassId + " 已达本流程预算=" + _dailyBudget[_dailyPassId]
+                            + "（次数未同步或已跨日）");
+                    }
+                    _dailyPassIndex++; continue;
+                }
                 if (enterDailyDungeon(_dailyPassId, quota)) return;
                 _dailyPassIndex++;
             }
-            dailyActStart();
+            // 2026-10-24 用户要求：F3 只做刷副本。副本全部跑完（含跳过）后直接结束，
+            // 不再接日常活动状态机（原 dailyActStart()，模块 DailyActivities.as 已删除）。
+            // 2026-10-24 日志实测：一轮下来可能一个本都没进（全部被额度/黑名单/未开放挡掉），
+            // 这时"全部副本完成"是误导，改成区分性文案。
+            dailyStop(_dailyCompleted > 0 ? "全部副本完成"
+                : "无可刷副本（额度已耗尽/黑名单/日期未开放）");
         }
 
         // 统一进本入口：校验原生资格 → 建房 → 等待原生进本，必要时从自己的房间发开始。
@@ -216,7 +286,7 @@
                 {
                     _dailyLogAt = now;
                     logLine("[F3副本心跳] state=" + _dailyState + " id=" + _dailyPassId + " map=" + me["mapID"]
-                        + " HP=" + me["HP"] + " room=" + zcIsInRoom() + " fight=" + dailyInFight()
+                        + " HP=" + me["HP"] + " 位置=(" + me["x"] + "," + me["y"] + ") room=" + zcIsInRoom() + " fight=" + dailyInFight()
                         + " result=" + _dailyResult + " 战斗=" + (_dailyCombat ? _dailyCombat.status : "-"));
                 }
                 switch (_dailyState)
@@ -227,7 +297,11 @@
                         if (!_dailyPlanBuilt) dailyBuildPlan();
                         dailyChooseDungeon(); break;
                     case "D_ENTER":
-                        if (dailyInFight()) { dailySetState("D_FIGHT"); return; }
+                        if (dailyInFight())
+                        {
+                            markDailyOnce();
+                            dailySetState("D_FIGHT"); return;
+                        }
                         if (!_dailyEnterSent && zcIsInRoom() && now - _dailySince > 2500)
                         {
                             var room:* = dailyInstance("control.room.RoomControl");
@@ -238,7 +312,8 @@
                             room["requestEnterPass"](_dailyPassId);
                             logLine("[F3房间开始] requestEnterPass=" + _dailyPassId);
                         }
-                        if (now - _dailySince > 30000) dailyStop("进入副本超时：" + _dailyPassId);
+                        if (now - _dailySince > 30000)
+                        { releaseDailyOnce(); dailyStop("进入副本超时：" + _dailyPassId); }
                         break;
                     case "D_FIGHT":
                         if (_dailyResult == 0)
@@ -277,16 +352,29 @@
                         if (quota.limited && int(quota.used) <= _dailyBeforeUsed
                             && int(quota.serverRemaining) >= _dailyBeforeRemaining)
                         {
-                            if (now - _dailySince > 20000) { dailyStop("结算后服务器次数未减少，停止重复刷本"); return; }
+                            // 服务器次数未同步（2026-10-24）：单个副本异常不再终止整轮 F3——
+                            // 标记该副本本流程预算已耗尽并跳到下一本。否则一个副本遇到一次
+                            // 次数异常，整个 F3 就会"打一个就停"。
+                            if (now - _dailySince > 20000)
+                            {
+                                logLine("[F3副本跳过] " + _dailyPassId + " 结算后服务器次数未减少，本流程不再重复该副本");
+                                _dailyBudget[_dailyPassId] = int(_dailyRuns[_dailyPassId]);
+                                _dailyPassIndex++;
+                                dailySetState("D_CHECK");
+                                return;
+                            }
                             if (now - _dailyQuotaAt >= 2000)
                             { delete _dailyReplies[5377]; dailyRequestQuota(); }
                             return;
                         }
                         _dailyCompleted++;
                         _dailyRuns[_dailyPassId] = int(_dailyRuns[_dailyPassId]) + 1;
+                        // 无限次副本（limited=false）打一次即换下一本；限次本刷到本流程预算用尽。
                         if (!quota.limited) quota.remaining = 0;
                         logLine("[F3副本完成] id=" + _dailyPassId + " 已用=" + quota.used
                             + " 剩余=" + quota.remaining + " 游戏剩余=" + quota.serverRemaining);
+                        // 顺序刷本（2026-10-24 恢复原行为，见 dailyChooseDungeon 注释）：
+                        // 700003 每日只需 1 次；无限次本刷 1 次；其余刷到剩余额度为 0。
                         if (!quota.limited || _dailyPassId == 700003 || int(quota.remaining) == 0) _dailyPassIndex++;
                         dailySetState("D_CHECK"); // 本次5377已完成，下一拍按真实剩余额度选本。
                         break;

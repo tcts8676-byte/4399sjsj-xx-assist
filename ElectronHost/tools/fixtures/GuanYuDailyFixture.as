@@ -2,6 +2,7 @@ package
 {
     import flash.display.Sprite;
     import flash.external.ExternalInterface;
+    import flash.utils.getTimer;
 
     // 在SWF11/实际Flash运行时执行生产类，使用假按键与假服务器状态，不登录账号。
     public class GuanYuDailyFixture extends Sprite
@@ -14,6 +15,8 @@ package
         private var lSkill:Object;
         private var uSkill:Object;
         private var uFollow:Object;
+        private var bossSkill:Object;   // Boss 出手信号的假技能数据（BossDodge 危险区几何）
+        private var jSkill:Object;     // J 普工的假技能数据；rangeR 是追打距离门槛（2026-10-24）
         private var comboEnabled:Boolean;
         private var game:Object;
         private var enemies:Object;
@@ -33,11 +36,14 @@ package
                 testPlan();
                 checks = checks.concat(new DailyPlanFixture().run());
                 testSharedTargets();
+                testNoTargetDiag();
                 testCombat();
+                testJMeleeGate();
                 testExecute();
                 testSoulStrategies();
                 testSoulSelectionFix();
                 testDodgeFilter();
+                testBossDodge();
                 testJChainFilter();
                 testBossJFill();
                 var settlement:DailySettlementFixture = new DailySettlementFixture();
@@ -60,7 +66,13 @@ package
         {
             check(DailyDungeonPlan.remaining(700003, 0, 4) == 1, "700003 fresh quota requires only one run");
             check(!DailyDungeonPlan.shouldEnter(700003, 1, 3), "700003 already consumed once is skipped after restart");
-            check(!DailyDungeonPlan.shouldEnter(700003, 0, 3), "700003 reduced remaining quota is not challenged");
+            // 2026-10-24 日志实测改判：700003 与 700001/700002/700004~700007 共用 limitGroup=31
+            // （组上限 4），组剩余 3 时旧规则 `serverRemaining >= 4` 直接拒绝 → 整轮 F3 一个本都不进
+            // （hook-log-50469：完成副本=0）。700003 自己今日 0 次就该刷一次，不再要求独占整池。
+            check(DailyDungeonPlan.shouldEnter(700003, 0, 3),
+                "700003 runs once today when its own count is zero even if the shared pool has under 4");
+            check(!DailyDungeonPlan.shouldEnter(700003, 0, 0),
+                "700003 still waits when the shared pool is genuinely empty");
             check(DailyDungeonPlan.remaining(710003, 0, 4) == 4, "710003 fresh quota is four runs");
             check(DailyDungeonPlan.remaining(710003, 2, 2) == 2, "710003 resumes only the two remaining runs");
             check(DailyDungeonPlan.remaining(730002, 0, 3) == 3, "730002 fresh quota is three runs");
@@ -82,9 +94,9 @@ package
             }
             check(schedule.join(",") == "700003,710003,710003,710003,710003,730002,730002,730002",
                 "fresh daily schedule is exactly one plus four plus three");
-            // 2026-10-23 放开副本限制：神孙策4本跳过删除，仅保留182522黑名单
-            check(DailyDungeonPlan.isBlocked(182522),
-                "pass 182522 stays on the F3 blacklist");
+            // 2026-10-24 用户要求"F3 动态副本全打"：黑名单清空，182522（龙穴安魂）也进。
+            check(DailyDungeonPlan.BLOCKED_PASSES.length == 0 && !DailyDungeonPlan.isBlocked(182522),
+                "the F3 blacklist is empty so every visible activity pass is challenged");
             check(!DailyDungeonPlan.isBlocked(280032) && !DailyDungeonPlan.isBlocked(290042)
                 && !DailyDungeonPlan.isBlocked(290092) && !DailyDungeonPlan.isBlocked(290142),
                 "the four former SunCe-skipped passes are no longer excluded");
@@ -144,8 +156,11 @@ package
             check(count(73) == 1 && count(76) == 0,
                 "SunCe room-entry I fires while the J chain stays released");
             sun.attackAndAdvance(4100, 710003);
-            check(count(76) == 0 && JChainBridge.holding,
-                "SunCe routes the I cooldown gap into virtual J hits on the prioritized boss");
+            check(count(76) == 1 && count(73) == 1,
+                "SunCe casts the boss L in the I cooldown gap");
+            sun.attackAndAdvance(5100, 710003);
+            check(JChainBridge.holding,
+                "SunCe routes the gap after the boss L into virtual J hits on the prioritized boss");
             sun.reset();
 
             setup(); me.soulID = 10217; delete enemies[2];
@@ -218,8 +233,15 @@ package
             lSkill = {id:1050104, castByKey:true, coolTime:0, consumeMP:0, consumeType:0, type:0};
             uSkill = {id:1050101, castByKey:true, coolTime:0, consumeMP:0, consumeType:0, type:0};
             uFollow = {id:10501011, castByKey:false, coolTime:0, consumeMP:0, consumeType:0, type:0};
+            // J 普工：rangeR 默认给 2000，沿用"远处目标也开 J 连段"的老用例语义；
+            // 要验证追打距离门槛的用例自己把它调小（见 testJMeleeGate）。
+            jSkill = {id:11001, castByKey:false, coolTime:0, consumeMP:0, consumeType:0, type:0, rangeR:2000};
+            // BossDodge 用：矩形判定(hitTestMethod=1)，origin=(caster.x+x*dir, caster.y-y)，
+            // 矩形=[origin.x, origin.x+rangeX*dir]×[origin.y, origin.y-rangeY]。
+            bossSkill = {id:900001, castByKey:false, coolTime:0, hitTestMethod:1,
+                x:30, y:40, rangeX:240, rangeY:140, rangeR:0, prepareTime:700, hitDelay:200};
             enemies[2] = new FixtureMonster(2, 10, map, 1000);
-            keys = {gAttack_1Code:85, gAttack_2Code:73, gAttack_4Code:76, gMoveUpCode:87,
+            keys = {gAttack_Code:74, gAttack_1Code:85, gAttack_2Code:73, gAttack_4Code:76, gMoveUpCode:87,
                 gMoveDownCode:83, gMoveLeftCode:65, gMoveRightCode:68, state:{}};
             keys.doKeyDown = function(key:int):void
             {
@@ -241,7 +263,7 @@ package
             var control:Object = {KeepDelayBuffKeyCode:0};
             control.getSkillArrByKeyCode = function(key:int, ignored:Boolean):Array
             { return key == 73 ? [1050102] : key == 76 ? [1050104] : key == 85
-                ? (comboEnabled ? [1050101,10501011] : [1050101]) : []; };
+                ? (comboEnabled ? [1050101,10501011] : [1050101]) : key == 74 ? [11001] : []; };
             var monsters:Object = {};
             monsters.getMonInfo = function(id:int):Object
             {
@@ -254,13 +276,16 @@ package
             transport.isTransportHide = function(id:int):Boolean { return hidden[id] === true; };
             var skillList:Object = {};
             skillList.getSkill = function(id:int):Object { return id == 1050102 ? iSkill : id == 1050101
-                ? uSkill : id == 10501011 ? uFollow : id == 1050104 ? lSkill : null; };
+                ? uSkill : id == 10501011 ? uFollow : id == 1050104 ? lSkill
+                : id == 900001 ? bossSkill : id == 11001 ? jSkill : null; };
             var passes:Object = {};
             passes.getValue = function(id:int):Object { return {sceneIds:[1001,1002,1003]}; };
             var camp:Object = {};
             camp.getEnemyMap = function(social:int):Array { return [{content:enemies}]; };
             camp.getNeutralMap = function():Object { return {content:neutrals}; };
-            game = {me:me, g_skillList:skillList, g_passKeyBox:passes, g_monsterList:{map:{content:enemies}},
+            game = {me:me, g_skillList:skillList, g_skillAll:skillList, g_passKeyBox:passes,
+                g_monsterList:{map:{content:enemies}, getMonster:function(id:int):Object
+                { return enemies[id]; }},
                 g_KeyNextSkill:[[0,0]],
                 g_shootList:{getValues:function():Array { return shootList; }}};
             registry = {
@@ -281,6 +306,65 @@ package
             var result:int = 0;
             for each (var value:int in presses) if (value == key) result++;
             return result;
+        }
+
+        private function testNoTargetDiag():void
+        {
+            // 2026-10-24：状态卡在"等待怪物或下一关传送门"时打出可定位的原因
+            // （用户实测：怪在屏幕里但角色站着原地不动）。
+            setup();
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var text:String = BattleTargets.noTargetReason(resolve, me);
+            check(text.indexOf("通过=1") >= 0 && text.indexOf("敌方=1") >= 0
+                && text.indexOf("样本=") >= 0,
+                "no-target diagnostic marks an allowed enemy as 通过 and snapshots the raw monster table");
+
+            // 屏外标记（xRange/yRange<0）是"看得见但选不到"的头号嫌疑
+            enemies[2].xRange = -9999;
+            text = BattleTargets.noTargetReason(resolve, me);
+            check(text.indexOf("屏外(xRange/yRange<0)=1") >= 0 && text.indexOf("classID=10") >= 0,
+                "no-target diagnostic names the offscreen rejection with the monster's classID");
+            enemies[2].xRange = 40;
+
+            // 阵营表为空 → 怪物没 addRole 进阵营表（副本传送时可能漏注册）
+            delete enemies[2];
+            text = BattleTargets.noTargetReason(resolve, me);
+            check(text.indexOf("阵营表为空") >= 0 && text.indexOf("同图=0") >= 0,
+                "no-target diagnostic distinguishes an empty camp table from a rejected role");
+
+            // 阵营不匹配：中立怪落在敌方阵营表里
+            enemies[3] = new FixtureMonster(3, 999, 1001, 100);
+            enemies[3].social = 0;
+            text = BattleTargets.noTargetReason(resolve, me);
+            check(text.indexOf("social=0(中立怪)=1") >= 0,
+                "no-target diagnostic reports a camp mismatch instead of a generic miss");
+
+            // 拒绝原因分类器与 targetAllowed 的判定顺序一致，不新增筛选条件
+            // （用例 id 必须 != me.id=1，否则先命中"是自己"）
+            check(DailyCombatRules.targetRejectReason({id:7,HP:0,x:0,y:0}, me) == "无HP或HP<=0"
+                && DailyCombatRules.targetRejectReason({id:8,HP:10,x:0,y:0,isDead:true}, me) == "已死亡"
+                && DailyCombatRules.targetRejectReason({id:9,HP:10,x:0,y:0,mapID:9999}, me) == "不同地图"
+                && DailyCombatRules.targetRejectReason(me, me) == "是自己"
+                && DailyCombatRules.targetRejectReason({id:11,HP:10,x:1,y:1}, me) == "",
+                "the rejection classifier matches targetAllowed's order without adding new filters");
+            check(DailyCombatRules.campRejectReason(enemies[3], me, false) == "social=0(中立怪)"
+                && DailyCombatRules.campRejectReason(enemies[3], me, true) == ""
+                && DailyCombatRules.campRejectReason({id:4,social:1}, me, false) == "与己方同阵营",
+                "the camp classifier explains neutral vs same-camp vs different-camp");
+
+            // 限频：3 秒内只打一条，窗口过后再打
+            var diagCount:int = 0;
+            for (var t:int = 0; t < 3000; t += 40)
+            {
+                combat.attackAndAdvance(t, 710032);
+            }
+            for each (var line:String in logs) if (line.indexOf("[目标诊断]") >= 0) diagCount++;
+            check(combat.status.indexOf("等待怪物") >= 0 && diagCount == 1,
+                "the no-target diagnostic is rate-limited to one line per 3 seconds");
+            combat.attackAndAdvance(9000, 710032);
+            diagCount = 0;
+            for each (line in logs) if (line.indexOf("[目标诊断]") >= 0) diagCount++;
+            check(diagCount == 2, "the diagnostic repeats once the rate-limit window elapses");
         }
 
         private function testSharedTargets():void
@@ -343,53 +427,63 @@ package
             check(count(73) == 1 && count(76) == 0 && count(85) == 0,
                 "final room does not cast L or U when the selected target is not a boss");
 
+            // Boss 应对（2026-10-24 用户口径，所有武魂）：选中目标是真Boss时补放 L，I 优先。
             setup(); enemies[2].classID = 999; combat.attackAndAdvance(1000, 710003);
             check(count(73) == 1 && count(76) == 0 && count(85) == 0, "ready I fires first even when a boss is selected");
             combat.attackAndAdvance(1400, 710003);
-            check(count(76) == 0 && count(73) == 1 && count(85) == 0,
-                "the post-cast protection window keeps the J chain silent; U/L are gone");
+            check(count(76) == 0 && count(73) == 1 && count(85) == 0 && !JChainBridge.holding,
+                "the 900ms post-cast window delays both the boss L and the J chain");
             combat.attackAndAdvance(2200, 710003);
-            check(JChainBridge.holding && count(76) == 0 && count(85) == 0 && count(73) == 1,
-                "boss CD gap opens the virtual J hold; L and U no longer exist");
-            combat.attackAndAdvance(2300, 710003);
-            check(JChainBridge.holding && count(73) == 1,
-                "virtual J hold persists while the boss stays selected");
-            iSkill.coolTime = 0; combat.attackAndAdvance(2400, 710003);
+            check(count(76) == 1 && count(73) == 1 && count(85) == 0,
+                "boss selected → L fires in the I gap once the protection window closes");
+            combat.attackAndAdvance(2600, 710003);
+            check(count(76) == 1 && count(73) == 1 && !JChainBridge.holding,
+                "L is not repeated before its cooldown and the J chain stays off in its own window");
+            combat.attackAndAdvance(3200, 710003);
+            check(JChainBridge.holding && count(76) == 1 && count(85) == 0,
+                "after the boss L the CD gap opens the virtual J hold");
+            iSkill.coolTime = 0; combat.attackAndAdvance(3300, 710003);
             check(count(73) == 2 && !JChainBridge.holding,
                 "recasting I releases the virtual J hold before pressing the skill key");
-            uSkill.coolTime = 0; combat.attackAndAdvance(3400, 710003);
-            check(count(85) == 0 && JChainBridge.holding, "U is never pressed even when ready; J hold resumes");
+            uSkill.coolTime = 0; combat.attackAndAdvance(4300, 710003);
+            check(count(85) == 0 && count(76) == 1 && JChainBridge.holding,
+                "U is never pressed; L stays on cooldown while the J hold resumes");
 
             setup(); enemies[2].classID = 999; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 0 && JChainBridge.holding,
-                "boss metadata with I disabled goes straight to the virtual J hold (no L)");
+            check(count(76) == 1 && count(73) == 0,
+                "boss selected with I unavailable casts L immediately");
+            combat.attackAndAdvance(1400, 710003);
+            check(count(76) == 1 && !JChainBridge.holding,
+                "L holds for its own duration before the protection window would reopen J");
+            combat.attackAndAdvance(2400, 710003);
+            check(JChainBridge.holding && count(76) == 1,
+                "after the boss L the J hold serves the boss (L still on cooldown)");
             setup(); enemies[2].classID = 998; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 0 && JChainBridge.holding,
-                "MonBossType one boss with native monType two also rides the J hold");
-
+            check(count(76) == 1, "MonBossType one boss with native monType two also gets L");
             setup(); enemies[2].classID = 993; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
-            check(count(76) == 0 && JChainBridge.holding,
-                "MonBossType one (993) selects the boss and keeps the J hold");
+            check(count(76) == 1, "MonBossType one (993) selects the boss and casts L");
             setup(1003); enemies[2].classID = 995; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0 && JChainBridge.holding,
-                "render boss type alone never casts removed skills; J hold serves the target");
+                "render boss type alone never casts L; the J hold serves the target");
             setup(1003); enemies[2].classID = 994; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0 && JChainBridge.holding,
-                "MonBossType two elite rides the unified J hold without L/U");
+                "MonBossType two elite does not get L; the unified J hold serves it");
             setup(); enemies[2].x = 180; enemies[3] = new FixtureMonster(3, 999, 1001, 1500);
+            iSkill.castByKey = false;
             combat.attackAndAdvance(1000, 710003);
-            check(count(73) == 1 && count(76) == 0, "ready I still fires first in the far-boss room");
-            combat.attackAndAdvance(2200, 710003);
-            check(count(76) == 0 && JChainBridge.holding
+            check(count(76) == 1 && count(73) == 0,
+                "boss priority selects the far boss over the nearer trash for L");
+            combat.attackAndAdvance(2400, 710003);
+            check(JChainBridge.holding && count(76) == 1
                 && combat.status.indexOf("目标=3") >= 0,
-                "boss priority selects the far boss over the nearer trash for the J hold");
+                "boss priority keeps serving the far boss after the L cast");
             setup(1003); delete enemies[2]; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0, "no selected target does not enable boss skills even in the final room");
-            setup(); enemies[2].classID = 999;
+            setup(); enemies[2].classID = 999; iSkill.castByKey = false;
             neutrals[4] = new FixtureMonster(4, 999, 1001, 200); neutrals[4].social = 0;
             combat.attackAndAdvance(1000, 710003);
-            combat.attackAndAdvance(2200, 710003);
-            check(count(76) == 0 && count(85) == 0 && JChainBridge.holding
+            combat.attackAndAdvance(2400, 710003);
+            check(count(76) == 1 && count(85) == 0 && JChainBridge.holding
                 && combat.status.indexOf("目标=2") >= 0,
                 "boss priority overrides a neutral blocker standing in front of the boss");
 
@@ -433,8 +527,11 @@ package
             setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-263855] = new FixtureMonster(-263855, 999, 1001, 1000);
             combat.attackAndAdvance(1000, 730002);
-            check(count(76) == 0 && JChainBridge.holding,
-                "other negative boss IDs still prioritize into the J hold");
+            check(count(76) == 1 && !JChainBridge.holding,
+                "other negative boss IDs still prioritize and cast L");
+            combat.attackAndAdvance(2400, 730002);
+            check(JChainBridge.holding && count(76) == 1,
+                "the negative boss keeps the J hold after its L cast");
 
             setup(); delete enemies[2]; iSkill.castByKey = false;
             enemies[-272228] = new FixtureMonster(-272228, 900, 1001, -100);
@@ -478,6 +575,54 @@ package
             check(!keys.state[73] && count(73) == 1, "death releases held keys without casting again");
         }
 
+        // —— J 追打距离门槛（2026-10-24 用户点破"站着不动只普工"的根因）——
+        // KeyMoveMeControl.key4DirectionMovePlayer 在 curSkillID!=0 时只有
+        // checkdRunFrame()（currentFrame>=m_dRun-1，动画尾部）才放行移动，否则 return
+        // 把按键吞掉。J 高频连段让 curSkillID 几乎永远非 0 → 旧的"无距离门槛"追打
+        // 等于角色永远走不动（实测：目标 597px 外、卡住换轴连发三次）。
+        // 出攻击半径必须松开 J 赶路，进入半径内才连打。
+        private function testJMeleeGate():void
+        {
+            setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
+            enemies[2].x = 1200;
+            combat.attackAndAdvance(1000, 710003);
+            check(!JChainBridge.holding && keys.state[68]
+                && combat.status.indexOf("赶路") >= 0,
+                "out of melee range the virtual J hold is released so the role can actually walk");
+
+            setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
+            enemies[2].x = 200;
+            combat.attackAndAdvance(1000, 710003);
+            check(JChainBridge.holding && combat.status.indexOf("J高频连击中") >= 0,
+                "inside the attack radius the virtual J hold opens");
+
+            setup(); iSkill.castByKey = false; jSkill.rangeR = 400;
+            enemies[2].x = 420;   // 距 320px：超出固定 70px 停止距离，但在攻击半径内
+            combat.attackAndAdvance(1000, 710003);
+            check(JChainBridge.holding && keys.state[68],
+                "beyond the walk-stop distance but inside the radius the role walks and still mashes J");
+
+            setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
+            jSkill.rangeX = 80;
+            enemies[2].x = 160;
+            combat.attackAndAdvance(1000, 710003);
+            check(JChainBridge.holding,
+                "the rectangular hit-test reach (rangeX) is honored as the attack radius");
+
+            setup(); iSkill.castByKey = false; delete jSkill.rangeR;
+            enemies[2].x = 5000;
+            combat.attackAndAdvance(1000, 710003);
+            check(!JChainBridge.holding && keys.state[68],
+                "an unreadable range falls back to the old wide gate so a far target is still walked to");
+
+            setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
+            enemies[2].x = 160;
+            neutrals[3] = new FixtureMonster(3, 10, 1001, 130); neutrals[3].social = 0;
+            combat.attackAndAdvance(1000, 710003);
+            check(JChainBridge.holding,
+                "a blocker inside the attack radius is still smashed with the J chain");
+        }
+
         // —— F3 Boss优先 + 技能CD期虚拟按住J连段（JChainBridge）——
         private function testBossJFill():void
         {
@@ -494,29 +639,31 @@ package
                 && BattleTargets.nearestBoss([]) == null,
                 "nearestBoss returns null when no boss is present");
 
-            // 统一攻击引擎（2026-10-23）：Boss优先锁定；I空档期一律虚拟按住J追打
-            // （没有距离门槛）；甩技能前必须先释放；L/U已从引擎移除。
+            // 统一攻击引擎（2026-10-23）+ Boss 应对（2026-10-24）：Boss优先锁定；
+            // I不可用时先补放 L，L 空档期一律虚拟按住J追打（没有距离门槛）；U 已从引擎移除。
             setup(); delete enemies[2];
             enemies[3] = new FixtureMonster(3, 999, 1001, 1400);   // Boss(999→bossType=1)
             iSkill.castByKey = false;                               // I不可用
-            combat.attackAndAdvance(1000, 710003);                  // I空档 → 立即J追打远端Boss
+            combat.attackAndAdvance(1000, 710003);                  // 选中Boss → 立即补放L
+            check(count(76) == 1 && !JChainBridge.holding,
+                "GuanYu casts the boss L at once when I is unavailable");
+            combat.attackAndAdvance(2200, 710003);                  // L已放完 → J追打远端Boss
             check(JChainBridge.holding && combat.status.indexOf("目标=3") >= 0,
-                "GuanYu opens the virtual J hold at once when I is unavailable, even across the room");
-            me.x = 200; combat.attackAndAdvance(1100, 710003);      // 追打持续（每拍重申）
+                "GuanYu opens the virtual J hold for the far boss once the L cast settles");
+            me.x = 200; combat.attackAndAdvance(2300, 710003);      // 追打持续（每拍重申）
             check(JChainBridge.holding, "the J hold persists while chasing the boss");
             me.x = 1000; lSkill.coolTime = 0;
-            combat.attackAndAdvance(2200, 710003);                  // 无L可甩 → 继续J追打
-            check(count(76) == 0 && JChainBridge.holding,
-                "the L skill is gone from the unified engine; J chasing continues");
+            combat.attackAndAdvance(2400, 710003);                  // L就绪 → 补放L
+            check(count(76) == 2, "the boss L is recast when its cooldown ends");
             me.x = 1300; iSkill.castByKey = true; iSkill.coolTime = 0;
-            combat.attackAndAdvance(2400, 710003);                  // I就绪 → 甩I并释放J
+            combat.attackAndAdvance(3400, 710003);                  // I就绪 → 甩I并释放J
             check(count(73) == 1 && !JChainBridge.holding,
                 "a ready I releases the virtual J hold before pressing the skill key");
-            me.x = 1320; iSkill.coolTime = 5000; iSkill.castByKey = false;
-            combat.attackAndAdvance(3800, 710003);                  // I又进CD → J恢复
-            check(JChainBridge.holding, "virtual J hold resumes while I cools down");
+            me.x = 1320; iSkill.coolTime = 5000; iSkill.castByKey = false; lSkill.coolTime = 5000;
+            combat.attackAndAdvance(4300, 710003);                  // I与L都进CD → J恢复
+            check(JChainBridge.holding, "virtual J hold resumes while I and L both cool down");
             me.x = 1340; delete enemies[3];                          // Boss倒了 → 立即释放
-            combat.attackAndAdvance(3900, 710003);
+            combat.attackAndAdvance(4400, 710003);
             check(!JChainBridge.holding, "virtual J hold releases once the boss is gone");
             combat.reset();
             check(!JChainBridge.holding, "GuanYu reset clears the virtual J hold");
@@ -594,9 +741,11 @@ package
             sun.attackAndAdvance(1000, 710003);                    // 进房I（蓄力）
             check(count(73) == 1 && count(76) == 0,
                 "SunCe room-entry I fires before boss handling");
-            sun.attackAndAdvance(4100, 710003);                    // 蓄力结束 → I组CD → J追打Boss
-            check(count(76) == 0 && JChainBridge.holding
-                && sun.status.indexOf("追打目标=3") >= 0,
+            sun.attackAndAdvance(4100, 710003);                    // 蓄力结束 → 补放Boss L
+            check(count(76) == 1 && count(73) == 1,
+                "SunCe casts the boss L once the room-entry I charge settles");
+            sun.attackAndAdvance(5100, 710003);                    // L放完 → J追打远端Boss
+            check(JChainBridge.holding && sun.status.indexOf("追打目标=3") >= 0,
                 "SunCe boss priority routes the J hits to the far boss instead of trash");
             sun.reset();
         }
@@ -641,15 +790,18 @@ package
                 "the native follow-up window is never opened because U is never pressed");
 
             setup(); enableCombo(); enemies[2].HP = 60;
-            iSkill.castByKey = false;                // 静默I，验证U/L已从引擎移除
-            combat.attackAndAdvance(1000,710003); // I不可用 → J追打
-            combat.attackAndAdvance(1400,710003); // 不按U
-            check(count(85) == 0 && count(76) == 0 && count(73) == 0 && JChainBridge.holding,
-                "with I silent the unified engine only J-fills; U and L are gone");
+            iSkill.castByKey = false;                // 静默I，验证U不出现
+            combat.attackAndAdvance(1000,710003); // 选中Boss → 补放L
+            combat.attackAndAdvance(1400,710003); // 不按U；保护窗内也不按J
+            check(count(85) == 0 && count(76) == 1 && count(73) == 0 && !JChainBridge.holding,
+                "with I silent the boss L fires and U stays untouched");
+            combat.attackAndAdvance(2400,710003); // L空档 → J追打
+            check(count(85) == 0 && JChainBridge.holding,
+                "the J fill resumes after the boss L cast");
             iSkill.castByKey = true; iSkill.type = 4; iSkill.hitDelay = 10000;
-            combat.attackAndAdvance(1800,710003); // I长按
-            check(count(73) == 1 && keys.state[73], "persistent I starts and holds after boss L");
-            enemies[2].HP = 20; combat.attackAndAdvance(2200,710003);
+            combat.attackAndAdvance(2500,710003); // I长按
+            check(count(73) == 1 && keys.state[73], "persistent I starts and holds after the boss L");
+            enemies[2].HP = 20; combat.attackAndAdvance(2900,710003);
             check(count(85) == 0 && keys.state[73], "low-HP boss never preempts the held persistent I key with U");
 
             setup(); enableCombo(); enemies[2].HP = 25;
@@ -754,6 +906,147 @@ package
             combat.attackAndAdvance(1000, 710003, 1002);
             check(combat.status == "躲避陷阱/飞行道具",
                 "a full-screen flying knockdown band still triggers dodging");
+        }
+
+        private function testBossDodge():void
+        {
+            // —— Boss 攻击规避（src/hook/BossDodge，2026-10-24 用户口径）：怪物静默实测无效
+            //    （服务器有独立怪物 AI，堵客户端出手上报没用），改为监听服务器 Boss 出手
+            //    信号（协议36870 monsterAttackPrepare / 36866 monsterAttackPlayer）→ 按
+            //    SkillData 命中几何算地面危险矩形 → 危险窗口内提前走出命中框。伤害由服务器
+            //    结算但玩家坐标客户端上报，所以提前走位能真免伤。
+            setup();
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var log:Function = function(message:String):void { logs.push(message); };
+            var signals0:int = BossDodge.signalCount, threats0:int = BossDodge.threatCount;
+            check(!BossDodge.installed, "boss dodge is unarmed before the game classes exist");
+            check(!BossDodge.install(resolve, log),
+                "install defers while the control class is absent (the host loads the game late)");
+
+            // 假的 SkillActOtherRoleControl：原实现照跑，补丁只包一层实例方法
+            var calls:Array = [];
+            var act:Object = {
+                monsterPrepareSkill: function(skillId:int, monsterId:int, panelDir:int, x:int, y:int,
+                    prevFlag:int, ex:int, ey:int):void { calls.push("prepare:" + skillId); },
+                monsterCaseSkill: function(skillId:int, monsterId:int):void { calls.push("case:" + skillId); }
+            };
+            registry["control.skill.SkillActOtherRoleControl"] =
+                {getInstance:function():Object { return act; }};
+            check(BossDodge.install(resolve, log), "install patches the boss skill callbacks");
+            check(BossDodge.install(resolve, log), "install is idempotent");
+            check(logs.length == 1 && logs[0].indexOf("协议36870") >= 0,
+                "install logs once with its protocol sources");
+
+            // 每个用例独立：uninstall 会清空威胁表并还原原方法，install 再包一层。
+            var fresh:Function = function():void
+            {
+                BossDodge.uninstall();
+                BossDodge.install(resolve, log);
+            };
+
+            // —— 矩形判定(hitTestMethod=1)：origin=(caster.x+x*dir, caster.y-y)，
+            //    矩形=[origin.x, origin.x+rangeX*dir]×[origin.y, origin.y-rangeY] ——
+            enemies[7] = new FixtureMonster(7, 999, 1001, 500);      // 真Boss(bossType=1)
+            me.x = 560; me.y = 50;                                   // 落在危险矩形内
+            act.monsterPrepareSkill(900001, 7, 1, 500, 100, 0, 0, 0);
+            var t0:int = getTimer();                                 // 信号时刻
+            check(calls.length == 1 && calls[0] == "prepare:900001"
+                && BossDodge.signalCount == signals0 + 1,
+                "the patched callback still runs the original and counts the signal");
+            check(BossDodge.threatCount == threats0 + 1,
+                "a real-boss cube skill records exactly one ground threat");
+
+            var dodge:BossDodge = new BossDodge(resolve, log);
+            var e:Object = dodge.escapeTarget(t0, me);
+            check(e != null && Number(e["x"]) == 560 && Number(e["y"]) == 124,
+                "the escape point sits 64px beyond the nearest unblocked danger edge");
+            check(dodge.dodges == 1, "an active escape is counted once");
+            check(logs.join("\n").indexOf("进入逃逸") >= 0, "the escape announces itself in the log");
+
+            fresh();
+            me.x = 300; me.y = 50;                                   // 危险矩形外
+            act.monsterPrepareSkill(900001, 7, 1, 500, 100, 0, 0, 0);
+            var t1:int = getTimer();
+            check(new BossDodge(resolve, log).escapeTarget(t1, me) == null,
+                "a player outside the danger box is left alone");
+
+            // —— 只躲真Boss：普通怪 / 精英(bossType=2) / 场景物件(bossType=3) / 异房间 都不记 ——
+            fresh();
+            var before:int = BossDodge.threatCount;
+            enemies[8] = new FixtureMonster(8, 10, 1001, 500);    // 普通怪
+            enemies[9] = new FixtureMonster(9, 994, 1001, 500);   // bossType=2 精英
+            enemies[10] = new FixtureMonster(10, 900, 1001, 500); // bossType=3 场景物件
+            enemies[11] = new FixtureMonster(11, 999, 1002, 500); // 异房间
+            act.monsterPrepareSkill(900001, 8, 1, 500, 100, 0, 0, 0);
+            act.monsterPrepareSkill(900001, 9, 1, 500, 100, 0, 0, 0);
+            act.monsterPrepareSkill(900001, 10, 1, 500, 100, 0, 0, 0);
+            act.monsterPrepareSkill(900001, 11, 1, 500, 100, 0, 0, 0);
+            check(BossDodge.threatCount == before,
+                "only bossType one is dodged: trash, elites, scene objects and other rooms are ignored");
+
+            // —— 无地面矩形（hitTestMethod=0 / 全零范围）不记危险区 ——
+            fresh();
+            var skill:Object = bossSkill;
+            skill.hitTestMethod = 0;
+            act.monsterPrepareSkill(900001, 7, 1, 500, 100, 0, 0, 0);
+            check(BossDodge.threatCount == before, "a hitTestMethod zero skill has no ground box");
+            skill.hitTestMethod = 1; skill.rangeX = 0; skill.rangeY = 0; skill.rangeR = 0;
+            act.monsterPrepareSkill(900001, 7, 1, 500, 100, 0, 0, 0);
+            check(BossDodge.threatCount == before, "zero ranges mean a pure projectile skill");
+
+            // —— 圆形判定(hitTestMethod=2)：中心(caster+range)半径rangeR ——
+            fresh();
+            skill.hitTestMethod = 2; skill.rangeR = 200; skill.rangeX = 240; skill.rangeY = 140;
+            me.x = 560; me.y = 50;
+            act.monsterPrepareSkill(900001, 7, 1, 500, 100, 0, 0, 0);
+            var t2:int = getTimer();
+            check(BossDodge.threatCount == before + 1, "a circle skill also records a ground threat");
+            e = new BossDodge(resolve, log).escapeTarget(t2, me);
+            check(e != null && Number(e["x"]) == 560 && Number(e["y"]) == -24,
+                "the circle threat escapes through its nearest free edge");
+            check(new BossDodge(resolve, log).escapeTarget(t2 + 5000, me) == null,
+                "an expired threat no longer triggers an escape");
+
+            // —— 逃逸超时 → 放弃名单+冷却（窗口 3750ms > 超时 2000ms）——
+            fresh();
+            skill.hitTestMethod = 1; skill.prepareTime = 3000;
+            enemies[12] = new FixtureMonster(12, 999, 1001, 500);
+            act.monsterPrepareSkill(900001, 12, 1, 500, 100, 0, 0, 0);
+            var t3:int = getTimer();
+            var stuck:BossDodge = new BossDodge(resolve, log);
+            check(stuck.escapeTarget(t3, me) != null, "the long-window threat starts an escape");
+            var notes:String = logs.join("\n");
+            check(stuck.escapeTarget(t3 + 2500, me) == null
+                && logs.join("\n").indexOf("逃逸超时放弃") >= 0
+                && logs.join("\n") != notes,
+                "an unescapable boss threat is given up after the timeout");
+            stuck.reset();
+            check(stuck.dodges == 0, "reset clears the escape bookkeeping");
+
+            // —— 集成：战斗策略在危险窗口内优先走出命中框，不甩技能 ——
+            skill.prepareTime = 700;
+            setup();   // 换房：威胁表是进程级静态的，补丁实例仍指向同一个 act
+            registry["control.skill.SkillActOtherRoleControl"] =
+                {getInstance:function():Object { return act; }};
+            fresh();
+            enemies[7] = new FixtureMonster(7, 999, 1001, 500);
+            me.x = 560; me.y = 50;
+            iSkill.castByKey = false;                     // I 不可用，避免技能抢占本拍
+            act.monsterPrepareSkill(900001, 7, 1, 500, 100, 0, 0, 0);
+            var t4:int = getTimer();
+            combat.attackAndAdvance(t4, 710003);
+            check(combat.status == "规避Boss攻击" && count(76) == 0 && count(73) == 0
+                && (keys.state[65] || keys.state[68] || keys.state[87] || keys.state[83]),
+                "the combat engine walks out of a boss danger box before casting anything");
+            check(!JChainBridge.holding,
+                "boss evasion suppresses the virtual J hold for that beat");
+
+            BossDodge.uninstall();
+            check(!BossDodge.installed, "uninstall reports unarmed");
+            var callsBefore:int = calls.length, threatsBefore:int = BossDodge.threatCount;
+            act.monsterPrepareSkill(900001, 7, 1, 500, 100, 0, 0, 0);
+            check(calls.length == callsBefore + 1 && BossDodge.threatCount == threatsBefore,
+                "uninstall restores the original callback and stops recording threats");
         }
 
         private function testJChainFilter():void
@@ -1138,6 +1431,49 @@ package
             check(!filter.virtualHolding && !JChainBridge.holding,
                 "bridge clear releases both the bridge and the filter");
             JChainBridge.filter = null;
+
+            // 28. 窗口挂后台（未选中）：挂机脚本的虚拟按住不再被"窗口未激活"门挡住。
+            //     staticCFG.isStageActivate 只由窗口焦点驱动（StateGamePlay.onStageFoucsInActive），
+            //     并非游戏按键闸门——KeyControl.doKeyDown / keyDownToCastSkill 都不查它
+            //     （2026-10-24 用户实测：窗口挂后台后不再用 J 普通攻击）。
+            reset();
+            stageActive = false;                                  // 窗口失焦
+            filter.setVirtualHold(true);
+            filter.tick(25000);
+            check(downs.length == 1 && downs[0] == 74,
+                "virtual hold keeps firing while the window is in the background");
+            filter.tick(25200);
+            check(downs.length == 2, "the background cadence is unchanged");
+            filter.setVirtualHold(false);
+
+            // 大厅与聊天输入仍对虚拟按住生效（放宽的只有"窗口激活"）
+            reset();
+            filter.setVirtualHold(true);
+            commonArea = true;
+            filter.tick(25300);
+            check(downs.length == 0, "the common area (hall) still blocks the virtual hold");
+            commonArea = false; chatFocused = true;
+            filter.tick(25400);
+            check(downs.length == 0, "chat input focus still blocks the virtual hold");
+
+            // 29. 物理按住仍受"窗口激活"门约束：失焦后玩家其实早已松手，
+            //     而 Flash 不会为失焦期间松开的键派发 KEY_UP，_phys 可能残留。
+            reset();
+            physicalDown(26000);
+            stageActive = false;
+            filter.tick(26040);
+            check(downs.length == 0, "physical hold stays gated by window activation");
+
+            // 30. clearPhysical()：Hook 在 DEACTIVATE 时清掉物理按住记录，
+            //     重新聚焦后不会因残留 _phys 无限连发。
+            reset();
+            physicalDown(27000);
+            filter.tick(27040);
+            check(downs.length == 1, "a focused physical hold fires the chain");
+            filter.clearPhysical();
+            filter.tick(27200);
+            check(downs.length == 1,
+                "clearing the physical state on focus loss prevents stale-key spam");
         }
     }
 }
@@ -1181,6 +1517,8 @@ class FixtureMonster
     public var social:int = 2;
     public var xRange:int = 40;
     public var yRange:int = 40;
+    public var isDead:Boolean = false;
+    public var panelDir:int = 1;
 
     public function FixtureMonster(instanceId:int, configurationId:int, map:int, positionX:Number)
     {
