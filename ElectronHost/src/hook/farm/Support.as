@@ -15,29 +15,12 @@
             return tf;
         }
 
-        // ===== 日志（只写本地文件，不在页面显示） =====
-        private function logLine(msg:String):void
-        {
-            var ts:String = _t0 < 0 ? "" : ((getTimer() - _t0) / 1000).toFixed(1) + "s ";
-            postLog(ts + msg + "\n");
-        }
-
-        private function postLog(text:String):void
-        {
-            try
-            {
-                var loader:URLLoader = new URLLoader();
-                loader.dataFormat = URLLoaderDataFormat.TEXT;
-                var req:URLRequest = new URLRequest("/www_sjsj/myt/hook-log");
-                req.method = URLRequestMethod.POST;
-                req.contentType = "text/plain;charset=UTF-8";
-                req.data = text;
-                loader.load(req);
-            }
-            catch (err:Error)
-            {
-            }
-        }
+        // ===== 日志（已全部移除） =====
+        // 2026-11-08 用户确认：所有功能均已测试完毕，日志彻底清除（含日志文件）。
+        // logLine/logForce 保留为空函数：模块中数百处调用点无需改动，编译不受影响，
+        // 不再产生任何日志文件写入 / HTTP POST / 网络请求。
+        private function logLine(msg:String):void { }
+        private function logForce(msg:String):void { }
 
         // FPS 面板追加：出战武魂编号 + 进行中的副本编号（房间 > 日常/F4 目标 > 0）。
         private function fpsExtraText():String

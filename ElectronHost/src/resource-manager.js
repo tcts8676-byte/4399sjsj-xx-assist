@@ -1,24 +1,17 @@
 'use strict';
 
-// SWF 资源文件管理（严格本地加载模式的数据面）：
-//   - 本地仓库 flashsource/：按「去掉版本目录后的真实路径」直接放文件
-//     （flashsource/main_*.swf、flashsource/resource/moduleRes/*.swf…），
-//     打包时随应用进入应用根目录；换 resVersion 只覆盖同名文件，不留多版本副本；
-//   - 文件清单 flashsource/swf-manifest.json：每个 key 记录 resVersion/etag/size
-//     与运行期观察状态，刷新按 game.html 的 resVersion 逐条校验；
-//   - 应用目录可写 → 读写应用根 flashsource/；只读（如 Program Files）→
-//     写 %userData%/flashsource/，读时两处都找（应用根那份当预置种子）；
+// SWF 资源清单管理（动态资源缓冲已于 2026-11-08 移除）：
+//   - 文件清单 flashsource/swf-manifest.json：每个 key 记录 resVersion/etag/size，
+//     供「更新资源文件」手动刷新时逐条校验（下载静态资源用）；
 //   - 刷新 refresh()：抓 game.html → 逐条 HEAD 校验 → 补全下载 → 清扫无主文件；
-//   - 每周四第一次启动自动刷新 maybeWeeklyRefresh()；
-//   - observe()：游戏运行时经代理发来的 SWF 请求都会记账（发现新资源/缺失）。
+//   - 每周四第一次启动自动刷新 maybeWeeklyRefresh()。
 //
-// 严格模式下 game-window 只读本地仓库，缺失直接 404（见 swf-proxy.js）。
+// 游戏运行期的 SWF 一律回源（不再读本地 flashsource，见 swf-proxy.js）。
 
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const zlib = require('zlib');
-const seed = require('./swf-seed');
 
 const DEFAULT_ORIGIN = 'http://sjsj-client.wanwan4399.com';
 const GAME_HTML_PATH = '/www_sjsj/game.html';
@@ -42,8 +35,6 @@ let manifest = null;
 let storeIndex = new Map(); // key -> 本地文件绝对路径（多根时先命中者优先）
 let updating = false;
 let progress = null;
-let saveTimer = null;
-let lastFoundEmit = 0;
 
 function log(msg) {
   try { logFn(msg); } catch (e) { /* ignore */ }
@@ -66,22 +57,6 @@ function normalizePath(p) {
 function versionInPath(p) {
   const m = /^\/www_sjsj\/(\d{8,})\//.exec(p);
   return m ? m[1] : null;
-}
-
-function isSwfPath(p) {
-  return /\.swf$/i.test(String(p || '').split('?')[0]);
-}
-
-function parseSwfUrl(rawUrl) {
-  let u;
-  try { u = new URL(rawUrl); } catch (e) { return null; }
-  if (!isSwfPath(u.pathname)) return null;
-  return {
-    host: u.hostname,
-    version: versionInPath(u.pathname),
-    key: normalizePath(u.pathname),
-    query: u.search || ''
-  };
 }
 
 // key + resVersion -> 完整 URL（?v= 按原记录的写法补/不补）
@@ -121,9 +96,8 @@ function emptyManifest() {
     host: host,
     resVersion: null,
     gameVersion: null,
-    seeded: false,
     entries: {},
-    retired: {}, // 换版本号改名后废弃的旧 key（applySeed 不再复活它们）
+    retired: {}, // 换版本号改名后废弃的旧 key
     lastRefresh: null,
     lastThursday: null
   };
@@ -142,44 +116,11 @@ async function loadManifest() {
   return emptyManifest();
 }
 
-function save() {
-  if (!manifestFile) return;
-  const tmp = manifestFile + '.tmp';
-  const data = JSON.stringify(manifest, null, 1);
-  fs.promises.writeFile(tmp, data).then(function () {
-    return fs.promises.rename(tmp, manifestFile);
-  }).catch(function () { /* ignore */ });
-}
-
-// 请求/记账很密集，落盘做 1s 合并；应用退出时 saveSync() 兜底。
-function scheduleSave() {
-  if (saveTimer) return;
-  saveTimer = setTimeout(function () {
-    saveTimer = null;
-    save();
-  }, 1000);
-}
-
 function saveSync() {
-  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
   if (!manifestFile || !manifest) return;
   try {
     fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 1));
   } catch (e) { /* ignore */ }
-}
-
-// 种子清单并入 manifest（幂等：只补不存在的 key）
-function applySeed() {
-  let added = 0;
-  for (let i = 0; i < seed.length; i++) {
-    const s = seed[i];
-    if (!manifest.entries[s.p] && !(manifest.retired && manifest.retired[s.p])) {
-      manifest.entries[s.p] = newEntry(s.v);
-      added++;
-    }
-  }
-  if (added) log('seed merged: +' + added + ' entries');
-  return added;
 }
 
 async function walkSwf(dirp, cb) {
@@ -259,118 +200,10 @@ async function init(opts) {
   manifest = await loadManifest();
   manifest.origin = origin;
   manifest.host = host;
-  if (!manifest.seeded) {
-    applySeed();
-    manifest.seeded = true;
-    saveSync();
-  }
   await scanStore();
   log('init done; origin=' + origin + ' dir=' + writeRoot
     + ' entries=' + Object.keys(manifest.entries).length
     + ' stored=' + storeIndex.size + ' resVersion=' + (manifest.resVersion || '-'));
-}
-
-// --- 运行期记账（由 swf-proxy 调用） ----------------------------------------
-
-function observe(rawUrl, served) {
-  if (!manifest) return;
-  const info = parseSwfUrl(rawUrl);
-  if (!info) return;
-  let e = manifest.entries[info.key];
-  if (!e) {
-    e = newEntry(/(^|[?&])v=/.test(info.query));
-    manifest.entries[info.key] = e;
-    log('new swf observed: ' + info.key);
-  }
-  e.observed = true;
-  e.lastSeen = Date.now();
-  if (served) {
-    e.state = 'ok';
-  } else if (e.state !== 'missing') {
-    e.state = 'missing';
-    log('local miss: ' + info.key);
-    // 首次发现缺失 → 通知登录窗提示用户去「更新资源文件」（1 秒节流）
-    const now = Date.now();
-    if (now - lastFoundEmit > 1000) {
-      lastFoundEmit = now;
-      setProgress({ phase: 'found', done: 0, total: 0, current: info.key });
-    }
-  }
-  scheduleSave();
-}
-
-// 严格本地的判定：只有「游戏域 + /www_sjsj/ 下的 .swf」才强制读本地，
-// 其它来源的 SWF（外链、广告位等）一律交回代理透传，避免误伤。
-function isLocalSwf(rawUrl) {
-  if (!manifest) return false;
-  let u;
-  try { u = new URL(rawUrl); } catch (e) { return false; }
-  return u.hostname === host && /^\/www_sjsj\//.test(u.pathname) && isSwfPath(u.pathname);
-}
-
-// 本地缺失/版本对不上的兜底：回源拉取该 SWF 并落库，字节交给游戏先用。
-// 没有这一步，运行时才按需加载的模块（MusicSetting、CatchSoulSelect 这类
-// 不在 game.html 静态清单里的）会拿到 404，Flash Loader 永远等待 → 功能卡死。
-async function fetchMissingSwf(rawUrl) {
-  if (!manifest) return null;
-  const info = parseSwfUrl(rawUrl);
-  if (!info) return null;
-  let got = null;
-  try {
-    got = await request(rawUrl, 'GET');
-  } catch (e) {
-    log('fallback fetch err ' + info.key + ': ' + e.message);
-    return null;
-  }
-  if (got.status !== 200 || !got.body || !got.body.length) {
-    log('fallback fetch HTTP ' + (got.status || '-') + ' ' + info.key);
-    return null;
-  }
-  const body = decodeBody(got.body, got.headers['content-encoding']);
-  try {
-    const entry = await storeFile(info.key, rawUrl, got.headers, body);
-    entry.state = 'ok';
-    entry.observed = true;
-    entry.lastSeen = Date.now();
-    entry.lastOk = Date.now();
-    scheduleSave();
-    log('fallback stored: ' + info.key + ' ' + body.length + 'B');
-  } catch (e) {
-    log('fallback store err ' + info.key + ': ' + e.message);
-  }
-  const headers = {
-    'content-type': 'application/x-shockwave-flash',
-    'cache-control': 'public, max-age=3600'
-  };
-  if (got.headers.etag) headers.etag = got.headers.etag;
-  if (got.headers['last-modified']) headers['last-modified'] = got.headers['last-modified'];
-  return { status: 200, headers: headers, body: body };
-}
-
-// 严格本地：命中本地文件才返回 200 响应，否则 null（代理回 404）
-async function serveSwf(rawUrl) {
-  if (!manifest) return null;
-  const info = parseSwfUrl(rawUrl);
-  if (!info) return null;
-  const file = storeIndex.get(info.key);
-  if (!file) return null;
-  const entry = manifest.entries[info.key];
-  // 本地文件属于别的版本 → 视为缺失（宁可 404 也不给错版本的字节）
-  if (info.version && entry && entry.rv && info.version !== entry.rv) return null;
-
-  let body;
-  try {
-    body = await fs.promises.readFile(file);
-  } catch (e) {
-    return null;
-  }
-  const headers = {
-    'content-type': 'application/x-shockwave-flash',
-    'cache-control': 'public, max-age=3600'
-  };
-  if (entry && entry.etag) headers.etag = entry.etag;
-  if (entry && entry.lastModified) headers['last-modified'] = entry.lastModified;
-  return { status: 200, headers: headers, body: body };
 }
 
 // --- HTTP 工具 ---------------------------------------------------------------
@@ -604,8 +437,6 @@ async function refresh(opts) {
     summary.resVersion = info.resVersion;
     log('refresh(' + reason + '): resVersion=' + info.resVersion + ' gameVersion=' + (info.gameVersion || '-'));
 
-    applySeed();
-
     const ctx = {
       resVersion: info.resVersion,
       gameVersion: info.gameVersion,
@@ -753,10 +584,6 @@ module.exports = {
   init: init,
   refresh: refresh,
   maybeWeeklyRefresh: maybeWeeklyRefresh,
-  serveSwf: serveSwf,
-  fetchMissingSwf: fetchMissingSwf,
-  isLocalSwf: isLocalSwf,
-  observe: observe,
   status: status,
   saveSync: saveSync,
   onProgress: null

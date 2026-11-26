@@ -720,23 +720,12 @@ package
         {
             _message = message;
             notifyStatus();
+            // 日志彻底移除：_log 是 Hook 的空 logLine 回调（不产生任何输出/网络请求），
+            // 不再有 URLLoader POST /www_sjsj/myt/hook-log 的兜底分支。
             if (_log != null)
             {
                 _log("[F6校场] " + message + "　已开" + _matchCount + "场");
-                return;
             }
-            try
-            {
-                var log:URLLoader = new URLLoader();
-                log.addEventListener(IOErrorEvent.IO_ERROR, function(event:Event):void {});
-                log.addEventListener(SecurityErrorEvent.SECURITY_ERROR, function(event:Event):void {});
-                var request:URLRequest = new URLRequest("/www_sjsj/myt/hook-log");
-                request.method = URLRequestMethod.POST;
-                request.contentType = "text/plain;charset=UTF-8";
-                request.data = "[一键PK] " + message + "\n";
-                log.load(request);
-            }
-            catch (error:Error) { }
         }
 
         private function notifyStatus():void

@@ -43,12 +43,12 @@
         {
             if (_aiTickId < 0) _aiTickId = setInterval(aiTick, 100);
             logLine("[AI托管] 100ms 战斗节拍已启动；当前模式=" + aiModeName()
-                + "（默认关闭AI，F11 切换）");
+                + "（默认关闭AI，可从底部菜单切换）");
         }
 
         private function aiToggle():void
         {
-            aiSet(!(_aiAssist || _aiConnecting), "用户按 F11");
+            aiSet(!(_aiAssist || _aiConnecting), "用户点击菜单");
         }
 
         private function aiSet(on:Boolean, reason:String):void
@@ -67,7 +67,7 @@
                 _aiAssist = false;
                 battleAIReset();
                 _battleAILastAction = "";
-                logLine("[AI托管] " + reason + " → 已关闭；F1/F2/F4 全部使用离线战斗托管");
+                logLine("[AI托管] " + reason + " → 已关闭；刷图使用本地离线战斗托管");
             }
             if (_frameRateControl) _frameRateControl.refresh();
             hudUpdate();
@@ -149,7 +149,7 @@
                     {
                         _aiConnecting = false;
                         _aiAssist = true;
-                        logLine("[AI托管] 已开启AI托管战斗；F1/F2/F4 共用本地TCP 127.0.0.1:8767");
+                        logLine("[AI托管] 已开启AI托管战斗；刷图共用本地TCP 127.0.0.1:8767");
                         if (_frameRateControl) _frameRateControl.refresh();
                         hudUpdate();
                     }

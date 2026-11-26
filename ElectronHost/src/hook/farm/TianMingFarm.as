@@ -108,12 +108,35 @@
         private var _tmReviveClicked:Boolean = false; // 本死亡已点过复活按钮
         private var _tmReviveAt:int = 0;        // 最近一次点复活的时间
         private static const TM_CLEARS_PER_DUNGEON:int = 10; // 每副本刷10次再换下一个
+        // 窗口菜单配置（mytTMStart）
+        private var _tmMaxRounds:int = 0;        // 0=无限次
+        private var _tmSelectedDungeon:int = 0;  // 0=全部
+        private var _tmUseFruit:Boolean = true;  // 体力不足时吃活力果
+        private var _tmUseSoulUpgrade:Boolean = true; // 能量满时武魂升级
 
         // ===== F2 天命兽剧情副本 =====
         // 流程：PREP(体力/能量维护) → MAP(开天命兽图) → SELECT(取下一个剧情id)
         //       → ENTER(requestAccessToOnePass+进本) → LOADING → FIGHT(蓄力I/CD跑位/走向传送门)
         //       → EVALUATE(点快进) → REWARD(抽牌+确定) → EXIT(leaveInstance) → 循环
         // 能量满(nowExp>=maxExp) → GP升备选武魂；体力不足 → 吃活力果
+        // 窗口菜单启动天命兽：先应用配置，再走和原来完全一样的 toggleTM
+        private function tmStartConfigured(count:int, dungeon:int, fruit:Boolean, soul:Boolean):void
+        {
+            _tmMaxRounds = count < 0 ? 0 : count;
+            _tmSelectedDungeon = dungeon < 0 ? 0 : dungeon;
+            _tmUseFruit = fruit;
+            _tmUseSoulUpgrade = soul;
+            toggleTM(false);
+        }
+
+        // 窗口菜单启动星魂石：先应用配置（吃活力果 / 刷副本次数），再走和原来完全一样的 toggleTM
+        private function starStartConfigured(count:int, fruit:Boolean):void
+        {
+            _tmMaxRounds = count < 0 ? 0 : count;
+            _tmUseFruit = fruit;
+            toggleTM(true);
+        }
+
         private function toggleTM(star:Boolean = false):void
         {
             if (_tmOn)
@@ -156,7 +179,7 @@
                 logLine("[星魂石] F4启动：只循环副本 Code=160121");
             else
                 logLine("[天命兽] 天命兽剧情启动：先检查体力/能量…");
-            logLine("[F2战斗] 托管=" + aiModeName() + "（F11 切换）");
+            logLine("[天命兽战斗] 托管=" + aiModeName() + "（可从底部菜单切换AI）");
             tmSetState(TM_PREP);
             if (_tmTickId < 0)
             {
@@ -343,8 +366,8 @@
                 starPrepTick(now);
                 return;
             }
-            // 能量满 → GP升级（优先，升级完回来继续）
-            if (tmEnergy() >= tmMaxEnergy() && tmMaxEnergy() > 0)
+            // 能量满 → GP升级（优先，升级完回来继续）；菜单可关闭
+            if (_tmUseSoulUpgrade && tmEnergy() >= tmMaxEnergy() && tmMaxEnergy() > 0)
             {
                 // 检查是否有可升级的武魂，没有则跳过GP直接进副本
                 if (tmFindBackupSoulToUpgrade() > 0)
@@ -358,8 +381,8 @@
                     logLine("[天命兽] 能量已满但无可升级武魂 → 跳过GP直接进副本");
                 }
             }
-            // 体力不足 → 吃活力果
-            if (tmVit() < TM_VIT_MIN && now - _tmVitUsedAt > 8000)
+            // 体力不足 → 吃活力果（菜单可关闭）
+            if (_tmUseFruit && tmVit() < TM_VIT_MIN && now - _tmVitUsedAt > 8000)
             {
                 if (tmUseVitalityFruit())
                 {
@@ -372,6 +395,11 @@
                     tmStop("体力为0且找不到活力果，请手动补充");
                     return;
                 }
+            }
+            else if (!_tmUseFruit && tmVit() <= 0)
+            {
+                tmStop("体力为0（未勾选吃活力果），请手动补充");
+                return;
             }
             // 打开天命兽地图
             if (tmOpenBeastMap())
@@ -433,6 +461,11 @@
                 var required:int = Math.max(0, int(ad["vit"]));
                 if (tmVit() < required)
                 {
+                    if (!_tmUseFruit)
+                    {
+                        tmStop("活力不足（未勾选吃活力果），请手动补充");
+                        return;
+                    }
                     if (now - _tmVitUsedAt < 8000) { _tmMsg = "等待活力恢复…"; return; }
                     if (_starVitalityTries >= 3 || !tmUseVitalityFruit())
                     {
@@ -1000,8 +1033,19 @@
         {
             _tmRounds++;
             _tmDungeonClears++;
+            if (_tmMaxRounds > 0 && _tmRounds >= _tmMaxRounds)
+            {
+                tmStop("已完成指定次数 " + _tmRounds + " 次");
+                return;
+            }
             if (_starOn)
             {
+                // 2026-10-25 用户要求：7种星魂碎片（地水火风暗雷冰）都达到9999上限时停止刷图
+                if (tmCheckStarStoneMax())
+                {
+                    tmStop("7种星魂碎片均已达到9999上限");
+                    return;
+                }
                 _tmDungeonIdx = 0;
                 _tmEnterFails = 0;
                 logLine("[星魂石] 完成第 " + _tmRounds + " 轮，继续" + _tmDungeonNames[_tmDungeonIdx]);
@@ -1025,6 +1069,32 @@
             }
             tmReleaseMove();
             tmSetState(TM_PREP);
+        }
+
+        // 检查7种星魂碎片（地水火风暗雷冰）是否都达到9999上限
+        // 源码：OrbmentModule.as:65 STONE_LIMIT_NAME=["无","地","水","火","风","暗","电","冰",...]
+        //       OrbmentModule.as:193 getStoneCountByType(type):int
+        //       OrbmentModule.as:363 上限9999
+        private function tmCheckStarStoneMax():Boolean
+        {
+            var om:* = null;
+            var inst:* = null;
+            var counts:Array = [];
+            var t:int = 1;
+            var c:int = 0;
+            om = def("func.orbment.OrbmentModule");
+            if (!om) return false;
+            inst = om["getInstance"]();
+            if (!inst) return false;
+            while (t <= 7)
+            {
+                c = int(inst["getStoneCountByType"](t));
+                counts.push(c);
+                if (c < 9999) return false;
+                t++;
+            }
+            logLine("[星魂石] ★ 7种碎片均达上限：" + counts.join(",") + " ✓");
+            return true;
         }
 
         // ===== GP升级：能量满时升级备选武魂 =====
@@ -1110,19 +1180,11 @@
                     {
                         return;
                     }
-                    // 从背包装备下一个武魂到空槽
-                    var newSlot:int = tmEquipNextSoul();
-                    if (newSlot > 0)
-                    {
-                        logLine("[天命兽] 已从背包装备新武魂到槽 " + newSlot);
-                        _tmGpStep = GP_FIND;
-                        _tmSince = now;
-                    }
-                    else
-                    {
-                        logLine("[天命兽] 背包没有可装备的武魂了");
-                        _tmGpStep = GP_FIND;
-                    }
+                    // 2026-10-25 用户要求：删除背包查找武魂逻辑，不装备新武魂
+                    // 直接回到 GP_FIND 检查备战席上是否还有可升级的武魂
+                    logLine("[天命兽] 武魂已封印，检查备战席是否有更多可升级武魂");
+                    _tmGpStep = GP_FIND;
+                    _tmSince = now;
                     break;
             }
         }
@@ -1189,6 +1251,21 @@
                 _tmDungeonInfoList.push(infoStr);
             }
             logLine("[天命兽] 使用硬编码副本列表共 " + _tmDungeonList.length + " 个：" + _tmDungeonList.join(","));
+            // 菜单"指定副本"：0=全部，否则只刷选中的那一个
+            if (_tmSelectedDungeon > 0)
+            {
+                var sel:int = TM_DUNGEON_IDS.indexOf(_tmSelectedDungeon);
+                if (sel >= 0)
+                {
+                    _tmDungeonList = [int(TM_DUNGEON_IDS[sel])];
+                    _tmDungeonNames = [String(TM_DUNGEON_NAMES[sel])];
+                    logLine("[天命兽] 指定副本：" + _tmDungeonNames[0]);
+                }
+                else
+                {
+                    logLine("[天命兽] 指定副本 id=" + _tmSelectedDungeon + " 不在列表，改刷全部");
+                }
+            }
         }
 
         // 兜底副本id列表（天命兽剧情常见段，运行时会用真实数据覆盖）

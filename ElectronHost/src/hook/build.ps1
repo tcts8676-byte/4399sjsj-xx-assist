@@ -31,7 +31,7 @@ Set-Content -LiteralPath $sourceFile -Value $content -Encoding UTF8 -NoNewline
 & $Java "-Dflexlib=$FlexSdk\frameworks" -jar $Compiler `
     '-load-config=' "-source-path+=$PSScriptRoot" "-source-path+=$(Join-Path $PSScriptRoot '..\util')" "-output=$Output" `
     '-swf-version=11' "-external-library-path+=$PlayerGlobal" `
-    '-debug=false' '-optimize=true' '-includes+=mythkF5' '-includes+=mythkF9' '-includes+=JChainFilter' "$PSScriptRoot\Hook.as"
+    '-debug=false' '-optimize=true' '-includes+=mythkF5' '-includes+=mythkF9' '-includes+=JChainFilter' '-includes+=AttackRate' "$PSScriptRoot\Hook.as"
 if ($LASTEXITCODE -ne 0) { throw "Hook build failed: $LASTEXITCODE" }
 "Built: $Output"
 "Build time: $buildTime"

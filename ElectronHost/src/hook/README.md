@@ -5,9 +5,19 @@
 
 ---
 
-## 快速索引（按 F 键 → 脚本）
+## 入口变更（2026-11-22）
 
-| 快捷键 | 脚本文件 | 说明 |
+- **所有功能改由游戏窗口底部 HTML 功能菜单点击触发**，F1~F12 / Ctrl+F1 / F10 / Shift+F10 的键盘绑定已全部移除（只保留底层按键记录给 J连段和采集示范）。
+- 菜单结构：`基础`（J连/攻频/采集/帧率/AI托管/魂器捕捉/帮助，含**当前出战武魂属性**：等级+气血/内力/攻击/防御/暴击/闪避/坚韧/命中，走 `SoulAttrCalculater` 同源实时刷新）、`刷材料`（日常 / 星魂 / 天命兽 / 轮回莲台 / 城池）、`PK`。
+- 魂器捕捉**不再自动选魂**：子页下拉框列出全部"魂器裂魂"武魂，必须由下拉框指定要抓的武魂；未选择时点"开始"会提示"请先选择要捕捉的武魂"。
+- 武魂列表读取顺序（hook 域解析不到 `ui.godcatch.*`/`cfg.Global` 时逐级兜底）：① `GodCatchControl.getList()`（面板打开即有）→ ② 直接读 `propCatchGod` 配置（`cfg.Global.g_ResourcesManager`）→ ③ 扫描已打开捕捉面板显示列表 → ④ **协议 1129 拦截**（服务器回包里的武魂 + `g_soulKeyBox` 名字）。1129 兜底依赖 `signal.NetData.g_msgDic`（hook 域可解析），由 `_ensure1129()` 幂等包装，主动发 1128（`net.SendData`）触发服务器回包。
+- 星魂子页 7 种碎片总数 = `GameData.g_orbmentList[color*1000]`（与「神将星魂」面板顶部 `NewOrbmentPageStone.refreshSepith()` 完全一致）。注意不能对 `g_orbmentList` 按 `getStoneById(id).color` 求和（含非碎片物品偏大），也不能用 `m_itemCountArr`（只含 0→正 的石头，不完整）。
+- 新增 `farm/LotusTower.as`：轮回莲台自动挑战。只走游戏公开挑战入口（`ThousandTowerControl.openThousandTower` / `requestEnterLayer` / `isCurrLayer`）与正常换魂控制器（`ChangeSoulControl.tryChangeSoul`），**不改伤害、怪物 AI 或生存校验**；四备战武魂按 I→L 轮换，Boss 追踪/地面危险区优先躲避，死亡继续闯本，连续失败 10 次或到达 220 层上限停止。
+- SWF 经本地代理链接 `/www_sjsj/myt/hook.swf` 提供，编译 `build.ps1` 后按文件 mtime 自动更新；可用 `node tools/verify-hook-link.js` 校验链接返回的字节与 `dist/hook.swf` 一致。
+
+## 快速索引（表中 F 键为历史标识，现已全部改为菜单点击）
+
+| 历史快捷键 | 脚本文件 | 说明 |
 |--------|----------|------|
 | **F1** | `farm/CampaignFarm.as` | 城池征战（10 城 + 3 种 BOSS 轮换，每 30s 扫描） |
 | **F2** | `farm/TianMingFarm.as` | 天命兽（BOSS + 3 种日常本，每 30s 扫描） |

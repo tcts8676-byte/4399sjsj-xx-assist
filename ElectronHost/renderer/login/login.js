@@ -352,20 +352,21 @@
 
   function renderResStatus(st) {
     if (!st || !st.ready) {
-      setResStatus('本地资源状态不可用', 'err');
+      setResStatus('资源状态不可用', 'err');
       return;
     }
     if (!st.proxyEnabled) {
-      setResStatus('本地资源加载未启用（MAIYATANG_NO_LOCAL_SWF=1）', 'warn');
+      setResStatus('资源代理未启动', 'warn');
       return;
     }
     const ver = st.resVersion ? ' · 版本 ' + st.resVersion : '';
-    const base = '本地 SWF ' + st.stored + '/' + st.total + ver;
+    const base = '资源清单 ' + st.total + ' 项' + ver;
     if (st.total && st.stored === 0) {
-      setResStatus(base + ' · 尚未下载，请点击右上角「更新资源文件」', 'err');
+      // 动态缓冲已移除：游戏直连官方源站，本地 SWF 仅作手动预下载（可选，非必需）
+      setResStatus(base + ' · 游戏直连官方源站，无需本地 SWF（可点右上角预下载）', 'ok');
     } else if (st.missing > 0) {
       const extra = st.observedMissing ? '，其中 ' + st.observedMissing + ' 个为游戏运行时新发现' : '';
-      setResStatus(base + ' · 缺失 ' + st.missing + extra + '，可点击右上角补全', 'warn');
+      setResStatus(base + ' · 未下载 ' + st.missing + extra + '（可选，点右上角补全）', 'ok');
     } else {
       const last = st.lastRefresh && st.lastRefresh.ok
         ? ' · 上次更新 ' + fmtTime(st.lastRefresh.at)

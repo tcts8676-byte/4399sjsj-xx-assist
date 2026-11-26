@@ -3,17 +3,15 @@ package
     import flash.display.Sprite;
     import flash.display.Stage;
     import flash.events.Event;
-    import flash.events.KeyboardEvent;
     import flash.events.MouseEvent;
     import flash.system.ApplicationDomain;
     import flash.text.TextField;
     import flash.text.TextFormat;
-    import flash.ui.Keyboard;
     import flash.utils.getDefinitionByName;
     import flash.utils.getQualifiedClassName;
     import flash.utils.getTimer;
 
-    // Start at 60 after login; F10 cycles 30/60/120/180. Measure ENTER_FRAME updates,
+    // Start at 60 after login; the bottom menu cycles 30/60/120/180. Measure ENTER_FRAME updates,
     // not display presentation, and preserve the target across scene resets.
     public class FrameRateControl
     {
@@ -30,15 +28,15 @@ package
         private var _frames:int = 0;
         private var _reportAt:int = -1;
         private var _target:int = 60;
-        private var _held:Boolean = false;
         private var _actual:Number = -1;
         private var _overlay:Sprite;
         private var _text:TextField;
         private var _info:Function;
         private var _lastFrameAt:int = -1;
         private var _lastStallAt:int = -1000000;
-        // 浮层显示开关（Shift+F10）：原先没有任何办法关掉它，会一直盖住游戏左上角的 UI。
-        private var _visible:Boolean = true;
+        // 2026-11-22 用户要求：删除所有在游戏图像上显示的遮盖层（含 FPS 浮层）。
+        // 帧率控制本身保留（菜单"帧率"按钮仍可循环 30/60/120/180），只不再绘制浮层。
+        private var _visible:Boolean = false;
         private var _dragging:Boolean = false;
         private var _dragOffX:Number = 0;
         private var _dragOffY:Number = 0;
@@ -51,10 +49,6 @@ package
             _info = info;
             stage.addEventListener(Event.ENTER_FRAME, onFrame, false, 1000);
             stage.addEventListener(Event.EXIT_FRAME, enforceRate);
-            stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown, true, 1000);
-            stage.addEventListener(KeyboardEvent.KEY_DOWN, onKeyDown, false, 1000);
-            stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp, true, 1000);
-            stage.addEventListener(KeyboardEvent.KEY_UP, onKeyUp, false, 1000);
             stage.addEventListener(Event.DEACTIVATE, resetSample);
             stage.addEventListener(Event.ACTIVATE, resetSample);
         }
@@ -84,7 +78,7 @@ package
                 _reportAt = now + 3000;
                 _stage.frameRate = _target;
                 showRate();
-                _log("[F10帧率] 进入游戏，已自动设为 60 FPS");
+                _log("[帧率] 进入游戏，已自动设为 60 FPS");
                 return;
             }
             enforceRate(e);
@@ -99,39 +93,15 @@ package
             if (_reportAt >= 0 && now >= _reportAt)
             {
                 _reportAt = -1;
-                _log("[F10帧率采样] target=" + _target + " stage=" + _stage.frameRate
+                _log("[帧率采样] target=" + _target + " stage=" + _stage.frameRate
                     + " actual=" + _actual.toFixed(1));
             }
         }
 
-        private function onKeyDown(e:KeyboardEvent):void
+        // 窗口底部菜单"帧率"按钮：循环 30/60/120/180。
+        public function toggleRate():void
         {
-            // Shift+F10 显示/隐藏浮层：原先没有任何办法关掉它，会一直盖住游戏左上角 UI。
-            if (e.keyCode == Keyboard.F10 && e.shiftKey && !e.ctrlKey && !e.altKey)
-            {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                if (_held) return;
-                _held = true;
-                _visible = !_visible;
-                if (_visible)
-                {
-                    if (_overlay != null && _overlay.parent == null) _stage.addChild(_overlay);
-                    showRate();
-                }
-                else if (_overlay != null && _overlay.parent != null)
-                {
-                    _stage.removeChild(_overlay);
-                }
-                _log("[F10帧率] 浮层显示=" + (_visible ? "开" : "关")
-                    + "（Shift+F10 切换，浮层可直接拖拽移动）");
-                return;
-            }
-            if (!_enabled || e.keyCode != Keyboard.F10 || e.ctrlKey || e.altKey || e.shiftKey) return;
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            if (_held) return;
-            _held = true;
+            if (!_enabled) return;
             _target = _target == 30 ? 60 : (_target == 60 ? 120 : (_target == 120 ? 180 : 30));
             _stage.frameRate = _target;
             _frames = 0;
@@ -139,21 +109,13 @@ package
             _actual = -1;
             _reportAt = _since + 3000;
             showRate();
-            _log("[F10帧率切换] target=" + _target);
+            _log("[帧率切换] target=" + _target);
         }
 
-        private function onKeyUp(e:KeyboardEvent):void
-        {
-            if (e.keyCode != Keyboard.F10) return;
-            _held = false;
-            if (!_enabled || e.ctrlKey || e.altKey || e.shiftKey) return;
-            e.preventDefault();
-            e.stopImmediatePropagation();
-        }
+        public function get targetRate():int { return _target; }
 
         private function resetSample(e:Event):void
         {
-            _held = false;
             _frames = 0;
             _since = getTimer();
             _actual = -1;
@@ -237,7 +199,7 @@ package
 
         private function showRate():void
         {
-            if (!_visible) return;      // Shift+F10 隐藏后不再重画、也不再挂回 stage
+            if (!_visible) return;
             if (!_overlay)
             {
                 _overlay = new Sprite();
@@ -245,7 +207,7 @@ package
                 _overlay.x = 4;
                 _overlay.y = 4;
                 // mouseEnabled 打开是为了拖拽；代价是这块约 220x20 的区域会挡住下面的
-                // 点击——所以配了 Shift+F10 隐藏和拖拽，不用时直接藏掉或拖到空白处。
+                // 点击；帧率浮层可拖拽到不遮挡的位置。
                 _overlay.mouseEnabled = true;
                 _overlay.mouseChildren = false;
                 _overlay.addEventListener(MouseEvent.MOUSE_DOWN, onOverlayDown);

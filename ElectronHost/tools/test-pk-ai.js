@@ -55,7 +55,7 @@ async function main() {
       python.on('exit', function (code) { clearTimeout(timeout); reject(new Error('trainer exited: ' + code + stderr)); });
     });
     process.env.MYT_PK_AI_URL = endpoint;
-    await proxy.start({ resource: { isLocalSwf: function () { return false; } }, log: function () {} });
+    await proxy.start({ log: function () {} });
     const port = proxy.getPort();
     const profile = { soul: 123, name: 'integration fixture, not real Sun Ce data', context: 'hook-test',
       movement: { left: 65, right: 68, up: 87, down: 83, jump: 75 }, skills: [{ key: 74, id: 1 }] };

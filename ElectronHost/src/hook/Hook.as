@@ -8,6 +8,7 @@ package
     import flash.events.IOErrorEvent;
     import flash.events.KeyboardEvent;
     import flash.events.MouseEvent;
+    import flash.external.ExternalInterface;
     import flash.net.URLLoader;
     import flash.net.URLLoaderDataFormat;
     import flash.net.URLRequest;
@@ -37,6 +38,8 @@ package
 
         include "farm/ProtoBridge.as";
 
+        include "farm/NetCapture.as";
+
         include "farm/AIBattle.as";
 
         include "farm/ManualCapture.as";
@@ -45,11 +48,15 @@ package
 
         include "farm/TianMingFarm.as";
 
+        include "farm/LotusTower.as";
+
         include "farm/FriendshipTree.as";
 
         include "farm/DailyFarm.as";
 
         include "farm/DailySettlement.as";
+
+        include "farm/DailyTasks.as";
 
 
         // ===== 基础设施（按键状态 / 脚本实例 / 帧率控制） =====
@@ -61,6 +68,7 @@ package
         private var _frameRateControl:FrameRateControl;
         private var _jChain:JChainFilter;
         private var _jChainTick:int = -1;
+        private var _attackRate:AttackRate;
 
         public function Hook()
         {
@@ -81,17 +89,19 @@ package
             stage.addEventListener(MouseEvent.CLICK, demoClick, true);
             stage.addEventListener(MouseEvent.MOUSE_MOVE, onDragMove);
             stage.addEventListener(MouseEvent.MOUSE_UP, onDragEnd);
-            postLog("###CLEAR###\n===== Hook 启动 =====\n");
-            logLine("[快捷键] F1城池 F2天命兽 F3日常 F4星魂石 F5魂器 F6校场 "
-                + "F9采集 F10帧率 F11 AI辅助 F12帮助 Ctrl+F1开J连");
-            logLine("[后台学习] 默认关闭，按 F9 开始采集");
+            logLine("[功能菜单] Hook 功能请点击窗口底部菜单启动/关闭；键盘快捷键已解绑");
+            logLine("[后台学习] 默认关闭，可从底部菜单开启采集");
             _frameRateControl = new FrameRateControl(stage, logLine, fpsExtraText);
             // J连段辅助：模块常驻加载但默认关闭，Ctrl+F1 开启/关闭，挂机脚本运行时自动暂停；
             // F1/F2/F3/F4 运行期间由各脚本自动开启，战斗策略经 JChainBridge 虚拟按住驱动。
             _jChain = new JChainFilter(def, logLine, jChainPaused);
             _jChainTick = setInterval(tickJChain, 40);
             JChainBridge.filter = _jChain;
-            logLine("[J连段] 辅助已加载（默认关闭，按 Ctrl+F1 开启）：按住J高速连击（清CD/跳前摇/首帧结算伤害）；F1/F2/F3/F4运行期间自动开启（技能空档期追打J），采集/AI托管时自动暂停");
+            logLine("[J连段] 辅助已加载（默认关闭，可从底部菜单开启）：按住J高速连击（清CD/跳前摇/首帧结算伤害）；刷图运行期间可自动开启，采集/AI托管时自动暂停");
+            // 攻击频率调整（2026-11-03）：默认关闭，可从窗口底部菜单开启；开启后对
+            // 攻击键(I)绑定技能清零/缩放冷却，提升施放频率，并输出技能 id+name。
+            _attackRate = new AttackRate(def, logLine);
+            logLine("[攻击频率] 辅助已加载（默认关闭，可从底部菜单开启）：清零/缩放 I 技能冷却，提高施放频率");
             // Boss 攻击规避（2026-10-24，启动即安装；取代实测无效的怪物静默方案）：
             // 监听服务器 Boss 出手信号（协议 36870/36866），按 SkillData 命中几何
             // 预判地面危险区，战斗策略提前走出命中框（伤害由服务器结算，但玩家坐标
@@ -100,77 +110,468 @@ package
             // 真正的打补丁由 tickJChain 每 40ms 重试直到成功。
             aiStart();
             boot();
+            // 协议抓包：包装所有 g_msgDic 回调，dump 真实服务器回包（重建离线 stub）
+            netcapStart();
+            // 窗口底部 HTML 功能菜单：直接调用命令，不再依赖模拟按键 / 键盘焦点。
+            // JS（game.html 的 preload）拿到 SWF 元素后调 mytCommand("campaign") 等。
+            try
+            {
+                ExternalInterface.addCallback("mytCommand", mytCommand);
+                ExternalInterface.addCallback("mytState", mytState);
+                ExternalInterface.addCallback("mytTMStart", mytTMStart);
+                ExternalInterface.addCallback("mytStarStart", mytStarStart);
+                ExternalInterface.addCallback("mytTMDungeons", mytTMDungeons);
+                ExternalInterface.addCallback("mytLotusToggle", mytLotusToggle);
+                ExternalInterface.addCallback("mytCatchStart", mytCatchStart);
+                ExternalInterface.addCallback("mytCatchSouls", mytCatchSouls);
+                ExternalInterface.addCallback("mytCatchDiag", mytCatchDiag);
+                ExternalInterface.call("mytHookReady");
+            }
+            catch (e:Error)
+            {
+                logLine("[菜单] ExternalInterface 注册失败: " + e.message);
+            }
         }
 
-        // ===== 按键 =====
+        // ===== 按键（只保留底层记录：J连意图、采集示范；功能键全部解绑） =====
+        // F1~F12 / Ctrl+F1 不再由键盘触发，统一走窗口底部菜单（runCommand）。
         private function onKeyDown(e:KeyboardEvent):void
         {
             var key:int = int(e.keyCode);
-            if (key == Keyboard.F1 && e.ctrlKey && !e.altKey && !e.shiftKey)
+            if (!e.ctrlKey && !e.altKey && !e.shiftKey && _jChain) _jChain.noteKeyDown(key);
+            demoKey(e, true);
+        }
+
+        // 底部菜单轮询状态：返回 key=1|key=0|... 格式
+        public function mytState():String
+        {
+            var a:Array = [];
+            a.push("campaign=" + (_zcOn ? 1 : 0));
+            a.push("tm=" + ((_tmOn && !_starOn) ? 1 : 0));
+            a.push("tmrunning=" + ((_tmOn && !_starOn) ? 1 : 0));
+            a.push("tmmax=" + _tmMaxRounds);
+            a.push("star=" + (_starOn ? 1 : 0));
+            a.push("starrunning=" + (_starOn ? 1 : 0));
+            a.push("starrounds=" + (_starOn ? _tmRounds : 0));
+            a.push("starmax=" + (_starOn ? _tmMaxRounds : 0));
+            a.push("daily=" + (_dailyOn ? 1 : 0));
+            a.push("capture=" + ((_mythk && _mythk.capturing) ? 1 : 0));
+            a.push("pk=" + ((_pk && _pk.running) ? 1 : 0));
+            a.push("jchain=" + ((_jChain && _jChain.isEnabled) ? 1 : 0));
+            a.push("attackrate=" + ((_attackRate && _attackRate.on) ? 1 : 0));
+            a.push("collect=" + (_demoOn ? 1 : 0));
+            a.push("ai=" + ((_aiAssist || _aiConnecting) ? 1 : 0));
+            a.push("fps=" + (_frameRateControl ? _frameRateControl.targetRate : 60));
+            a.push("help=" + (_shown ? 1 : 0));
+            a.push("tmrounds=" + _tmRounds);
+            a.push("tmclears=" + _tmDungeonClears);
+            a.push("tmdungeon=" + ((_tmDungeonNames.length > 0 && _tmDungeonIdx < _tmDungeonNames.length)
+                ? _tmDungeonNames[_tmDungeonIdx] : ""));
+            a.push("stones=" + _starStoneCounts());
+            // 星魂石诊断（读不到时用于排查：cls:null / inst:null / noMethod / err:...）
+            a.push("stondiag=" + _starDiag);
+            a.push("lotusrunning=" + (_lotusOn ? 1 : 0));
+            a.push("lotusfloor=" + _lotusFloor);
+            a.push("lotusfails=" + _lotusFailures);
+            a.push("lotusstatus=" + _lotusState);
+            // 基础页：当前出战武魂 + 属性（读不到返回空）
+            a.push("soulname=" + _soulName());
+            a.push("soulinfo=" + _soulInfo());
+            // 魂器捕捉面板：运行状态 + 本次捕获数
+            a.push("catchrounds=" + ((_mythk && _mythk.capturing) ? _mythk.dayCatch : 0));
+            // 魂器捕捉武魂列表诊断（下拉为空时用于排查）
+            a.push("catchdiag=" + (_mythk ? _mythk.catchDiag() : "mythk:null"));
+            a.push("catchcalls=" + (_mythk ? _mythk.catchCalls() : 0));
+            // 魂器捕捉武魂列表（~ 替代 |，避免与状态串的 | 分隔符冲突），经 mytState 可靠投递
+            a.push("catchsouls=" + (_mythk ? _mythk.catchSoulsCached() : ""));
+            return a.join("|");
+        }
+
+        public function mytLotusToggle():void
+        {
+            lotusToggle();
+        }
+
+        // 7 种星魂碎片总数量（地水火风暗电冰），给底部菜单"星魂"子页实时显示。
+        // 与游戏「神将星魂」面板顶部完全一致：每色碎片数 = g_orbmentList[color * 1000]。
+        // 源码：func/newOrbment/NewOrbmentPageStone.as refreshSepith()
+        //   m_sepithNum[i].text = OrbmentModule.getInstance().getItemNum((i+1) * 1000)
+        //   （getItemNum(id) = GameData.g_orbmentList[id]，id 是单个"星魂碎片"物品的 itemId）
+        // 注意：不能对 g_orbmentList 按 stone.color 求和 —— g_orbmentList 含所有星魂相关物品
+        //   （不止 7 个碎片），求和会偏大；也不能用 m_itemCountArr（只含 0→正 的石头，不完整）。
+        // 每 5s 重读一次（7 次 Dictionary 查找），期间返回缓存。
+        private var _starDiag:String = "";
+        private var _starCache:String = "";
+        private var _starCacheAt:int = 0;
+        private function _starStoneCounts():String
+        {
+            if (getTimer() - _starCacheAt < 5000) return _starCache;
+            _starCacheAt = getTimer();
+            _starDiag = "";
+            try
             {
-                e.preventDefault(); e.stopImmediatePropagation();
-                var c1:String = "ctrl-f1";
-                if (_heldKeys[c1]) return;
-                _heldKeys[c1] = true;
-                if (_jChain) _jChain.toggleEnabled();
-                hudUpdate();
-                return;
+                var gd:* = def("data.GameData");
+                if (!gd || !gd["g_orbmentList"]) { _starDiag = "gd:null"; _starCache = ""; return ""; }
+                var list:* = gd["g_orbmentList"];
+                var a:Array = [];
+                for (var t:int = 1; t <= 7; t++)
+                {
+                    a.push(String(int(list[t * 1000])));
+                }
+                _starCache = a.join(",");
+                _starDiag = "ok n=" + _starCache;
+                return _starCache;
             }
-            if (e.ctrlKey || e.altKey || e.shiftKey || !isScriptKey(key))
+            catch (err:Error)
             {
-                if (!e.ctrlKey && !e.altKey && !e.shiftKey && _jChain) _jChain.noteKeyDown(key);
-                demoKey(e, true);
-                return;
+                _starDiag = "err:" + err.message;
+                _starCache = "";
+                return "";
             }
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            if (_heldKeys[key]) return;
-            _heldKeys[key] = true;
-            if (key == Keyboard.F12) { logLine("[按键] F12 触发 → 快捷键帮助"); toggleHelp(); return; }
-            if (key == Keyboard.F9) { logLine("[按键] F9 触发 → 采集上报"); toggleDemo(); return; }
-            if (key == Keyboard.F11) { aiToggle(); hudUpdate(); return; }
+            return "";
+        }
+
+        // 安全检测对象是否有某属性/方法（不抛 #1069）。
+        private function _hasMethod(obj:*, name:String):Boolean
+        {
+            try
+            {
+                return obj[name] != null;
+            }
+            catch (err:Error)
+            {
+                return false;
+            }
+            return false;
+        }
+
+        // 天命兽副本下拉列表：id|名称,id|名称,...（给 HTML 菜单用）
+        public function mytTMDungeons():String
+        {
+            var a:Array = [];
+            for (var i:int = 0; i < TM_DUNGEON_IDS.length; i++)
+            {
+                a.push(String(TM_DUNGEON_IDS[i]) + "|" + String(TM_DUNGEON_NAMES[i]));
+            }
+            return a.join(",");
+        }
+
+        // 天命兽"开始/关闭"按钮：opts = count=N;dungeon=ID;fruit=0/1;soul=0/1
+        public function mytTMStart(opts:String):void
+        {
+            var count:int = 0;
+            var dungeon:int = 0;
+            var fruit:Boolean = true;
+            var soul:Boolean = true;
+            var parts:Array = String(opts || "").split(";");
+            for (var i:int = 0; i < parts.length; i++)
+            {
+                var kv:Array = String(parts[i]).split("=");
+                if (kv.length != 2) continue;
+                var k:String = String(kv[0]);
+                var v:String = String(kv[1]);
+                if (k == "count") count = int(v);
+                else if (k == "dungeon") dungeon = int(v);
+                else if (k == "fruit") fruit = (v == "1");
+                else if (k == "soul") soul = (v == "1");
+            }
+            // 停止不需要校验；启动要走和 runCommand 一样的"先进入游戏"检查
+            if (!_tmOn)
+            {
+                var gd:* = def("data.GameData");
+                if (!gd || !gd["me"] || Number(gd["me"]["maxHP"]) <= 0)
+                {
+                    logLine("[菜单] 请进入游戏后再启动脚本");
+                    ExternalInterface.call("mytNotify", "请先进入游戏，再点此功能");
+                    return;
+                }
+            }
+            tmStartConfigured(count, dungeon, fruit, soul);
+        }
+
+        // 星魂"开始/关闭"按钮：opts = count=N;fruit=0/1
+        public function mytStarStart(opts:String):void
+        {
+            var count:int = 0;
+            var fruit:Boolean = true;
+            var parts:Array = String(opts || "").split(";");
+            for (var i:int = 0; i < parts.length; i++)
+            {
+                var kv:Array = String(parts[i]).split("=");
+                if (kv.length != 2) continue;
+                var k:String = String(kv[0]);
+                var v:String = String(kv[1]);
+                if (k == "count") count = int(v);
+                else if (k == "fruit") fruit = (v == "1");
+            }
+            // 停止不需要校验；启动要走和 runCommand 一样的"先进入游戏"检查
+            if (!_tmOn)
+            {
+                var gd:* = def("data.GameData");
+                if (!gd || !gd["me"] || Number(gd["me"]["maxHP"]) <= 0)
+                {
+                    logLine("[菜单] 请进入游戏后再启动脚本");
+                    ExternalInterface.call("mytNotify", "请先进入游戏，再点此功能");
+                    return;
+                }
+            }
+            starStartConfigured(count, fruit);
+        }
+
+        // 魂器捕捉"开始/关闭"按钮：opts = soul=ID（必须指定武魂，不再自动选魂）
+        public function mytCatchStart(opts:String):void
+        {
+            var soul:int = 0;
+            var parts:Array = String(opts || "").split(";");
+            for (var i:int = 0; i < parts.length; i++)
+            {
+                var kv:Array = String(parts[i]).split("=");
+                if (kv.length != 2) continue;
+                if (String(kv[0]) == "soul") soul = int(kv[1]);
+            }
+            // 停止不需要校验；启动要走和 runCommand 一样的"先进入游戏"检查
+            if (!_mythk || !_mythk.capturing)
+            {
+                // 用户要求不再自动选魂：必须由下拉框指定武魂
+                if (soul <= 0)
+                {
+                    logLine("[菜单] 请先选择要捕捉的武魂");
+                    ExternalInterface.call("mytNotify", "请先在下方下拉框选择要捕捉的武魂");
+                    return;
+                }
+                var gd:* = def("data.GameData");
+                if (!gd || !gd["me"] || Number(gd["me"]["maxHP"]) <= 0)
+                {
+                    logLine("[菜单] 请进入游戏后再启动脚本");
+                    ExternalInterface.call("mytNotify", "请先进入游戏，再点此功能");
+                    return;
+                }
+            }
+            var mk:mythkF5 = ensureMythk();
+            mk.setTargetSoul(soul);
+            if (mk.capturing)
+            {
+                logLine("[菜单] 魂器捕捉关闭");
+            }
+            else
+            {
+                logLine("[菜单] 魂器捕捉启动（指定武魂 " + soul + "）");
+                stopOtherScripts("capture");
+            }
+            mk.toggleCapture();
+        }
+
+        // 魂器捕捉武魂列表：itemId|GodName,itemId|GodName,...（给 HTML 菜单"指定武魂"下拉用）
+        public function mytCatchSouls():String
+        {
+            var mk:mythkF5 = ensureMythk();
+            return mk.catchSoulList();
+        }
+
+        // 魂器捕捉武魂列表诊断（下拉为空时排查：ctrl:null / cfg:noCfg / n=0 等）
+        public function mytCatchDiag():String
+        {
+            var mk:mythkF5 = ensureMythk();
+            return mk.catchDiag();
+        }
+
+        // ===== 基础页：当前出战武魂 + 属性 =====
+        // 用游戏自己的属性计算器（SoulAttrCalculater，出战面板同源），保证数值/顺序一致：
+        //   calcAttr(ball) 后 getFinalAttr(0..7) = 气血/内力/攻击/防御/暴击/闪避/坚韧/命中，
+        //   getEquipAttr(i) 为装备加成（面板上 "( +xxx )"）。
+        // 不缓存：每 800ms 轮询重读，切换武魂/属性变化立即反映。
+
+        private function _battleSoul():*
+        {
+            try
+            {
+                var sm:* = def("data.soul.SoulModel");
+                var gd:* = def("data.GameData");
+                if (!sm || !gd || !gd["me"]) return null;
+                var inst:* = sm["getInstance"]();
+                if (!inst) return null;
+                // 优先取"当前展示"的武魂：玩家在武魂面板点选哪个，属性面板就显示哪个，
+                // 切换武魂时 curShowSoul 随之变化（比 getCurSoulId 更贴近"出战武魂"展示）。
+                var show:* = inst["curShowSoul"];
+                if (show) return show;
+                if (!inst["getSoul"]) return null;
+                var sid:int = 0;
+                try { sid = int(inst["getCurSoulId"]()); } catch (e:Error) { }
+                if (sid <= 0) sid = int(gd["me"]["slotID"]);
+                if (sid <= 0) return null;
+                return inst["getSoul"](sid);
+            }
+            catch (e:Error) { }
+            return null;
+        }
+
+        private function _soulName():String
+        {
+            var soul:* = _battleSoul();
+            if (!soul) return "";
+            try
+            {
+                if (soul["name"]) return String(soul["name"]);
+                if (soul["ball"] && soul["ball"]["name"]) return String(soul["ball"]["name"]);
+                var gd:* = def("data.GameData");
+                if (gd && gd["g_soulKeyBox"])
+                {
+                    var key:* = gd["g_soulKeyBox"]["getValue"](int(soul["itemId"]));
+                    if (key && key["name"]) return String(key["name"]);
+                }
+                if (soul["GodName"]) return String(soul["GodName"]);
+            }
+            catch (e:Error) { }
+            return String(soul["itemId"] || "");
+        }
+
+        // 与游戏出战属性面板一致：等级 + 8 项最终属性（含装备加成）。
+        private function _soulInfo():String
+        {
+            var soul:* = _battleSoul();
+            if (!soul) return "";
+            var ball:* = soul["ball"];
+            var out:Array = [];
+            try
+            {
+                var lv:int = ball ? int(ball["soulBallLv"]) : 0;
+                if (lv > 0) out.push("等级 " + lv);
+                var sac:* = def("data.soulAttrCalculater.SoulAttrCalculater");
+                if (sac && ball)
+                {
+                    var inst:* = sac["getInstance"]();
+                    if (inst && inst["calcAttr"] && inst["getFinalAttr"])
+                    {
+                        inst["calcAttr"](ball);
+                        var names:Array = ["气血", "内力", "攻击", "防御", "暴击", "闪避", "坚韧", "命中"];
+                        for (var i:int = 0; i < names.length; i++)
+                        {
+                            var v:int = int(inst["getFinalAttr"](i));
+                            if (v == 0) continue;
+                            var eq:int = 0;
+                            try { if (inst["getEquipAttr"]) eq = int(inst["getEquipAttr"](i)); } catch (e:Error) { }
+                            out.push(String(names[i]) + " " + v + (eq > 0 ? "(+" + eq + ")" : ""));
+                        }
+                    }
+                }
+            }
+            catch (e:Error) { }
+            // 计算器不可用时（早期加载）回退到 describeType 启发式，至少给出等级
+            if (out.length <= 1)
+            {
+                try
+                {
+                    if (ball)
+                    {
+                        var fb:Array = _pickSoulAttrs(ball, describeType(ball));
+                        if (fb.length > 0) out = out.concat(fb);
+                    }
+                }
+                catch (e2:Error) { }
+            }
+            return out.length > 0 ? out.join("　") : "无属性数据";
+        }
+
+        private function _pickSoulAttrs(obj:*, x:XML):Array
+        {
+            var out:Array = [];
+            var seen:Object = {};
+            var map:Array = [
+                { re: /atk|attack|gong|gongji|wuli/i, label: "攻击" },
+                { re: /def|defense|fang|fangyu/i, label: "防御" },
+                { re: /hp|life|blood|shengming|maxhp/i, label: "生命" },
+                { re: /crit|baoji/i, label: "暴击" },
+                { re: /speed|sudu/i, label: "速度" },
+                { re: /hit|mingzhong/i, label: "命中" },
+                { re: /dodge|miss|shanbi/i, label: "闪避" },
+                { re: /power|fight|zhanli/i, label: "战力" }
+            ];
+            var names:Array = [];
+            var n:XML;
+            if (x)
+            {
+                for each (n in x..variable) names.push(String(n.@name));
+                for each (n in x..accessor) names.push(String(n.@name));
+            }
+            for (var i:int = 0; i < names.length && out.length < 6; i++)
+            {
+                var nm:String = String(names[i]);
+                if (nm == "itemId" || nm == "index" || nm == "soulBallLv" || nm == "name"
+                    || nm == "type" || nm == "country" || nm == "weaponType") continue;
+                var v:* = obj[nm];
+                var num:Number = Number(v);
+                if (!isFinite(num) || num == 0) continue;
+                for (var j:int = 0; j < map.length; j++)
+                {
+                    if (map[j].re.test(nm) && !seen[map[j].label])
+                    {
+                        seen[map[j].label] = true;
+                        out.push(map[j].label + " " + num);
+                        break;
+                    }
+                }
+            }
+            return out;
+        }
+
+        // ===== 底部 HTML 功能菜单的命令分发（键盘已解绑） =====
+        // 外部（JS）调用入口；cmd 取值对应菜单按钮的 data-cmd。
+        public function mytCommand(cmd:String):void
+        {
+            try { runCommand(String(cmd || "").toLowerCase()); }
+            catch (err:Error) { logLine("[菜单] 命令失败 " + cmd + ": " + err.message); }
+        }
+
+        private function runCommand(cmd:String):void
+        {
+            // 这几个不要求"已进入游戏"，菜单随时可点
+            if (cmd == "help") { logLine("[菜单] 帮助面板"); toggleHelp(); hudUpdate(); return; }
+            if (cmd == "collect") { logLine("[菜单] 采集上报"); toggleDemo(); hudUpdate(); return; }
+            if (cmd == "ai") { aiToggle(); hudUpdate(); return; }
+            if (cmd == "jchain") { if (_jChain) _jChain.toggleEnabled(); hudUpdate(); return; }
+            if (cmd == "fps") { if (_frameRateControl) _frameRateControl.toggleRate(); return; }
+            if (cmd == "lotus") { lotusToggle(); return; }
+
             var gd:* = def("data.GameData");
             if (!gd || !gd["me"] || Number(gd["me"]["maxHP"]) <= 0)
             {
-                logLine("[快捷键] 请进入游戏后再启动脚本");
+                logLine("[菜单] 请进入游戏后再启动脚本");
+                // 提示显示在窗口菜单条上，否则用户只看到"点了没反应"
+                ExternalInterface.call("mytNotify", "请先进入游戏，再点此功能");
                 return;
             }
-            switch (key)
+            switch (cmd)
             {
-                case Keyboard.F1:
-                    logLine("[按键] F1 触发 → 城池征战（" + (_zcOn ? "停止" : "启动") + "）");
+                case "campaign":
+                    logLine("[菜单] 城池征战（" + (_zcOn ? "停止" : "启动") + "）");
                     if (!_zcOn) stopOtherScripts("campaign");
                     toggleCampaign(); break;
-                case Keyboard.F2:
-                    logLine("[按键] F2 触发 → 天命兽剧情副本（" + (_tmOn && !_starOn ? "停止" : "启动") + "）");
+                case "tm":
+                    logLine("[菜单] 天命兽剧情副本（" + (_tmOn && !_starOn ? "停止" : "启动") + "）");
                     if (_starOn) tmStop("切换到天命兽剧情副本");
                     if (!_tmOn) stopOtherScripts("tm");
                     toggleTM(); break;
-                case Keyboard.F3:
-                    logLine("[按键] F3 触发 → 刷日常本（" + (_dailyOn ? "停止" : "启动") + "）");
+                case "daily":
+                    logLine("[菜单] 刷日常本（" + (_dailyOn ? "停止" : "启动") + "）");
                     if (!_dailyOn) stopOtherScripts("daily");
                     toggleDaily(); break;
-                case Keyboard.F4:
-                    logLine("[按键] F4 触发 → 刷星魂石（" + (_starOn ? "停止" : "启动") + "）");
+                case "star":
+                    logLine("[菜单] 刷星魂石（" + (_starOn ? "停止" : "启动") + "）");
                     if (!_starOn) stopOtherScripts("star");
-                    toggleTM(true); break;
-                case Keyboard.F5:
-                    logLine("[按键] F5 触发 → 魂器捕捉");
+                    starStartConfigured(_tmMaxRounds, _tmUseFruit); break;
+                case "capture":
+                    logLine("[菜单] 魂器捕捉");
                     if (!_mythk || !_mythk.capturing) stopOtherScripts("capture");
                     ensureMythk().toggleCapture(); break;
-                case Keyboard.F6:
-                    logLine("[按键] F6 触发 → 校场PK");
+                case "pk":
+                    logLine("[菜单] 校场PK");
                     if (!_pk || !_pk.running) stopOtherScripts("pk");
                     ensurePK().togglePK(); break;
+                case "attackrate":
+                    logLine("[菜单] 攻击频率调整（" + (ensureAttackRate().on ? "停止" : "启动") + "）");
+                    ensureAttackRate().toggle(); break;
             }
             hudUpdate();
-        }
-
-        private function isScriptKey(key:int):Boolean
-        {
-            return key == Keyboard.F1 || key == Keyboard.F2 || key == Keyboard.F3 || key == Keyboard.F4
-                || key == Keyboard.F5 || key == Keyboard.F6 || key == Keyboard.F9 || key == Keyboard.F11
-                || key == Keyboard.F12;
         }
 
         private function stopOtherScripts(next:String):void
@@ -198,13 +599,23 @@ package
             return _pk;
         }
 
+        private function ensureAttackRate():AttackRate
+        {
+            if (!_attackRate) _attackRate = new AttackRate(def, logLine);
+            return _attackRate;
+        }
+
         // ===== J连段辅助（常驻、按住攻击键生效；挂机运行时自动暂停） =====
         private function tickJChain():void
         {
             if (_jChain) _jChain.tick();
             // Boss 规避补丁：游戏本体加载完成前类定义不存在，install() 返回 false；
             // 装成功后每次调用直接返回 true（幂等）。
-            BossDodge.install(def, logLine);
+            // 2026-11-01 实测：SkillActOtherRoleControl.getInstance() 首次构造可能抛异常
+            // （依赖 CatchCatCheck/Global/SceneManager 未就绪），
+            // 必须 try/catch 隔离，避免一个补丁失败拖死另一个。
+            try { BossDodge.install(def, logLine); }
+            catch (err:Error) { if (String(err.message).indexOf("1010") < 0) logLine("[Boss规避] install异常: " + err.message); }
         }
 
         private function jChainPaused():Boolean
@@ -212,7 +623,7 @@ package
             // F1/F2/F3/F4 运行期间不暂停：各脚本会自动开启 J连段，由战斗策略虚拟
             // 按住驱动（技能空档期追打J）；采集/PK/AI托管照旧暂停。
             return Boolean(_demoOn
-                || (_mythk && _mythk.capturing) || (_pk && _pk.running) || aiOwnsCombat());
+                || (_mythk && _mythk.capturing) || (_pk && _pk.running) || _lotusOn || aiOwnsCombat());
         }
 
         // F1/F2/F3/F4 共用的离线刷图战斗核心（技能CD/怪物位置/传送门 异步感知 + 优先级仲裁）
@@ -224,15 +635,8 @@ package
 
         private function onKeyUp(e:KeyboardEvent):void
         {
-            delete _heldKeys[e.keyCode];
             if (_jChain) _jChain.noteKeyUp(int(e.keyCode));
-            if (int(e.keyCode) == Keyboard.F1) delete _heldKeys["ctrl-f1"];
-            if (!e.ctrlKey && !e.altKey && !e.shiftKey && isScriptKey(int(e.keyCode)))
-            {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-            }
-            else demoKey(e, false);
+            demoKey(e, false);
         }
     }
 }

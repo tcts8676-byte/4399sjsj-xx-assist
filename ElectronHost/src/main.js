@@ -282,6 +282,10 @@ ipcMain.on('game-probe', function (e, data) {
   if (gw && data) gw.logProbe(data.tag, data.json);
 });
 
+// 底部功能菜单条（game-preload.js）→ 直接命令：逻辑在 game-menu.js，
+// 主程序和 tools/test-menu-bar.js 共用同一套注册。
+require('./game-menu').register(ipcMain, findByWcId);
+
 // --- Menu (Windows 版；⌘/Cmd 分支仅为在 mac 上调试保留) ---------------------
 
 function showAbout() {
@@ -652,7 +656,6 @@ app.whenReady().then(async function () {
   if (!NO_LOCAL_SWF) {
     try {
       await swfProxy.start({
-        resource: resourceManager,
         log: function (m) { logger.append(PROXY_LOG, m); }
       });
     } catch (e) {

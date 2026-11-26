@@ -46,6 +46,16 @@ package
 
         private var _skillCastAt:int = -10000;   // 上次按I的时间（J追打保护窗起点）
         private var _noTargetAt:int = -10000;    // 上次"无目标"诊断日志时间（限频）
+        private var _buffDiagAt:int = -10000;    // 上次122902 buff诊断日志时间（限频）
+
+        // 2026-10-30 神君营副本（217942）顺序刷图状态机：
+        //   房间结构 23105中(起始)→23106中转(枢纽)→贪/怒/欲/傲/终（各自有门回23106），
+        //   固定顺序 贪(23107)→怒(23110)→欲(23109)→傲(23108)→终(23111)；
+        //   每房杀光怪物+捡完掉落buff后才走下一门，终房击杀最终boss等服务器通关。
+        private static const CAMP_ROOMS:Array = [23107, 23110, 23109, 23108, 23111];
+        private static const CAMP_SETTLE_MS:int = 3000; // 清空后等怪物掉落出现/拾取的稳定期
+        private var _campIndex:int = 0;          // 当前顺序房间索引 0=贪 1=怒 2=欲 3=傲 4=终
+        private var _campDeadSince:int = 0;      // 当前房间怪物清空时刻（掉落出现前不提前走门）
 
         public var status:String = "等待进入副本";
 
@@ -94,6 +104,9 @@ package
             {
                 reset(); _map = int(me["mapID"]);
                 _attemptAt = -10000;
+                // 217942 神君营：切房间清空怪物清空时刻；进起始中房(23105)视为全新一轮，重置顺序索引。
+                _campDeadSince = 0;
+                if (passId == 217942 && _map == 23105) _campIndex = 0;
                 _log("[关羽场景] pass=" + passId + " map=" + _map);
             }
             _passId = passId;
@@ -101,6 +114,8 @@ package
             // 每拍先松开J追打：甩技能/走门/闪避/无目标等所有提前返回的分支都保持释放，
             // 只有下方"I空档期追打目标"的分支会重新按住。
             JChainBridge.hold(false);
+            // 122902定身陷阱副本：iSkill默认null，只J攻击不甩I
+            var iSkill:* = null;
 
             var iKey:int = int(kc["gAttack_2Code"]) > 0 ? int(kc["gAttack_2Code"]) : 73;
             // L（默认 keyCode 76 = gAttack_4Code）：Boss 应对专用（2026-10-24，所有武魂）。
@@ -122,33 +137,124 @@ package
                     && int(control["KeepDelayBuffKeyCode"]) != _held) release();
             }
 
-            var portal:Object = visiblePortal(me, passId, serverPortal);
+            var portal:Object = visiblePortal(me, passId, serverPortal, now);
+
+            // 2026-10-28 122902"动动停"副本（源码确认）：
+            //   * 服务器经协议5526周期下发 freeze/next 时间戳（MoveToStopControll.iFreezeTstamp/
+            //     iNextTstamp），[freeze,next)=动（可攻击），now<freeze 或 now>=next=停（必须停止，
+            //     否则服务器上定身buff）。
+            //   * 进本切图时游戏加 BUFF_LIMIT_ACTION_WHEN_MOVETOSTOP 限制buff（禁移动/攻击/技能），
+            //     动画over时才移除；F3不走动画流程 → 该buff一直挂着禁所有操作（用户实测"不许动"）。
+            //     时间戳可用时按动/停窗口操作，且动期持续清除该限制buff（游戏停期会重新添加）。
+            if (passId == 122902)
+            {
+                var mt:* = _resolve("ui.movetostop.MoveToStopControll");
+                var inst:* = mt ? mt["instance"] : null;
+                var freeze:Number = inst ? Number(inst["iFreezeTstamp"]) : 0;
+                var nextT:Number = inst ? Number(inst["iNextTstamp"]) : 0;
+                var dm:* = _resolve("utils.DateManage");
+                var nowSec:Number = 0;
+                if (dm) { var dts:* = dm["getInstance"]()["getTime"](); if (dts) nowSec = Number(dts["time"]) / 1000; }
+                var tsOk:Boolean = freeze > 0 && nextT > 0 && nowSec > 0;
+                // 停窗口提前STOP_EARLY秒：服务器冻结判定比客户端时间戳早，动/停切换边缘
+                // 攻击会被电（用户实测"被电了吧"），提前停避免边缘误判。
+                var STOP_EARLY:Number = 1.0;
+                var inStop:Boolean = tsOk && (nowSec < freeze || nowSec >= nextT - STOP_EARLY);
+                // 动期：持续清除限制buff（游戏停期会重新加，动期需移除才能攻击）。
+                if (tsOk && !inStop)
+                {
+                    var bcn:* = (me && ("buffContainer" in me)) ? me["buffContainer"] : null;
+                    if (bcn && bcn["blockKeyMove"] && bcn["blockKeyMove"](-1))
+                    {
+                        var bctrl2:* = _resolve("control.buff.BuffControl");
+                        var ccfg2:* = _resolve("cfg.constBuffByHandCFG");
+                        var gdd2:* = _resolve("data.GameData");
+                        if (bctrl2 && ccfg2 && gdd2)
+                        {
+                            var limId2:* = ccfg2["BUFF_LIMIT_ACTION_WHEN_MOVETOSTOP"];
+                            if (limId2)
+                            {
+                                bctrl2["getInstance"]()["removeBuff"](int(gdd2["g_id"]), limId2);
+                                _log("[122902] 动期解除限制buff");
+                            }
+                        }
+                    }
+                }
+                // 诊断（每2秒）：动/停窗口与限制buff状态。
+                if (now - _buffDiagAt >= 2000)
+                {
+                    _buffDiagAt = now;
+                    var bc:* = (me && ("buffContainer" in me)) ? me["buffContainer"] : null;
+                    _log("[122902诊断] tsOk=" + tsOk + " now=" + nowSec
+                        + " freeze=" + freeze + " next=" + nextT
+                        + " stop=" + inStop
+                        + " blocked=" + (bc && bc["blockKeyMove"] ? String(bc["blockKeyMove"](-1)) : "-"));
+                }
+                // 停窗口 → 停止（避免被电/定身）。
+                if (inStop)
+                {
+                    release(); move(0, 0);
+                    JChainBridge.hold(false);
+                    show("定身陷阱警戒 停窗口 停止", now);
+                    return;
+                }
+                // 时间戳不可用：靠限制buff检测兜底。
+                if (!tsOk)
+                {
+                    var bc0:* = (me && ("buffContainer" in me)) ? me["buffContainer"] : null;
+                    if (bc0 && bc0["blockKeyMove"] && bc0["blockKeyMove"](-1))
+                    {
+                        release(); move(0, 0);
+                        JChainBridge.hold(false);
+                        show("定身陷阱警戒 限制中 停止", now);
+                        return;
+                    }
+                }
+            }
 
             // 走位前先闪避：整屏飞行陷阱 / Boss 地面危险区逃逸优先于甩I、传送门、追目标。
             if (dodgeMove(now, me)) return;
 
-            var iSkill:* = readySkill(control, gd, me, iKey);
-            // I就绪即按I（统一口径2026-10-23）：CD=0、蓝够且有屏内目标才甩
-            // （空房进图直接走门/等待，不把领域丢在空房间里）。
-            // cast传false：I不刷新共用出手间隔(_attemptAt)。
-            if (_held == 0 && iSkill && target)
+            // 122902：跳过I技能，只J攻击
+            if (passId != 122902)
             {
-                cast(kc, iKey, iSkill, now, false);
-                show("I就绪即放 技能=" + iSkill["id"], now);
-                return;
+                iSkill = readySkill(control, gd, me, iKey);
+                // I就绪即按I（统一口径2026-10-23）：CD=0、蓝够且有屏内目标才甩
+                // （空房进图直接走门/等待，不把领域丢在空房间里）。
+                // cast传false：I不刷新共用出手间隔(_attemptAt)。
+                if (_held == 0 && iSkill && target)
+                {
+                    cast(kc, iKey, iSkill, now, false);
+                    show("I就绪即放 技能=" + iSkill["id"] + "(" + iSkill["name"] + ")", now);
+                    return;
+                }
             }
 
             // Boss 应对（2026-10-24，所有武魂）：选中目标是真Boss时补放 L。
             // I 优先（I 是主伤害技能），L 只在 I 不可用时补。同样受保护窗约束
             // （J_CAST_SUPPRESS_MS）——刚按完技能的 900ms 内再按别的技能键会
             // killSkillAct 顶掉技能动作，所以按住期与保护窗内都不补放。
-            if (_held == 0 && bossTarget && now - _skillCastAt >= J_CAST_SUPPRESS_MS)
+            // 122902：跳过L技能，只J攻击。
+            if (passId != 122902 && _held == 0 && bossTarget && now - _skillCastAt >= J_CAST_SUPPRESS_MS)
             {
                 var lSkill:* = readySkill(control, gd, me, lKey);
                 if (lSkill)
                 {
                     cast(kc, lKey, lSkill, now, false);
-                    show("Boss补放L 技能=" + lSkill["id"], now);
+                    show("Boss补放L 技能=" + lSkill["id"] + "(" + lSkill["name"] + ")", now);
+                    return;
+                }
+            }
+
+            // 217942 神君营：清怪后先捡掉落buff（怪物死亡掉落的道具），捡完才走下一门。
+            // 先判无存活怪（有怪先打），再找未拾取掉落走过去自动拾取（游戏原生 ±50/±30）。
+            if (passId == 217942 && !campHasMonsters(me))
+            {
+                var campDrop:Object = campDropTarget(me);
+                if (campDrop)
+                {
+                    release(); goTo(now, me, Number(campDrop["x"]), Number(campDrop["y"]), 8, 6);
+                    show("捡取掉落 buff=" + campDrop["id"], now);
                     return;
                 }
             }
@@ -170,8 +276,13 @@ package
                 // 所以：目标在攻击半径外 → 松开J专心赶路；进了半径内 → 才开J连段。
                 // 被障碍物挡住时 nearest() 会把挡路者本身当目标（距离很近）→ 仍用J砸，
                 // 原有"顶障碍物"行为保留。
-                var jR:Number = jAttackRange();
-                var inMelee:Boolean = target.dist <= jR + 30;
+                // 2026-10-28 用户实测：所有武魂J攻击都需完全贴近怪物（X/Y轴）才能命中，
+                // rangeR(310)只是技能范围圈，实际攻击判定需贴近（距离114仍打不中）。
+                // 贴住（X/Y轴都≤MELEE_XY）才开J连段，否则专心赶路贴住。
+                var ddx:Number = Number(target.x) - Number(me["x"]);
+                var ddy:Number = Number(target.y) - Number(me["y"]);
+                var MELEE_XY:Number = 80;
+                var inMelee:Boolean = Math.abs(ddx) <= MELEE_XY && Math.abs(ddy) <= MELEE_XY;
                 var jFill:Boolean = _held == 0 && iSkill == null && inMelee
                     && now - _skillCastAt >= J_CAST_SUPPRESS_MS;
                 JChainBridge.hold(jFill);
@@ -180,7 +291,8 @@ package
                 show((jFill ? "J连段追打 目标=" : (inMelee ? "追进目标=" : "赶路目标=")) + target.id
                     + " classID=" + target.role["classID"]
                     + (targetInfo ? " 分类=" + targetInfo["bossType"] + " 名称=" + targetInfo["name"] : "")
-                    + " 距离=" + target.dist.toFixed(0) + "/半径=" + jR.toFixed(0)
+                    + " 距离=" + target.dist.toFixed(0) + "/贴住=" + (inMelee ? "是" : "否")
+                    + " 偏移=" + ddx.toFixed(0) + "," + ddy.toFixed(0)
                     + (jFill ? " J高频连击中" : (inMelee ? " 追进中" : " 赶路中(J已松开)")), now);
             }
             else { move(0, 0); noTargetDiag(now, me, "等待怪物或下一关传送门"); }
@@ -246,8 +358,8 @@ package
             if (touchGate) _attemptAt = now;
             _releaseAt = hold < 0 ? 0 : now + hold;
             kc["doKeyDown"](key);
-            _log("[关羽按键] key=" + key + " skill=" + skill["id"] + " cool=" + skill["coolTime"]
-                + " hold=" + hold + " map=" + _map);
+            _log("[关羽按键] key=" + key + " skill=" + skill["id"] + "(" + skill["name"] + ")"
+                + " cool=" + skill["coolTime"] + " hold=" + hold + " map=" + _map);
         }
 
         private function release():void
@@ -257,7 +369,7 @@ package
             _held = 0; _releaseAt = 0;
         }
 
-        private function visiblePortal(me:*, passId:int, requested:int):Object
+        private function visiblePortal(me:*, passId:int, requested:int, now:int):Object
         {
             var cls:* = _resolve("control.map.MapTransportControl");
             var control:* = cls ? cls["getInstance"]() : null;
@@ -269,6 +381,11 @@ package
             var next:int = scenes && index >= 0 && index + 1 < scenes.length ? int(scenes[index + 1]) : -1;
             var best:Object = null;
             var distance:Number = Number.MAX_VALUE;
+            // 2026-10-27 神君营副本（217942）特殊处理：房间结构非线性，多个房间可重复进入，
+            // 跳过 sceneIds 线性过滤逻辑，允许进入任何可见传送门。
+            // 2026-10-30 改为固定顺序刷图：不再取最近可见门（会死循环贪 23106↔23107），
+            // 按 贪(23107)→怒(23110)→欲(23109)→傲(23108)→终(23111) 状态机选门。
+            if (passId == 217942) return campPortal(me, control, requested, now);
             for each (var td:* in control["m_transportDatas"])
             {
                 if (!td || control["isTransportHide"](int(td.id))) continue;
@@ -279,6 +396,96 @@ package
                 if (d < distance) { distance = d; best = {id:int(td.id), x:td.x, y:td.y}; }
             }
             return best;
+        }
+
+        // ===== 2026-10-30 神君营副本（217942）顺序刷图状态机 =====
+        //
+        // 房间结构（日志51040 + 游戏源码 MapTransportControl.addTransport 双重确认）：
+        //   23105 中(起始) → 门23106 → 23106 中转(枢纽) → 门23107 → 23107 贪 ...
+        //   每个 贪/怒/欲/傲 房间清怪+拾取掉落buff后，经门23106 回中转，再进下一顺序房；
+        //   终(23111) 击杀最终boss后等服务器5451通关信号（走现有 D_SETTLE 逻辑）。
+        // 关键：`isCampPass` 旧逻辑取最近可见门，在中转房最近的是门23107(贪) → 死循环
+        // 23106↔23107。这里改为按 _campIndex 固定顺序选门，且只有当前房间清空+拾取完成
+        // （campRoomCleared）才走下一门。
+        private function campPortal(me:*, control:*, requested:int, now:int):Object
+        {
+            var map:int = int(me["mapID"]);
+            // 起始中房：先去中转枢纽。
+            if (map == 23105) return campDoor(control, 23106, requested);
+            // 中转枢纽：去当前顺序房间。
+            if (map == 23106) return campDoor(control, int(CAMP_ROOMS[_campIndex]), requested);
+            var idx:int = CAMP_ROOMS.indexOf(map);
+            if (idx >= 0 && idx < CAMP_ROOMS.length - 1)
+            {
+                // 贪/怒/欲/傲：清空+拾取完成 → 推进顺序并回中转；未完成继续战斗/拾取（不选门）。
+                if (campRoomCleared(me, now))
+                {
+                    _campIndex = idx + 1;
+                    _log("[神君营] 房间=" + map + " 清空+拾取完成 → 回中转, 下一房=" + CAMP_ROOMS[_campIndex]);
+                    return campDoor(control, 23106, requested);
+                }
+                return null;
+            }
+            // 终(23111) 或未知房间：不走门，交给战斗逻辑杀最终boss，等服务器通关。
+            return null;
+        }
+
+        // 在可见传送门里找目标门ID；requested(服务器指令门)优先。
+        private function campDoor(control:*, want:int, requested:int):Object
+        {
+            for each (var td:* in control["m_transportDatas"])
+            {
+                if (!td || control["isTransportHide"](int(td.id))) continue;
+                if (int(td.id) == requested) return {id:int(td.id), x:td.x, y:td.y};
+            }
+            for each (td in control["m_transportDatas"])
+            {
+                if (!td || control["isTransportHide"](int(td.id))) continue;
+                if (int(td.id) == want) return {id:int(td.id), x:td.x, y:td.y};
+            }
+            return null;
+        }
+
+        // 当前房间是否还有存活敌方怪物（复用 BattleTargets 阵营筛选：排除中立/场景物件/已死亡）。
+        private function campHasMonsters(me:*):Boolean
+        {
+            var targets:Array = BattleTargets.collect(_resolve, me, false);
+            for each (var t:* in targets)
+            {
+                if (t && t.role && Number(t.role["HP"]) > 0) return true;
+            }
+            return false;
+        }
+
+        // 当前房间未拾取的最近掉落道具（SceneDropItemData 有 x/y/picked）。
+        private function campDropTarget(me:*):Object
+        {
+            var gd:* = _resolve("data.GameData");
+            if (!gd || !gd["g_sceneDropItemDataList"]) return null;
+            var content:* = gd["g_sceneDropItemDataList"]["content"];
+            if (!content) return null;
+            var best:Object = null;
+            var bestDist:Number = Number.MAX_VALUE;
+            for each (var d:* in content)
+            {
+                if (!d || d["picked"]) continue;
+                var dist:Number = Math.abs(Number(d["x"]) - Number(me["x"]))
+                    + Math.abs(Number(d["y"]) - Number(me["y"]));
+                if (dist < bestDist) { bestDist = dist; best = d; }
+            }
+            return best;
+        }
+
+        // 当前房间是否已清空+拾取完成：无存活怪 + 清空稳定期已过（等怪物掉落出现）+ 无未拾取掉落。
+        private function campRoomCleared(me:*, now:int):Boolean
+        {
+            if (campHasMonsters(me)) { _campDeadSince = 0; return false; }
+            // 无存活怪：首次进入记清空时刻，过稳定期后才算可走（避免掉落尚未出现就提前走门）。
+            if (_campDeadSince == 0) { _campDeadSince = now; return false; }
+            if (now - _campDeadSince < CAMP_SETTLE_MS) return false;
+            // 稳定期已过：还有未拾取掉落则继续等（主循环会走过去自动拾取）。
+            if (campDropTarget(me)) return false;
+            return true;
         }
 
         // 走到目标点。
@@ -294,38 +501,6 @@ package
         // SkillData 两种判定：圆形用 rangeR、矩形用 rangeX/rangeY，取较大者才是真实射程。
         // 读不到时兜底 2000（= 退回旧的无门槛行为），而不是编一个可能过小的数值把角色
         // 困在远处空摆——宁可退旧行为，也不要引入新的走不动。
-        private function jAttackRange():Number
-        {
-            var r:Number = 0;
-            try
-            {
-                var kc:* = _resolve("control.KeyControl");
-                var code:int = int(kc["gAttack_Code"]);
-                if (code > 0)
-                {
-                    var sc:* = _resolve("control.player.me.SkillMeActControl");
-                    var inst:* = sc ? sc["getInstance"]() : null;
-                    if (inst)
-                    {
-                        var arr:* = inst["getSkillArrByKeyCode"](code, false);
-                        if (arr && int(arr.length) > 0)
-                        {
-                            var gd:* = _resolve("data.GameData");
-                            var sd:* = gd && gd["g_skillAll"] ? gd["g_skillAll"]["getSkill"](int(arr[0])) : null;
-                            if (sd)
-                            {
-                                r = Number(sd["rangeR"]);
-                                var rx:Number = "rangeX" in sd ? Number(sd["rangeX"]) : 0;
-                                if (rx > r) r = rx;
-                            }
-                        }
-                    }
-                }
-            }
-            catch (ignored:Error) { r = 0; }
-            return r > 0 ? r : 2000;
-        }
-
         private function goTo(now:int, me:*, x:Number, y:Number, stopX:Number, stopY:Number):void
         {
             var px:Number = Number(me["x"]), py:Number = Number(me["y"]);

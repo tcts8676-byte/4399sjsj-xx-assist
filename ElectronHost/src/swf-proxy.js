@@ -1,10 +1,11 @@
 'use strict';
 
-// 本地资源代理：游戏 session 经 session.setProxy() 指到这里，
-// 按资源管理器的「严格本地」策略分流：
-//   - *.swf        → 只读本地仓库（flashsource/），缺失回源下载并落库（仍失败才 404）；
-//   - 其它一切     → 原样透传到源站（登录接口、动态资源、html/js 全部照旧）；
-//   - https CONNECT → 隧道直通；flash.cn（Flash 中心更新/EOL 域）拦截并记录。
+// 本地资源代理：游戏 session 经 session.setProxy() 指到这里。
+// 动态资源缓冲已于 2026-11-08 移除，SWF 一律回源：
+//   - 一切请求（SWF/登录接口/动态资源/html/js）→ 原样透传到源站；
+//   - https CONNECT → 隧道直通；flash.cn（Flash 中心更新/EOL 域）拦截并记录；
+//   - /www_sjsj/myt/hook.swf → 本地 hook 注入（F3 日常任务 / F7 属性面板）；
+//   - game.html → 改写主 SWF embed 指向本地 hook.swf。
 //
 // 透传部分沿用 mac 分支 cache-proxy.js 的连接策略：网络抖动有限次重试、
 // 源站并发闸门（避免登录高峰把源站打超时）、未发送任何字节前才允许重试。
@@ -12,6 +13,7 @@
 const http = require('http');
 const net = require('net');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const pkAI = require('./pk-ai-bridge');
@@ -28,23 +30,29 @@ const HOP_HEADERS = new Set([
 
 let server = null;
 let port = 0;
-let resource = null; // resource-manager
 let logFn = function () {};
 
-const stats = { swfHit: 0, swfMiss: 0, pass: 0, err: 0, htmlRewrite: 0, hookHit: 0, hookMiss: 0 };
+const stats = { pass: 0, err: 0, htmlRewrite: 0, hookHit: 0, hookMiss: 0, swfHit: 0, swfMerged: 0, swfMiss: 0 };
 
 const HOOK_PATH = '/www_sjsj/myt/hook.swf';
 const HOOK_FILE = path.join(__dirname, 'hook', 'dist', 'hook.swf');
-// Hook.as 的日志落盘：POST /www_sjsj/myt/hook-log → 追加写入 hook-log.txt
-const HOOK_LOG_PATH = '/www_sjsj/myt/hook-log';
-const HOOK_LOG_FILE = path.join(__dirname, 'hook', 'dist', 'hook-log.txt');
 const PATHFIND_PATH = '/www_sjsj/myt/pathfind.json';
 const PATHFIND_FILE = path.join(__dirname, 'hook', 'dist', 'pathfind.json');
+const HOOKLOG_PATH = '/www_sjsj/myt/hook-log';
 const GAME_HTML_RE = /\/game\.html$/i;
 const EMBED_RE = /resVersion\s*\+\s*"\/Loading_[^"]+\.swf"/;
 
 function hookFile() {
   if (process.env.MYT_HOOK === '0') return null;
+  // 外部覆盖：打包版(app.asar)内 hook.swf 是打包时的旧版本，测试期间可让
+  // MYT_HOOK_FILE 指向新编译的 src/hook/dist/hook.swf，免重新打包。
+  if (process.env.MYT_HOOK_FILE) {
+    try {
+      return fs.statSync(process.env.MYT_HOOK_FILE).isFile() ? process.env.MYT_HOOK_FILE : null;
+    } catch (e) {
+      return null;
+    }
+  }
   try {
     return fs.statSync(HOOK_FILE).isFile() ? HOOK_FILE : null;
   } catch (e) {
@@ -59,10 +67,6 @@ function rewriteGameHtml(html) {
 
 function log(msg) {
   try { logFn(msg); } catch (e) { /* ignore */ }
-}
-
-function isSwfPath(p) {
-  return /\.swf$/i.test(String(p || '').split('?')[0]);
 }
 
 // 非 4399 域的请求逐条记录（插件的 Flash 更新/EOL 检查会以这种形式暴露）
@@ -123,6 +127,15 @@ function delay(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
 }
 
+// 源站 keep-alive Agent：复用 TCP 连接，多开高并发时避免每请求重新握手/慢启动。
+// maxSockets 与全局并发闸门一致，避免 agent 内部再排队。
+const ORIGIN_AGENT = new http.Agent({
+  keepAlive: true,
+  maxSockets: MAX_CONCURRENT,
+  maxFreeSockets: MAX_CONCURRENT,
+  timeout: TIMEOUT_MS + 5000
+});
+
 function forwardOnce(target, method, headers, body) {
   return new Promise(function (resolve, reject) {
     let u;
@@ -132,15 +145,15 @@ function forwardOnce(target, method, headers, body) {
       port: u.port || 80,
       path: u.pathname + u.search,
       method: method,
-      headers: headers
+      headers: headers,
+      agent: ORIGIN_AGENT
     };
-    let connected = false;
     const req = http.request(opts, function (res) { resolve(res); });
-    req.on('socket', function (s) { s.once('connect', function () { connected = true; }); });
     req.setTimeout(TIMEOUT_MS, function () {
-      // 连接阶段超时 = 源站不可达，重试无意义；连上之后超时 = 偶发停顿，允许重试
-      const err = new Error(connected ? 'origin timeout' : 'connect timeout');
-      err.code = connected ? 'ESTALL' : 'ECONNECTTIMEOUT';
+      // keep-alive 复用连接时 socket 已是连接态；用 socket.connecting 区分「连不上」与「连上后停顿」
+      const connecting = req.socket ? req.socket.connecting : true;
+      const err = new Error(connecting ? 'connect timeout' : 'origin timeout');
+      err.code = connecting ? 'ECONNECTTIMEOUT' : 'ESTALL';
       req.destroy(err);
     });
     req.on('error', reject);
@@ -205,57 +218,124 @@ function handlePassthrough(req, res, target) {
   passthrough(req, res, target, null);
 }
 
-// --- 严格本地 SWF ------------------------------------------------------------
+// --- SWF 静态资源：内存缓存 + 请求合并（多开去重，不落盘） --------------------
+// 同版本 SWF（main.swf / sj_include.swf 等大文件）多开时 N 个窗口重复请求同一 URL，
+// 这里缓存响应 + 合并并发请求，只回源一次，其余窗口命中内存缓存。
+// 仅缓存 GET/HEAD 的 .swf；不区分 Cookie（SWF 为公开静态资源，内容与账号无关）。
 
-async function handleSwf(req, res, target) {
-  let hit = null;
-  try {
-    hit = await resource.serveSwf(target);
-  } catch (e) {
-    stats.err++;
-    log('SWF ERR ' + target + ' ' + e.message);
+const SWF_CACHE_MAX_ENTRIES = 200;
+const SWF_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const swfCache = new Map();    // url -> { status, headers, body, at }
+const swfInflight = new Map(); // url -> Promise<entry>
+let swfCacheBytes = 0;
+
+function isSwfUrl(p) {
+  return /\.swf$/i.test(String(p || '').split('?')[0]);
+}
+
+function swfCacheGet(url) {
+  const hit = swfCache.get(url);
+  if (!hit) return null;
+  // LRU：访问过就移到末尾
+  swfCache.delete(url);
+  swfCache.set(url, hit);
+  return hit;
+}
+
+function swfCachePut(url, entry) {
+  if (swfCache.has(url)) {
+    const old = swfCache.get(url);
+    swfCacheBytes -= old.body ? old.body.length : 0;
+    swfCache.delete(url);
   }
-
-  if (!hit) {
-    // 本地缺失 → 回源兜底（下载并落库），游戏立刻可用，下次直接本地命中
-    try {
-      hit = await resource.fetchMissingSwf(target);
-      if (hit) stats.swfFallback = (stats.swfFallback || 0) + 1;
-    } catch (e) {
-      stats.err++;
-      log('SWF FALLBACK ERR ' + target + ' ' + e.message);
-    }
+  swfCache.set(url, entry);
+  swfCacheBytes += entry.body ? entry.body.length : 0;
+  // 超出上限 → 淘汰最久未用
+  while (swfCache.size > SWF_CACHE_MAX_ENTRIES || swfCacheBytes > SWF_CACHE_MAX_BYTES) {
+    const oldest = swfCache.keys().next().value;
+    if (oldest === undefined) break;
+    const old = swfCache.get(oldest);
+    swfCacheBytes -= old.body ? old.body.length : 0;
+    swfCache.delete(oldest);
   }
+}
 
-  try {
-    resource.observe(target, !!hit);
-  } catch (e) { /* 记账失败不影响加载 */ }
-
-  if (!hit) {
-    stats.swfMiss++;
-    log('SWF MISS ' + target);
-    const body = Buffer.from('404 swf not in local store', 'utf8');
-    res.writeHead(404, {
-      'content-type': 'text/plain; charset=utf-8',
-      'content-length': body.length,
-      'cache-control': 'no-store'
-    });
-    res.end(body);
-    return;
-  }
-
-  if (etagMatches(req.headers['if-none-match'], hit.headers.etag)) {
-    res.writeHead(304, { etag: hit.headers.etag, 'last-modified': hit.headers['last-modified'] });
+function serveCachedSwf(entry, req, res) {
+  if (entry.headers.etag && etagMatches(req.headers['if-none-match'], entry.headers.etag)) {
+    const h304 = { etag: entry.headers.etag };
+    if (entry.headers['last-modified']) h304['last-modified'] = entry.headers['last-modified'];
+    res.writeHead(304, h304);
     res.end();
     return;
   }
+  const h = Object.assign({}, entry.headers);
+  h['content-length'] = entry.body.length;
+  res.writeHead(entry.status, h);
+  if (req.method === 'HEAD') res.end();
+  else res.end(entry.body);
+}
 
-  stats.swfHit++;
-  log('SWF HIT ' + target + ' ' + hit.body.length + 'B');
-  const h = Object.assign({}, hit.headers);
-  h['content-length'] = hit.body.length;
-  res.writeHead(200, h);
-  res.end(hit.body);
+// 回源一次并缓存；带重试 + 并发闸门（与透传一致）
+function fetchAndCacheSwf(target, req) {
+  return new Promise(function (resolve, reject) {
+    (async function () {
+      await acquire();
+      try {
+        const pres = await forwardWithRetry(target, req, null);
+        const chunks = [];
+        await new Promise(function (res2, rej2) {
+          pres.on('data', function (c) { chunks.push(c); });
+          pres.on('end', res2);
+          pres.on('error', rej2);
+        });
+        const body = Buffer.concat(chunks);
+        const headers = filterHeaders(pres.headers);
+        if (pres.headers['content-length']) headers['content-length'] = pres.headers['content-length'];
+        const entry = { status: pres.statusCode, headers: headers, body: body, at: Date.now() };
+        if (pres.statusCode === 200 && body.length) {
+          swfCachePut(target, entry);
+        } else if (pres.statusCode !== 200) {
+          stats.swfMiss = (stats.swfMiss || 0) + 1;
+        }
+        resolve(entry);
+      } catch (e) {
+        stats.err++;
+        log('SWF-FETCH-ERR ' + target + ' ' + e.message);
+        reject(e);
+      } finally {
+        release();
+      }
+    })();
+  });
+}
+
+function handleSwfCached(req, res, target) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    handlePassthrough(req, res, target);
+    return;
+  }
+  const hit = swfCacheGet(target);
+  if (hit) {
+    stats.swfHit = (stats.swfHit || 0) + 1;
+    serveCachedSwf(hit, req, res);
+    return;
+  }
+  let p = swfInflight.get(target);
+  if (p) {
+    stats.swfMerged = (stats.swfMerged || 0) + 1;
+  } else {
+    p = fetchAndCacheSwf(target, req);
+    swfInflight.set(target, p);
+    p.then(
+      function () { swfInflight.delete(target); },
+      function () { swfInflight.delete(target); }
+    );
+  }
+  p.then(function (entry) {
+    serveCachedSwf(entry, req, res);
+  }, function () {
+    try { res.writeHead(502); res.end(); } catch (e) { /* ignore */ }
+  });
 }
 
 // --- 本地 hook SWF（F7 属性面板） ---------------------------------------------
@@ -290,42 +370,6 @@ function handleHook(req, res) {
   }
 }
 
-// 每个实例的代理端口不同 → 日志按端口分文件，多开互不干扰（hook-log-<port>.txt）
-function hookLogPath() {
-  return port ? HOOK_LOG_FILE.replace(/\.txt$/, '-' + port + '.txt') : HOOK_LOG_FILE;
-}
-
-// Hook.as 把面板日志 POST 过来，追加写进 hook-log-<port>.txt，方便离线排查
-function handleHookLog(req, res) {
-  if (req.method !== 'POST') {
-    res.writeHead(405, { 'content-type': 'text/plain' });
-    res.end('POST only');
-    return;
-  }
-  const chunks = [];
-  req.on('data', function (c) { chunks.push(c); });
-  req.on('end', function () {
-    try {
-      const body = Buffer.concat(chunks);
-      if (body.length && body.length <= 65536) {
-        const lp = hookLogPath();
-        // Hook 启动时发 ###CLEAR### 标记 → 清空上一次运行的日志，再写入本次内容
-        if (body.slice(0, 11).toString('utf8') === '###CLEAR###') {
-          const nl = body.indexOf(10); // 第一个 \n
-          fs.writeFileSync(lp, nl >= 0 ? body.slice(nl + 1) : Buffer.alloc(0));
-        } else {
-          fs.appendFileSync(lp, body);
-        }
-      }
-      res.writeHead(204);
-      res.end();
-    } catch (e) {
-      try { res.writeHead(500); res.end(); } catch (e2) { /* ignore */ }
-    }
-  });
-  req.on('error', function () { /* ignore */ });
-}
-
 // 寻路配置：Hook 每次切图(793)拉取一次；mtime 缓存，改完 JSON 下一张图直接生效（不用重启）
 let pfCache = { mtimeMs: 0, body: null };
 function handlePathfind(req, res) {
@@ -345,6 +389,54 @@ function handlePathfind(req, res) {
     res.writeHead(404, { 'content-type': 'application/json', 'cache-control': 'no-cache' });
     res.end('{"default":{},"maps":{}}');
   }
+}
+
+// 神秘商人测试日志：Flash POST /www_sjsj/myt/hook-log → 追加写 src/hook/dist/hook-log-<port>.txt
+// （与 test-farm.js / test-lddebug.js 读取的 hook-log-<proxyPort>.txt 约定一致）
+// hook-log 落盘位置：开发树写 src/hook/dist/hook-log-<port>.txt（test-farm 读取）；
+// 打包版(app.asar)内不可写，回退 %TEMP%/maiyatang-hook-log-<port>.txt。
+let hookLogPath = '';
+function resolveHookLogPath() {
+  if (String(__dirname).indexOf('app.asar') >= 0) {
+    hookLogPath = path.join(os.tmpdir(), 'maiyatang-hook-log-' + port + '.txt');
+  } else {
+    hookLogPath = path.join(__dirname, 'hook', 'dist', 'hook-log-' + port + '.txt');
+  }
+  return hookLogPath;
+}
+
+function handleHookLog(req, res) {
+  if (req.method !== 'POST') {
+    res.writeHead(405, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+    res.end('POST only');
+    return;
+  }
+  const chunks = [];
+  let size = 0;
+  req.on('data', function (c) {
+    size += c.length;
+    if (size <= 2 * 1024 * 1024) chunks.push(c);
+  });
+  req.on('end', function () {
+    try {
+      if (!hookLogPath) resolveHookLogPath();
+      const data = Buffer.concat(chunks);
+      // 固定名（用户排查用）：src/hook/dist/hook-log.txt，打包版回退 %TEMP%/maiyatang-hook-log.txt
+      const fixedPath = String(__dirname).indexOf('app.asar') >= 0
+        ? path.join(os.tmpdir(), 'maiyatang-hook-log.txt')
+        : path.join(__dirname, 'hook', 'dist', 'hook-log.txt');
+      fs.appendFileSync(hookLogPath, data);
+      fs.appendFileSync(fixedPath, data);
+      res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
+      res.end('ok');
+    } catch (e) {
+      log('HOOKLOG ERR ' + e.message);
+      try { res.writeHead(500); res.end(); } catch (e2) { /* ignore */ }
+    }
+  });
+  req.on('error', function () {
+    try { res.writeHead(400); res.end(); } catch (e) { /* ignore */ }
+  });
 }
 
 // --- game.html 改写（把主 SWF embed 换成本地 hook.swf） ------------------------
@@ -453,13 +545,13 @@ function handleRequest(req, res) {
     return;
   }
 
-  if (u.pathname === HOOK_LOG_PATH) {
-    handleHookLog(req, res);
+  if (u.pathname === PATHFIND_PATH) {
+    handlePathfind(req, res);
     return;
   }
 
-  if (u.pathname === PATHFIND_PATH) {
-    handlePathfind(req, res);
+  if (u.pathname === HOOKLOG_PATH) {
+    handleHookLog(req, res);
     return;
   }
 
@@ -477,9 +569,28 @@ function handleRequest(req, res) {
   // 插件检查失败(502)时会弹「当前版本已不再支持，请升级至最新的Flash大厅版」遮罩。
   if (!QUIET_HOST.test(u.hostname)) log('REQ ' + target);
 
-  // 只有游戏域 /www_sjsj/ 下的 SWF 走严格本地；其余一律透传。
-  if (isSwfPath(u.pathname) && resource.isLocalSwf && resource.isLocalSwf(target)) {
-    handleSwf(req, res, target);
+  // link.wanwan4399.com 等源站不可达导致 crossdomain.xml 超时 → Flash 拒绝
+  // 后续 socket 安全策略，登录服务器永远断开。本地回放宽松策略，放行 socket。
+  if (/\/crossdomain\.xml$/i.test(u.pathname)) {
+    const body = '<?xml version="1.0"?>\n' +
+      '<!DOCTYPE cross-domain-policy SYSTEM "http://www.adobe.com/xml/dtds/cross-domain-policy.dtd">\n' +
+      '<cross-domain-policy>\n' +
+      '  <site-control permitted-cross-domain-policies="all"/>\n' +
+      '  <allow-access-from domain="*" to-ports="*"/>\n' +
+      '  <allow-http-request-headers-from domain="*" headers="*"/>\n' +
+      '</cross-domain-policy>\n';
+    res.writeHead(200, {
+      'content-type': 'text/x-cross-domain-policy',
+      'content-length': Buffer.byteLength(body),
+      'cache-control': 'no-store'
+    });
+    res.end(body);
+    return;
+  }
+
+  // SWF 静态资源：内存缓存 + 请求合并（多开去重，不落盘）
+  if (isSwfUrl(u.pathname)) {
+    handleSwfCached(req, res, target);
     return;
   }
   handlePassthrough(req, res, target);
@@ -503,9 +614,7 @@ function handleConnect(req, socket, head) {
 
 function start(opts) {
   opts = opts || {};
-  resource = opts.resource;
   logFn = opts.log || logFn;
-  if (!resource) return Promise.reject(new Error('resource manager missing'));
   if (server) return Promise.resolve(port);
 
   return new Promise(function (resolve, reject) {
@@ -517,7 +626,8 @@ function start(opts) {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', function () {
       port = server.address().port;
-      log('swf proxy listening on 127.0.0.1:' + port + ' (strict local swf)');
+      log('swf proxy listening on 127.0.0.1:' + port + ' (passthrough + hook inject)');
+      log('secret-shop hook-log -> ' + resolveHookLogPath());
       resolve(port);
     });
   });

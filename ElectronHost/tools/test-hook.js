@@ -103,24 +103,19 @@ async function main() {
       res.end(buf);
       return;
     }
+    if (req.url === '/www_sjsj/foo.swf') {
+      // 动态资源缓冲已移除：SWF 一律回源，不再读本地 flashsource
+      res.writeHead(200, { 'content-type': 'application/x-shockwave-flash', 'etag': '"origin-sfw"' });
+      res.end('ORIGIN-SWF-BYTES');
+      return;
+    }
     res.writeHead(404);
     res.end('origin-404');
   });
   await new Promise(function (r) { origin.listen(0, '127.0.0.1', r); });
   const originPort = origin.address().port;
 
-  const mockResource = {
-    isLocalSwf: function (u) { return /\/www_sjsj\/.+\.swf/i.test(u); },
-    serveSwf: async function (u) {
-      if (/\/www_sjsj\/foo\.swf/i.test(u)) {
-        return { body: Buffer.from('LOCAL-SWF-BYTES'), headers: { etag: '"foo"' } };
-      }
-      return null;
-    },
-    observe: function () {}
-  };
-
-  await proxy.start({ resource: mockResource, log: function () {} });
+  await proxy.start({ log: function () {} });
   const port = proxy.getPort();
 
   // --- 3. 集成 ---------------------------------------------------------------
@@ -174,9 +169,9 @@ async function main() {
     assert.strictEqual(zlib.gunzipSync(o.body).toString('utf8'), '<html>other</html>');
   });
   const swf = await get(port, 'http://127.0.0.1:' + originPort + '/www_sjsj/foo.swf');
-  check('严格本地 SWF 命中', function () {
+  check('SWF 回源透传（不再读本地 flashsource）', function () {
     assert.strictEqual(swf.status, 200);
-    assert.strictEqual(swf.body.toString(), 'LOCAL-SWF-BYTES');
+    assert.strictEqual(swf.body.toString(), 'ORIGIN-SWF-BYTES');
   });
 
   const stats = proxy.getStats();

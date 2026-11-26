@@ -20,9 +20,12 @@
         private var _dailyJob:Object;
         private var _dailyBudget:Object = {};
         private var _dailyExhausted:Object = {};         // 已打过的"跳过"日志，D_CHECK 重入时不重复刷
+        private var _dailyFails:Object = {};             // 122902 重试计数（必定失败，不跳过）
+        private var _dailyStopAfterLastFail:Boolean = false; // 最后刷副本失败后，退出副本即停止F3
         private var _dailyPlanBuilt:Boolean = false;
         private var _dailyOwnDungeon:Boolean = false;
         private var _dailyEnterSent:Boolean = false;
+        private var _dailyFailExitSent:Boolean = false;   // 失败副本已请求退出（D_FAIL 防重）
         private var _dailyResult:int = -1;
         private var _dailyPortal:int = -1;
         private var _dailyPortalMap:int = -1;
@@ -36,7 +39,7 @@
 
         private function toggleDaily():void
         {
-            if (_dailyOn) { dailyStop("用户按 F3 停止"); return; }
+            if (_dailyOn) { dailyStop("用户从菜单停止"); return; }
             if (dailyInFight() || zcIsInRoom())
             { logLine("[F3] 请先退出队伍/副本后再启动"); return; }
             var gd:* = def("data.GameData");
@@ -45,6 +48,7 @@
             _dailyOn = true; _dailyPassIndex = 0; _dailyPassId = 0;
             _dailyCompleted = 0; _dailyRuns = {}; _dailyReplies = {};
             _dailyJobs = []; _dailyJob = null; _dailyBudget = {}; _dailyExhausted = {}; _dailyPlanBuilt = false;
+            _dailyFails = {}; _dailyStopAfterLastFail = false;
             _dailyOwnDungeon = false;
             _dailySoulID = int(gd["me"]["soulID"]);
             // F3运行期间自动开启J连段（Ctrl+F1同款能力）：战斗策略在Boss技能CD期
@@ -58,6 +62,7 @@
 
         private function dailyStop(reason:String):void
         {
+            if (_dtOn) dtStop("F3停止，日常任务中断"); // 2026-11-07: 日常任务模块随F3一并停止
             _dailyOn = false;
             JChainBridge.clear();                     // 兜底释放J补刀虚拟按住
             if (_jChainAuto && _jChain && _jChain.isEnabled) _jChain.toggleEnabled();
@@ -134,7 +139,7 @@
             var names:Array = [];
             for each (var job:Object in _dailyJobs)
                 names.push(job.id + "/" + job.passId + ":" + job.name + "(" + (job.source ? job.source : "?") + ")");
-            logLine("[F3副本计划] 固定5项+当前活动，共=" + _dailyJobs.length + "；" + names.join(" | "));
+            logLine("[F3副本计划] 固定本+最后刷+当前活动，共=" + _dailyJobs.length + "；" + names.join(" | "));
         }
 
         private function dailyQuota(job:Object):Object
@@ -235,10 +240,66 @@
             }
             // 2026-10-24 用户要求：F3 只做刷副本。副本全部跑完（含跳过）后直接结束，
             // 不再接日常活动状态机（原 dailyActStart()，模块 DailyActivities.as 已删除）。
-            // 2026-10-24 日志实测：一轮下来可能一个本都没进（全部被额度/黑名单/未开放挡掉），
-            // 这时"全部副本完成"是误导，改成区分性文案。
-            dailyStop(_dailyCompleted > 0 ? "全部副本完成"
-                : "无可刷副本（额度已耗尽/黑名单/日期未开放）");
+            // 2026-11-07 重建：副本队列走完（含全部被额度/黑名单挡掉）都接"日常任务自动完成"
+            // 模块（farm/DailyTasks.as）——日常任务独立于副本次数，即使一轮没进本也照跑。
+            logLine("[F3] 副本队列走完，开始日常任务自动执行");
+            dtStart();
+        }
+
+        // 2026-10-28 用户要求：单个副本无法通关不再终止整个F3——
+        // 本流程剩余次数作废、游标前移，退出后继续下一副本。
+        // 服务器在进本时就扣次数、失败不返还，所以失败那一轮不用回滚次数，
+        // 只需让 dailyChooseDungeon 下次从游标后的下一本开始。
+        //
+        // 2026-11-07 用户要求两条新规则：
+        //   1. 122902 必定失败：失败后重新进入继续刷（不跳过），直到服务器剩余次数为0；
+        //   2. 290042/290094/290142 排在副本池最后刷：其中一个无法通关则停止整个F3。
+        private function dailyFailCurrent(reason:String):void
+        {
+            // 122902 必定失败（2026-11-07）：不跳过，重新进入继续尝试。
+            // 服务器在进本时就扣次数、失败不返还，所以每次失败消耗一次服务器次数；
+            // 剩余次数为0时 dailyChooseDungeon 自然跳过，不会无限循环。
+            // 另加 _dailyFails 预算兜底：即使服务器未扣次数也最多重试 _dailyBudget 次。
+            if (_dailyPassId == 122902)
+            {
+                _dailyFails[_dailyPassId] = int(_dailyFails[_dailyPassId]) + 1;
+                if (int(_dailyFails[_dailyPassId]) >= int(_dailyBudget[_dailyPassId]))
+                {
+                    logLine("[F3副本失败] " + _dailyPassId + "：" + reason
+                        + "；已达重试预算=" + _dailyBudget[_dailyPassId]
+                        + "，跳过剩余次数，继续下一副本");
+                    _dailyBudget[_dailyPassId] = int(_dailyRuns[_dailyPassId]);
+                    _dailyExhausted[_dailyPassId] = true;
+                    _dailyPassIndex++;
+                    _dailyFailExitSent = false;
+                    dailySetState("D_FAIL");
+                    return;
+                }
+                logLine("[F3副本失败] " + _dailyPassId + "：" + reason
+                    + "；122902必定失败，重新进入继续尝试（不跳过，第"
+                    + _dailyFails[_dailyPassId] + "次失败/预算" + _dailyBudget[_dailyPassId]
+                    + "，直到剩余次数为0）");
+                _dailyFailExitSent = false;
+                dailySetState("D_FAIL");
+                return;
+            }
+            // 最后刷副本无法通关（2026-11-07）：退出后停止整个 F3，不再刷其他副本。
+            if (DailyDungeonPlan.isLastPass(_dailyPassId))
+            {
+                logLine("[F3副本失败] " + _dailyPassId + "：" + reason
+                    + "；该副本位于最后刷序列且无法通关，停止F3（其他副本不再继续刷）");
+                _dailyStopAfterLastFail = true;
+                _dailyFailExitSent = false;
+                dailySetState("D_FAIL");
+                return;
+            }
+            logLine("[F3副本失败] " + _dailyPassId + "：" + reason
+                + "；跳过剩余次数，继续下一副本");
+            _dailyBudget[_dailyPassId] = int(_dailyRuns[_dailyPassId]); // 剩余次数视为耗尽
+            _dailyExhausted[_dailyPassId] = true;
+            _dailyPassIndex++;
+            _dailyFailExitSent = false;
+            dailySetState("D_FAIL");
         }
 
         // 统一进本入口：校验原生资格 → 建房 → 等待原生进本，必要时从自己的房间发开始。
@@ -262,6 +323,7 @@
             _dailyBeforeUsed = int(quota.used);
             _dailyBeforeRemaining = int(quota.serverRemaining);
             _dailyEnterSent = false; _dailyResult = -1;
+            _dailyFailExitSent = false;
             _dailyPortal = -1; _dailyPortalMap = -1;
             _dailySawReward = false; _dailyCardAt = 0; _dailyEvalTried = false; _dailyQuietAt = 0;
             delete _dailyReplies[5387]; delete _dailyReplies[5451];
@@ -313,22 +375,49 @@
                             logLine("[F3房间开始] requestEnterPass=" + _dailyPassId);
                         }
                         if (now - _dailySince > 30000)
-                        { releaseDailyOnce(); dailyStop("进入副本超时：" + _dailyPassId); }
+                        { releaseDailyOnce(); dailyFailCurrent("进入副本超时"); return; }
                         break;
                     case "D_FIGHT":
                         if (_dailyResult == 0)
-                        { dailyStop("服务器判定副本失败：" + _dailyPassId); return; }
+                        { dailyFailCurrent("服务器判定副本失败"); return; }
                         if (_dailyResult == 1 || dailyHandleSettlement(now))
                         { dailySetState("D_SETTLE"); return; }
-                        if (now - _dailySince > 600000) { dailyStop("副本战斗超过10分钟"); return; }
+                        if (now - _dailySince > 600000) { dailyFailCurrent("副本战斗超过10分钟"); return; }
                         // 加载由共用核心每 50ms 检查，不重复 reset 武魂计数，也不等目标刷新。
                         if (Boolean(me["isDead"]) || Number(me["HP"]) <= 0)
-                        { dailyStop("角色死亡：" + _dailyPassId); return; }
-                        if (!dailyInFight()) { dailyStop("未收到通关结果就离开副本"); return; }
+                        { dailyFailCurrent("角色死亡"); return; }
+                        if (!dailyInFight()) { dailyFailCurrent("未收到通关结果就离开副本"); return; }
                         attackDailyMonstersAndAdvance(now);
                         break;
+                    case "D_FAIL":
+                        // 2026-10-28：失败副本先退出房间/副本，再回 D_CHECK 选下一本。
+                        // 不统计完成、不结算、次数不回滚（服务器进本已扣且失败不返还）。
+                        // 2026-11-07：最后刷副本失败时，退出后直接停止整个 F3。
+                        if (dailyInFight() || zcIsInRoom())
+                        {
+                            if (now - _dailySince > 20000)
+                            { dailyStop("副本失败退出超时：" + _dailyPassId); return; }
+                            if (!_dailyFailExitSent)
+                            {
+                                _dailyFailExitSent = true;
+                                if (dailyInFight()) tmLeave();
+                                if (zcIsInRoom()) dailyInstance("control.room.RoomControl")["requestLeaveRoom"]();
+                                logLine("[F3副本失败退出] " + _dailyPassId + " 已请求离开房间/副本");
+                            }
+                            return;
+                        }
+                        if (now - _dailySince < 1000) return;
+                        _dailyOwnDungeon = false;
+                        if (_dailyStopAfterLastFail)
+                        {
+                            _dailyStopAfterLastFail = false;
+                            dailyStop("最后刷副本无法通关：" + _dailyPassId);
+                            return;
+                        }
+                        dailyRefreshQuota("D_CHECK");
+                        break;
                     case "D_SETTLE":
-                        if (now - _dailySince > 90000) { dailyStop("副本结算超时"); return; }
+                        if (now - _dailySince > 90000) { dailyFailCurrent("副本结算超时"); return; }
                         if (dailyHandleSettlement(now)) { _dailyQuietAt = 0; return; }
                         if (!_dailySawReward && dailyInFight()) return;
                         if (_dailyQuietAt == 0) _dailyQuietAt = now;
@@ -339,7 +428,7 @@
                         break;
                     case "D_EXIT":
                         if (dailyInFight() || zcIsInRoom())
-                        { if (now - _dailySince > 20000) dailyStop("副本退出超时"); return; }
+                        { if (now - _dailySince > 20000) { dailyFailCurrent("副本退出超时"); return; } return; }
                         if (now - _dailySince < 1000) return;
                         _dailyOwnDungeon = false;
                         dailyRefreshQuota("D_VERIFY");

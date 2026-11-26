@@ -10,7 +10,21 @@
         public static const SOUL:int = 10501;                       // 鏃у父閲忥紝鍚戝悗鍏煎
         public static const SOUL_GUANYU:int = 10501;                // 鏃犲弻鍏崇窘
         public static const SOUL_SUNCE:int = 10217;                 // 绁炲瓩绛?
-        public static const PASSES:Array = [700003, 710003, 730002, 181082, 280032, 290042, 290092, 290142];
+        public static const PASSES:Array = [122902, 217942, 217922, 700003, 710003, 730002, 181082, 280032, 290092];
+        // 2026-11-07 用户要求：290042/290094/290142 在副本池最后结尾刷（排在所有固定本和
+        // 动态活动之后）。这三个副本中有一个无法通关时，整个 F3 停止，不再继续刷其他副本。
+        // 290094 不在旧 PASSES 里（可能是动态活动），此处显式声明保证始终排在最后。
+        public static const LAST_PASSES:Array = [290042, 290094, 290142];
+        // 122902 定身陷阱副本（2026-10-28 用户要求）：定期开放副本，未开放时自动跳过。
+        // 放在最前面优先打。机制：进入后一直对着怪物J攻击；副本有陷阱每隔一段时间
+        // 需要停止攻击，继续攻击会被定身。战斗策略（GuanYuCombat/SunCeCombat）对
+        // passId==122902 特殊处理：只J连段不甩I/L，并定时释放J避免定身。
+        // 217942 神君营副本（2026-10-27 用户要求）：定期开放副本，未开放时自动跳过。
+        // 通关第一个房间后第二个房间周边传送门可重复进入，每次进入杀死怪物即可，
+        // 怪物掉落buff道具，所有房间刷完后进入最上方boss房间刷boss。
+        // 现有战斗控制器的传送门逻辑（28724协议）会自动处理房间推进。
+        // 217922 神君营副本（2026-10-29 用户要求）：同为神君营，需检查是否开启（同217942），
+        // 但刷图机制与普通副本一致（不走 122902 动动停特殊逻辑，也不加 isCampPass）。
         // 2026-10-24 用户要求"F3 动态副本全打"：清空黑名单。此前唯一的排除项 182522
         // （龙穴安魂）是 2026-10-23 ce742df "优化脚本" 在放开副本限制时留下的，
         // 代码/配置/文档里都没有记载排除原因；它和 182512（引火通脉）一样属于活动渠道
@@ -88,6 +102,13 @@
             return BLOCKED_PASSES.indexOf(passId) >= 0;
         }
 
+        // 2026-11-07 用户要求：是否是"最后刷"副本（290042/290094/290142）。
+        // 这些副本排在副本池最后；其中一个无法通关时整个 F3 停止。
+        public static function isLastPass(passId:int):Boolean
+        {
+            return LAST_PASSES.indexOf(passId) >= 0;
+        }
+
         // —— 每天一次的副本记录（跨 F3 重启，见 PER_DAY_ONCE 注释）——
 
         public static function isPerDayOnce(passId:int):Boolean
@@ -137,8 +158,21 @@
             for each (var job:Object in activities)
             {
                 if (!job || int(job.id) <= 0 || seen["id" + job.id] || seen["pass" + job.passId]) continue;
+                // 2026-11-07：最后刷的三个副本（LAST_PASSES）若出现在动态活动里，也延后到队尾。
+                if (LAST_PASSES.indexOf(int(job.id)) >= 0 || LAST_PASSES.indexOf(int(job.passId)) >= 0) continue;
                 seen["id" + job.id] = true; seen["pass" + job.passId] = true;
                 result.push(job);
+            }
+            // 2026-11-07 用户要求：290042/290094/290142 在副本池最后结尾刷。
+            for each (var lastId:int in LAST_PASSES)
+            {
+                if (seen["id" + lastId]) continue;
+                var lastAd:* = model ? model["getDataById"](lastId) : null;
+                var lastPassId:int = lastAd && int(lastAd["passId"]) > 0 ? int(lastAd["passId"]) : lastId;
+                result.push({id:lastId, passId:lastPassId,
+                    name:lastAd ? String(lastAd["title"]) + " " + String(lastAd["passName"]) : String(lastId),
+                    source:"last"});
+                seen["id" + lastId] = true; seen["pass" + lastPassId] = true;
             }
             return result;
         }

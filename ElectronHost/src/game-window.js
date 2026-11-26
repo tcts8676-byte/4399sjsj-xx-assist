@@ -18,7 +18,8 @@ const CHECK_URL =
 const GAME_URL = 'http://sjsj-client.wanwan4399.com/www_sjsj/game.html';
 
 const CONTENT_W = 1000;
-const CONTENT_H = 560;
+const CONTENT_H = 560;   // Flash 舞台高度（SWF 固定 1000x560）
+const MENU_H = 144;      // 窗口底部功能菜单条（HTML，不属于 Flash；含一级/二级 sheet 页签 + 天命兽配置行，96 的 1.5 倍）
 
 function delay(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
@@ -140,10 +141,10 @@ class GameWindow {
 
   open() {
     const partition = 'persist:acc_' + accountStoreId(this.username);
-    // 内容区必须正好 1000x560，否则 Flash 舞台底部会被裁掉（对等 Swift contentRect）。
+    // 内容区必须正好 1000x560 + 底部菜单条，否则 Flash 舞台底部会被裁掉（对等 Swift contentRect）。
     const win = new BrowserWindow({
       width: CONTENT_W,
-      height: CONTENT_H + 20,  // Electron 11 Windows: resizable:false 时外框少算约 20px，补偿避免底部被裁
+      height: CONTENT_H + MENU_H + 20,  // Electron 11 Windows: resizable:false 时外框少算约 20px，补偿避免底部被裁
       useContentSize: true,           // width/height 按内容区解释（外框另加标题栏/边框）
       title: windowTitle(this.username),
       backgroundColor: '#000000',
@@ -163,7 +164,7 @@ class GameWindow {
     });
     this.win = win;
 
-    win.setContentSize(CONTENT_W, CONTENT_H + 20); // 补偿外框计算误差，确保内容区完整
+    win.setContentSize(CONTENT_W, CONTENT_H + MENU_H + 20); // 补偿外框计算误差，确保内容区完整
     win.setMenu(null); // 移除游戏窗口顶部菜单栏（文件/编辑/窗口/帮助）
 
     const wa = screen.getPrimaryDisplay().workArea;
@@ -359,15 +360,56 @@ class GameWindow {
       }
 
       // Wrap game.html in a fullscreen iframe so the SWF's `self!=top` check is true
-      // (same as Windows/macOS WebKit builds).
+      // (same as Windows/macOS WebKit builds)。窗口底部再留一条 HTML 功能菜单条
+      // （#menubar，由 game-preload.js 填 sheet 页签与按钮），游戏区高度 = 100% - MENU_H。
       const safeUrl = url.replace(/&/g, '&amp;');
       const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
         + '*{margin:0!important;padding:0!important;border:0!important;box-sizing:border-box!important}'
         + 'html,body{width:100%!important;height:100%!important;overflow:hidden!important;background:#000!important}'
-        + '#gf{position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;border:0!important;margin:0!important;padding:0!important;background:#000!important}'
+        + '#gf{position:fixed!important;top:0!important;left:0!important;width:100%!important;height:calc(100% - ' + MENU_H + 'px)!important;border:0!important;margin:0!important;padding:0!important;background:#000!important}'
+        + '#menubar{position:fixed!important;left:0!important;bottom:0!important;width:100%!important;height:' + MENU_H + 'px!important;display:flex!important;flex-direction:column!important;background:#ffffff!important;border-top:1px solid #999999!important;overflow:hidden!important;font-family:"Microsoft YaHei",sans-serif!important}'
+        + '#mtabs{display:flex!important;flex:0 0 28px!important;height:28px!important;background:#f5f5f5!important;border-bottom:1px solid #cccccc!important}'
+        + '.mtab{flex:0 0 auto!important;min-width:78px!important;height:28px!important;padding:0 14px!important;font:13px/26px "Microsoft YaHei",sans-serif!important;color:#333333!important;background:transparent!important;border:0!important;border-right:1px solid #dddddd!important;cursor:pointer!important;user-select:none!important}'
+        + '.mtab.on{color:#000000!important;background:#ffffff!important;border-bottom:2px solid #333333!important;font-weight:bold!important}'
+        + '#mpanes{display:flex!important;flex:1!important;position:relative!important}'
+        + '.mpane{display:none!important;flex:1!important;align-items:center!important;align-content:flex-start!important;flex-wrap:wrap!important;gap:6px!important;padding:6px 8px!important}'
+        + '.mpane.on{display:flex!important}'
+        + '#msubs{display:flex!important;flex:0 0 100%!important;height:26px!important;background:#f5f5f5!important;border-bottom:1px solid #cccccc!important;gap:0!important}'
+        + '.msub{flex:0 0 auto!important;height:26px!important;padding:0 12px!important;font:12px/26px "Microsoft YaHei",sans-serif!important;color:#333333!important;background:transparent!important;border:0!important;border-right:1px solid #dddddd!important;cursor:pointer!important;user-select:none!important}'
+        + '.msub.on{color:#000000!important;background:#ffffff!important;border-bottom:2px solid #333333!important;font-weight:bold!important}'
+        + '#msubpanes{display:flex!important;flex:0 0 100%!important}'
+        + '.msubpane{display:none!important;flex:1!important;align-items:center!important;align-content:center!important;flex-wrap:wrap!important;gap:4px 6px!important}'
+        + '.msubpane.on{display:flex!important}'
+        + '.mbtn{flex:0 0 auto!important;height:26px!important;padding:0 9px!important;font:12px/26px "Microsoft YaHei",sans-serif!important;color:#000000!important;background:#ffffff!important;border:1px solid #cccccc!important;border-radius:4px!important;cursor:pointer!important;user-select:none!important;white-space:nowrap!important}'
+        + '.mbtn.on{color:#000000!important;background:#e0eedd!important;border-color:#66a366!important}'
+        + '.mbtn:hover{background:#f0f0f0!important;color:#000000!important}'
+        + '.mbtn.on:hover{background:#d0e6cc!important}'
+        + '.mbtn:active{background:#dddddd!important;color:#000000!important}'
+        + '.tmrow{display:flex!important;flex:0 0 100%!important;align-items:center!important;gap:6px!important}'
+        + '.tmchk{flex:0 0 auto!important;display:inline-flex!important;align-items:center!important;gap:3px!important;font:12px/22px "Microsoft YaHei",sans-serif!important;color:#000000!important;white-space:nowrap!important;cursor:pointer!important;user-select:none!important}'
+        + '.tmchk input{margin:0!important;width:13px!important;height:13px!important}'
+        + '.tmdisabled{color:#999999!important;cursor:default!important}'
+        + '.tmctl{flex:0 0 auto!important;height:24px!important;padding:0 4px!important;font:12px/22px "Microsoft YaHei",sans-serif!important;color:#000000!important;background:#ffffff!important;border:1px solid #cccccc!important;border-radius:3px!important}'
+        + '#tmdung{width:130px!important}'
+        + '#tmcount{width:60px!important}'
+        + '.tmhint{flex:0 0 auto!important;font:11px/22px "Microsoft YaHei",sans-serif!important;color:#666666!important;white-space:nowrap!important}'
+        + '.stonerow{gap:10px!important;padding-top:2px!important}'
+        + '.stone{flex:0 0 auto!important;font:12px/20px "Microsoft YaHei",sans-serif!important;font-weight:bold!important;white-space:nowrap!important}'
+        + '.basicwrap{display:flex!important;flex:0 0 100%!important;align-items:stretch!important;gap:8px!important;min-height:64px!important}'
+        + '.basicleft{flex:1!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:3px!important;padding:6px 10px!important;background:#e0eedd!important;border:1px solid #66a366!important;border-radius:4px!important;overflow-y:auto!important;overflow-x:hidden!important}'
+        + '.basicright{flex:0 0 auto!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:6px!important;padding:6px 12px!important;background:#ffe8e8!important;border:1px solid #cc6666!important;border-radius:4px!important}'
+        + '.soultitle{font:bold 13px/20px "Microsoft YaHei",sans-serif!important;color:#1a4d1a!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}'
+        + '.soulinfo{font:12px/18px "Microsoft YaHei",sans-serif!important;color:#333333!important;white-space:normal!important;word-break:break-all!important;overflow:hidden!important}'
+        + '#catchsoul{width:150px!important}'
+        + '.tmlog{flex:1!important;min-width:120px!important;height:24px!important;line-height:22px!important;overflow:hidden!important;white-space:nowrap!important;text-overflow:ellipsis!important;padding:0 6px!important;font:12px/22px "Microsoft YaHei",sans-serif!important;color:#000000!important;background:#fafafa!important;border:1px solid #dddddd!important;border-radius:3px!important}'
+        + '.tmbtn{flex:0 0 auto!important;height:26px!important;min-width:58px!important;padding:0 12px!important;font:12px/26px "Microsoft YaHei",sans-serif!important;color:#000000!important;background:#ffffff!important;border:1px solid #999999!important;border-radius:4px!important;cursor:pointer!important;user-select:none!important}'
+        + '.tmbtn.on{background:#e0eedd!important;border-color:#66a366!important}'
+        + '.tmbtn:hover{background:#f0f0f0!important}'
+        + '#mythint{display:none;position:fixed!important;right:8px!important;bottom:100px!important;padding:6px 12px!important;background:#ffffff!important;border:1px solid #999999!important;color:#000000!important;font:12px/18px "Microsoft YaHei",sans-serif!important;z-index:9999!important}'
         + '</style></head><body>'
         + '<iframe id="gf" src="' + safeUrl + '" scrolling="no" allowfullscreen="true"'
-        + ' style="position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;border:0!important;margin:0!important;padding:0!important;background:#000!important"></iframe>'
+        + ' style="position:fixed!important;top:0!important;left:0!important;width:100%!important;height:calc(100% - ' + MENU_H + 'px)!important;border:0!important;margin:0!important;padding:0!important;background:#000!important"></iframe>'
+        + '<div id="menubar"></div>'
         + '</body></html>';
       this.log('loading iframe wrapper for ' + safeUrl.slice(0, 180));
       wc.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));

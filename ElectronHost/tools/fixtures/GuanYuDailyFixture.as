@@ -46,6 +46,8 @@ package
                 testBossDodge();
                 testJChainFilter();
                 testBossJFill();
+                testCampSequential();
+                testSunCeCamp();
                 var settlement:DailySettlementFixture = new DailySettlementFixture();
                 addChild(settlement);
                 checks = checks.concat(settlement.run());
@@ -100,10 +102,11 @@ package
             check(!DailyDungeonPlan.isBlocked(280032) && !DailyDungeonPlan.isBlocked(290042)
                 && !DailyDungeonPlan.isBlocked(290092) && !DailyDungeonPlan.isBlocked(290142),
                 "the four former SunCe-skipped passes are no longer excluded");
-            check(DailyDungeonPlan.PASSES[DailyDungeonPlan.PASSES.length - 3] == 290042
-                && DailyDungeonPlan.PASSES[DailyDungeonPlan.PASSES.length - 2] == 290092
-                && DailyDungeonPlan.PASSES[DailyDungeonPlan.PASSES.length - 1] == 290142,
-                "the three passes sort last in the F3 fixed order");
+            check(DailyDungeonPlan.PASSES[0] == 122902
+                && DailyDungeonPlan.PASSES[1] == 217942
+                && DailyDungeonPlan.PASSES[DailyDungeonPlan.PASSES.length - 1] == 290092
+                && DailyDungeonPlan.LAST_PASSES.join(",") == "290042,290094,290142",
+                "trap pass and camp pass are first, 290092 stays in fixed order, last-pass dungeons moved to the end");
         }
 
         private function testSoulStrategies():void
@@ -151,6 +154,7 @@ package
             sun.suspend();
 
             setup(1003); me.soulID = 10217; enemies[2].classID = 999;
+            hug(enemies[2]);   // J追打需贴住（2026-10-28 用户口径）
             sun = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);
             check(count(73) == 1 && count(76) == 0,
@@ -286,6 +290,7 @@ package
             game = {me:me, g_skillList:skillList, g_skillAll:skillList, g_passKeyBox:passes,
                 g_monsterList:{map:{content:enemies}, getMonster:function(id:int):Object
                 { return enemies[id]; }},
+                g_sceneDropItemDataList:{content:[]},
                 g_KeyNextSkill:[[0,0]],
                 g_shootList:{getValues:function():Array { return shootList; }}};
             registry = {
@@ -306,6 +311,15 @@ package
             var result:int = 0;
             for each (var value:int in presses) if (value == key) result++;
             return result;
+        }
+
+        // 2026-10-28 用户点破：所有武魂J攻击都需完全贴近怪物（X/Y轴）才能命中。
+        // fixture 里角色不会真的被 goTo/approach 移动，J 连段用例需手动把目标摆到
+        // 玩家身边（X轴±40≤MELEE_XY=80，Y轴同高），否则会误判为"赶路"。
+        private function hug(e:Object):void
+        {
+            e.x = me.x + 40;
+            e.y = me.y;
         }
 
         private function testNoTargetDiag():void
@@ -428,7 +442,8 @@ package
                 "final room does not cast L or U when the selected target is not a boss");
 
             // Boss 应对（2026-10-24 用户口径，所有武魂）：选中目标是真Boss时补放 L，I 优先。
-            setup(); enemies[2].classID = 999; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 999; hug(enemies[2]);   // J追打需贴住（2026-10-28）
+            combat.attackAndAdvance(1000, 710003);
             check(count(73) == 1 && count(76) == 0 && count(85) == 0, "ready I fires first even when a boss is selected");
             combat.attackAndAdvance(1400, 710003);
             check(count(76) == 0 && count(73) == 1 && count(85) == 0 && !JChainBridge.holding,
@@ -449,7 +464,8 @@ package
             check(count(85) == 0 && count(76) == 1 && JChainBridge.holding,
                 "U is never pressed; L stays on cooldown while the J hold resumes");
 
-            setup(); enemies[2].classID = 999; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
+            setup(); enemies[2].classID = 999; hug(enemies[2]);
+            iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1 && count(73) == 0,
                 "boss selected with I unavailable casts L immediately");
             combat.attackAndAdvance(1400, 710003);
@@ -462,25 +478,28 @@ package
             check(count(76) == 1, "MonBossType one boss with native monType two also gets L");
             setup(); enemies[2].classID = 993; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1, "MonBossType one (993) selects the boss and casts L");
-            setup(1003); enemies[2].classID = 995; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
+            setup(1003); enemies[2].classID = 995; hug(enemies[2]);
+            iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0 && JChainBridge.holding,
                 "render boss type alone never casts L; the J hold serves the target");
-            setup(1003); enemies[2].classID = 994; iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
+            setup(1003); enemies[2].classID = 994; hug(enemies[2]);
+            iSkill.castByKey = false; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0 && JChainBridge.holding,
                 "MonBossType two elite does not get L; the unified J hold serves it");
-            setup(); enemies[2].x = 180; enemies[3] = new FixtureMonster(3, 999, 1001, 1500);
+            setup(); enemies[2].x = 120; enemies[3] = new FixtureMonster(3, 999, 1001, me.x + 70);
             iSkill.castByKey = false;
             combat.attackAndAdvance(1000, 710003);
             check(count(76) == 1 && count(73) == 0,
-                "boss priority selects the far boss over the nearer trash for L");
+                "boss priority selects the boss over the nearer trash for L");
             combat.attackAndAdvance(2400, 710003);
             check(JChainBridge.holding && count(76) == 1
                 && combat.status.indexOf("目标=3") >= 0,
-                "boss priority keeps serving the far boss after the L cast");
+                "boss priority keeps serving the prioritized boss after the L cast");
             setup(1003); delete enemies[2]; combat.attackAndAdvance(1000, 710003);
             check(count(76) == 0 && count(85) == 0, "no selected target does not enable boss skills even in the final room");
-            setup(); enemies[2].classID = 999; iSkill.castByKey = false;
-            neutrals[4] = new FixtureMonster(4, 999, 1001, 200); neutrals[4].social = 0;
+            setup(); enemies[2].classID = 999; hug(enemies[2]); enemies[2].x = me.x + 70;
+            iSkill.castByKey = false;
+            neutrals[4] = new FixtureMonster(4, 999, 1001, me.x + 20); neutrals[4].social = 0;
             combat.attackAndAdvance(1000, 710003);
             combat.attackAndAdvance(2400, 710003);
             check(count(76) == 1 && count(85) == 0 && JChainBridge.holding
@@ -525,7 +544,7 @@ package
             check(keys.state[68] && !keys.state[65], "other negative monster IDs remain valid tracking targets");
 
             setup(); delete enemies[2]; iSkill.castByKey = false;
-            enemies[-263855] = new FixtureMonster(-263855, 999, 1001, 1000);
+            enemies[-263855] = new FixtureMonster(-263855, 999, 1001, me.x + 40);
             combat.attackAndAdvance(1000, 730002);
             check(count(76) == 1 && !JChainBridge.holding,
                 "other negative boss IDs still prioritize and cast L");
@@ -575,12 +594,9 @@ package
             check(!keys.state[73] && count(73) == 1, "death releases held keys without casting again");
         }
 
-        // —— J 追打距离门槛（2026-10-24 用户点破"站着不动只普工"的根因）——
-        // KeyMoveMeControl.key4DirectionMovePlayer 在 curSkillID!=0 时只有
-        // checkdRunFrame()（currentFrame>=m_dRun-1，动画尾部）才放行移动，否则 return
-        // 把按键吞掉。J 高频连段让 curSkillID 几乎永远非 0 → 旧的"无距离门槛"追打
-        // 等于角色永远走不动（实测：目标 597px 外、卡住换轴连发三次）。
-        // 出攻击半径必须松开 J 赶路，进入半径内才连打。
+        // —— J 追打贴住门槛（2026-10-28 用户点破：所有武魂J攻击都需完全贴近怪物）——
+        // 旧口径 rangeR(310) 只是技能范围圈，距离114仍打不中。贴住（X/Y轴≤MELEE_XY=80）
+        // 才开J连段，否则松开J专心赶路（否则J连段让 curSkillID 常非0、移动被吞只普工）。
         private function testJMeleeGate():void
         {
             setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
@@ -591,36 +607,36 @@ package
                 "out of melee range the virtual J hold is released so the role can actually walk");
 
             setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
-            enemies[2].x = 200;
+            enemies[2].x = me.x + 40;   // X轴40≤80：贴住
             combat.attackAndAdvance(1000, 710003);
             check(JChainBridge.holding && combat.status.indexOf("J高频连击中") >= 0,
-                "inside the attack radius the virtual J hold opens");
+                "adjacent on the X axis the virtual J hold opens even with a small rangeR");
 
             setup(); iSkill.castByKey = false; jSkill.rangeR = 400;
-            enemies[2].x = 420;   // 距 320px：超出固定 70px 停止距离，但在攻击半径内
+            enemies[2].x = me.x + 320;  // 距320px：rangeR=400 内但未贴住 → 必须赶路
             combat.attackAndAdvance(1000, 710003);
-            check(JChainBridge.holding && keys.state[68],
-                "beyond the walk-stop distance but inside the radius the role walks and still mashes J");
+            check(!JChainBridge.holding && keys.state[68]
+                && combat.status.indexOf("赶路") >= 0,
+                "inside rangeR but not adjacent the role walks without mashing J");
 
             setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
-            jSkill.rangeX = 80;
-            enemies[2].x = 160;
+            enemies[2].x = me.x + 60;   // X轴60≤80：贴住
             combat.attackAndAdvance(1000, 710003);
             check(JChainBridge.holding,
-                "the rectangular hit-test reach (rangeX) is honored as the attack radius");
+                "the adjacency gate ignores rangeR and honors the X/Y proximity");
 
             setup(); iSkill.castByKey = false; delete jSkill.rangeR;
             enemies[2].x = 5000;
             combat.attackAndAdvance(1000, 710003);
             check(!JChainBridge.holding && keys.state[68],
-                "an unreadable range falls back to the old wide gate so a far target is still walked to");
+                "a far target is still walked to even when rangeR is unreadable");
 
             setup(); iSkill.castByKey = false; jSkill.rangeR = 100;
-            enemies[2].x = 160;
-            neutrals[3] = new FixtureMonster(3, 10, 1001, 130); neutrals[3].social = 0;
+            enemies[2].x = me.x + 60;
+            neutrals[3] = new FixtureMonster(3, 10, 1001, me.x + 30); neutrals[3].social = 0;
             combat.attackAndAdvance(1000, 710003);
             check(JChainBridge.holding,
-                "a blocker inside the attack radius is still smashed with the J chain");
+                "a blocker adjacent to the player is still smashed with the J chain");
         }
 
         // —— F3 Boss优先 + 技能CD期虚拟按住J连段（JChainBridge）——
@@ -640,26 +656,30 @@ package
                 "nearestBoss returns null when no boss is present");
 
             // 统一攻击引擎（2026-10-23）+ Boss 应对（2026-10-24）：Boss优先锁定；
-            // I不可用时先补放 L，L 空档期一律虚拟按住J追打（没有距离门槛）；U 已从引擎移除。
+            // I不可用时先补放 L，L 空档期虚拟按住J追打——但J只在完全贴近怪物
+            // （X/Y轴≤MELEE_XY=80）时按下，远端Boss先赶路（2026-10-28 用户口径）。
             setup(); delete enemies[2];
-            enemies[3] = new FixtureMonster(3, 999, 1001, 1400);   // Boss(999→bossType=1)
+            enemies[3] = new FixtureMonster(3, 999, 1001, 1400);   // Boss(999→bossType=1) 远端
             iSkill.castByKey = false;                               // I不可用
             combat.attackAndAdvance(1000, 710003);                  // 选中Boss → 立即补放L
             check(count(76) == 1 && !JChainBridge.holding,
                 "GuanYu casts the boss L at once when I is unavailable");
-            combat.attackAndAdvance(2200, 710003);                  // L已放完 → J追打远端Boss
+            combat.attackAndAdvance(2200, 710003);                  // L已放完 → 远端Boss只赶路
+            check(!JChainBridge.holding && keys.state[68]
+                && combat.status.indexOf("目标=3") >= 0,
+                "GuanYu walks toward the far boss instead of wasting J hits");
+            enemies[3].x = me.x + 40;                               // 走到贴住
+            combat.attackAndAdvance(2300, 710003);                  // 贴住 → 开J连段
             check(JChainBridge.holding && combat.status.indexOf("目标=3") >= 0,
-                "GuanYu opens the virtual J hold for the far boss once the L cast settles");
-            me.x = 200; combat.attackAndAdvance(2300, 710003);      // 追打持续（每拍重申）
-            check(JChainBridge.holding, "the J hold persists while chasing the boss");
-            me.x = 1000; lSkill.coolTime = 0;
+                "the J hold opens once the prioritized boss is adjacent");
+            me.x = 1000; enemies[3].x = 1040; lSkill.coolTime = 0;
             combat.attackAndAdvance(2400, 710003);                  // L就绪 → 补放L
             check(count(76) == 2, "the boss L is recast when its cooldown ends");
-            me.x = 1300; iSkill.castByKey = true; iSkill.coolTime = 0;
+            me.x = 1300; enemies[3].x = 1340; iSkill.castByKey = true; iSkill.coolTime = 0;
             combat.attackAndAdvance(3400, 710003);                  // I就绪 → 甩I并释放J
             check(count(73) == 1 && !JChainBridge.holding,
                 "a ready I releases the virtual J hold before pressing the skill key");
-            me.x = 1320; iSkill.coolTime = 5000; iSkill.castByKey = false; lSkill.coolTime = 5000;
+            me.x = 1320; enemies[3].x = 1360; iSkill.coolTime = 5000; iSkill.castByKey = false; lSkill.coolTime = 5000;
             combat.attackAndAdvance(4300, 710003);                  // I与L都进CD → J恢复
             check(JChainBridge.holding, "virtual J hold resumes while I and L both cool down");
             me.x = 1340; delete enemies[3];                          // Boss倒了 → 立即释放
@@ -669,7 +689,7 @@ package
             check(!JChainBridge.holding, "GuanYu reset clears the virtual J hold");
 
             // 统一口径（2026-10-23）：任意锁定目标在I空档期都追打（不再仅限Boss）
-            setup();                                               // enemies[2] classID=10 普通怪
+            setup(); hug(enemies[2]);                               // 普通怪贴住
             iSkill.castByKey = false; lSkill.coolTime = 5000;
             combat.attackAndAdvance(1000, 710003);
             check(JChainBridge.holding,
@@ -726,7 +746,7 @@ package
             { return {KeepDelayBuffKeyCode:0, getSkillArrByKeyCode:function(key:int, ignored:Boolean):Array { return []; }}; }};
             registry["control.QuickKeyControl"] = {getInstance:function():Object
             { return {quickKeys:{getValue:function(slot:int):Object { return null; }}}; }};
-            enemies[3] = new FixtureMonster(3, 999, 1001, 1400); // Boss
+            enemies[3] = new FixtureMonster(3, 999, 1001, me.x + 40); // Boss 贴住
             var sun:SunCeCombat = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);
             check(JChainBridge.holding,
@@ -734,9 +754,9 @@ package
             sun.reset();
             check(!JChainBridge.holding, "SunCe reset clears the virtual J hold");
 
-            // 神孙策：Boss优先——小怪更近也锁Boss；进房I后CD期J追打远端Boss
-            setup(1003); me.soulID = 10217; enemies[2].x = 180;
-            enemies[3] = new FixtureMonster(3, 999, 1003, 1400);   // Boss
+            // 神孙策：Boss优先——小怪更近也锁Boss；进房I后CD期J追打锁定的Boss
+            setup(1003); me.soulID = 10217; enemies[2].x = 120;      // 小怪贴住但更近
+            enemies[3] = new FixtureMonster(3, 999, 1003, me.x + 70); // Boss 也贴住（略远）
             sun = new SunCeCombat(resolve, log);
             sun.attackAndAdvance(1000, 710003);                    // 进房I（蓄力）
             check(count(73) == 1 && count(76) == 0,
@@ -744,9 +764,150 @@ package
             sun.attackAndAdvance(4100, 710003);                    // 蓄力结束 → 补放Boss L
             check(count(76) == 1 && count(73) == 1,
                 "SunCe casts the boss L once the room-entry I charge settles");
-            sun.attackAndAdvance(5100, 710003);                    // L放完 → J追打远端Boss
+            sun.attackAndAdvance(5100, 710003);                    // L放完 → J追打锁定的Boss
             check(JChainBridge.holding && sun.status.indexOf("追打目标=3") >= 0,
-                "SunCe boss priority routes the J hits to the far boss instead of trash");
+                "SunCe boss priority routes the J hits to the boss instead of the nearer trash");
+            sun.reset();
+        }
+
+        // 217942 神君营（焚天界）顺序刷图：贪→怒→欲→傲→终，清怪+拾取掉落buff才走下一门。
+        // 房间 mapID：23105中(起始)→23106中转→[23107贪,23110怒,23109欲,23108傲]→23111终。
+        // 每个房间经门23106回中转再进下一顺序房；旧 isCampPass 取最近门会死循环贪(23106↔23107)。
+        private function testCampSequential():void
+        {
+            setup();
+            var doors:Object = {23105:{id:23105,x:600,y:100}, 23106:{id:23106,x:600,y:100},
+                23107:{id:23107,x:600,y:100}, 23108:{id:23108,x:600,y:100},
+                23109:{id:23109,x:600,y:100}, 23110:{id:23110,x:600,y:100}, 23111:{id:23111,x:600,y:100}};
+            for (var d:String in doors) portals[int(d)] = doors[d];
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var log:Function = function(message:String):void { logs.push(message); };
+            var camp:GuanYuCombat = new GuanYuCombat(resolve, log);
+            iSkill.castByKey = false;   // 静默I：只验证传送门状态机与掉落拾取
+
+            function clearRoom():void
+            {
+                for (var k:String in enemies) delete enemies[k];
+                game.g_sceneDropItemDataList.content.length = 0;
+                for (var key:String in keys.state) keys.state[key] = false;
+            }
+            function addDrop(x:Number, y:Number):Object
+            {
+                var drop:Object = {id:1000 + game.g_sceneDropItemDataList.content.length, x:x, y:y, picked:false};
+                game.g_sceneDropItemDataList.content.push(drop);
+                return drop;
+            }
+            // 处理一个顺序房间：从中转到该房战斗 → 清怪+拾取掉落 → 回中转。
+            function runRoom(roomMap:int, roomIdx:int, tick:int):void
+            {
+                clearRoom(); me.mapID = 23106;
+                camp.attackAndAdvance(tick, 217942);
+                check(camp.status.indexOf("前往下一关 " + roomMap) >= 0 && keys.state[68],
+                    "camp hub advances to room " + roomMap + " (index " + roomIdx + ")");
+                clearRoom(); me.mapID = roomMap;
+                enemies[2] = new FixtureMonster(2, 10, roomMap, 1000);
+                camp.attackAndAdvance(tick + 1000, 217942);
+                check(camp.status.indexOf("前往下一关") < 0,
+                    "camp room " + roomMap + " fights its monsters before walking");
+                clearRoom(); me.mapID = roomMap;
+                var drop:Object = addDrop(me.x + 40, me.y);
+                camp.attackAndAdvance(tick + 2000, 217942);
+                check(camp.status.indexOf("捡取掉落") >= 0 && keys.state[68],
+                    "camp room " + roomMap + " picks up the buff drop before leaving");
+                drop.picked = true;
+                camp.attackAndAdvance(tick + 6000, 217942);
+                check(camp.status.indexOf("前往下一关 23106") >= 0,
+                    "camp room " + roomMap + " returns to the hub once cleared and picked");
+            }
+
+            // 起始中房(23105) → 去中转(23106)。
+            clearRoom(); me.mapID = 23105;
+            camp.attackAndAdvance(1000, 217942);
+            check(camp.status.indexOf("前往下一关 23106") >= 0 && keys.state[68],
+                "camp start room walks to the transit hub door 23106");
+            // 顺序房：贪(23107)→怒(23110)→欲(23109)→傲(23108)。
+            runRoom(23107, 0, 2000);
+            runRoom(23110, 1, 9000);
+            runRoom(23109, 2, 16000);
+            runRoom(23108, 3, 23000);
+            // 终(23111)：最终boss房，不走门，等服务器5451通关信号。
+            clearRoom(); me.mapID = 23106;
+            camp.attackAndAdvance(30000, 217942);
+            check(camp.status.indexOf("前往下一关 23111") >= 0 && keys.state[68],
+                "camp hub advances to the final boss room 23111");
+            clearRoom(); me.mapID = 23111;
+            enemies[2] = new FixtureMonster(2, 10, 23111, 1000);
+            camp.attackAndAdvance(31000, 217942);
+            check(camp.status.indexOf("前往下一关") < 0,
+                "camp final boss room never picks a door (waits for the server clear)");
+            camp.reset();
+        }
+
+        // 神孙策变体（SunCeCombat）的 217942 顺序刷图状态机：与 GuanYu 同构，
+        // 走 moveToPortal（非 goTo）与蓄力流程，但传送门/掉落/清怪判定一致。
+        private function testSunCeCamp():void
+        {
+            setup();
+            var doors:Object = {23105:{id:23105,x:600,y:100}, 23106:{id:23106,x:600,y:100},
+                23107:{id:23107,x:600,y:100}, 23110:{id:23110,x:600,y:100}, 23111:{id:23111,x:600,y:100}};
+            for (var d:String in doors) portals[int(d)] = doors[d];
+            var resolve:Function = function(name:String):* { return registry[name]; };
+            var log:Function = function(message:String):void { logs.push(message); };
+            var sun:SunCeCombat = new SunCeCombat(resolve, log);
+            iSkill.castByKey = false;   // 静默I：只验证传送门状态机与掉落拾取
+
+            function clearRoom():void
+            {
+                for (var k:String in enemies) delete enemies[k];
+                game.g_sceneDropItemDataList.content.length = 0;
+                for (var key:String in keys.state) keys.state[key] = false;
+            }
+            function addDrop(x:Number, y:Number):Object
+            {
+                var drop:Object = {id:1000 + game.g_sceneDropItemDataList.content.length, x:x, y:y, picked:false};
+                game.g_sceneDropItemDataList.content.push(drop);
+                return drop;
+            }
+
+            // 起始中房 → 中转。
+            clearRoom(); me.mapID = 23105;
+            sun.attackAndAdvance(1000, 217942);
+            check(sun.status.indexOf("传送门 → 门=23106") >= 0 && keys.state[68],
+                "SunCe camp start room walks to the transit hub 23106");
+            // 中转 → 贪。
+            clearRoom(); me.mapID = 23106;
+            sun.attackAndAdvance(2000, 217942);
+            check(sun.status.indexOf("传送门 → 门=23107") >= 0 && keys.state[68],
+                "SunCe camp hub advances to greed 23107");
+            // 贪有怪 → 战斗。
+            clearRoom(); me.mapID = 23107;
+            enemies[2] = new FixtureMonster(2, 10, 23107, 1000);
+            sun.attackAndAdvance(3000, 217942);
+            check(sun.status.indexOf("传送门") < 0,
+                "SunCe camp room fights monsters before walking");
+            // 清怪+掉落 → 捡掉落。
+            clearRoom(); me.mapID = 23107;
+            var drop:Object = addDrop(me.x + 40, me.y);
+            sun.attackAndAdvance(4000, 217942);
+            check(sun.status.indexOf("捡取掉落") >= 0 && keys.state[68],
+                "SunCe camp room picks up the buff drop before leaving");
+            // 掉落已拾取+稳定期过 → 回中转。
+            drop.picked = true;
+            sun.attackAndAdvance(8000, 217942);
+            check(sun.status.indexOf("传送门 → 门=23106") >= 0,
+                "SunCe camp room returns to the hub once cleared and picked");
+            // 顺序推进：贪清完后中转应去怒(23110)，不是直接跳终。
+            clearRoom(); me.mapID = 23106;
+            sun.attackAndAdvance(9000, 217942);
+            check(sun.status.indexOf("传送门 → 门=23110") >= 0,
+                "SunCe camp hub advances to the next sequential room 23110");
+            // 终房（独立实例）：最终boss房不走门，等服务器5451通关。
+            clearRoom(); me.mapID = 23111;
+            enemies[2] = new FixtureMonster(2, 10, 23111, 1000);
+            var bossRoom:SunCeCombat = new SunCeCombat(resolve, log);
+            bossRoom.attackAndAdvance(10000, 217942);
+            check(bossRoom.status.indexOf("传送门") < 0,
+                "SunCe camp final boss room never picks a door");
             sun.reset();
         }
 
@@ -756,6 +917,7 @@ package
             uSkill.nextSkillCtrl = [[10501011]];
             uSkill.nextSkillCtrlTime = 5000;
             enemies[2].classID = 999;
+            hug(enemies[2]);   // J追打需贴住（2026-10-28 用户口径）
         }
 
         private function testExecute():void

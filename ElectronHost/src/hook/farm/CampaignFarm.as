@@ -23,6 +23,7 @@
         private static const ZC_HEARTBEAT_MS:int = 15000;
         private static const ZC_SKILL_INTERVAL_MS:int = 300;    // 放技能间隔
         private static const ZC_BUILDING_MAX:int = 25;
+        private static const ZC_EGG_CHECK_INTERVAL:int = 200;  // 每200轮检查一次异兽营孵蛋
         private static const ZC_GODCAMP_DAILY:int = 5000;
         private static const ZC_DONATE_KEEP_FOOD:int = 200;     // 捐献后至少保留的肉块
 
@@ -69,6 +70,7 @@
         private var _zcRoomExitAt:int = 0;
         private var _zcEvaluateAuto:Boolean = false;
         private var _zcJChainAuto:Boolean = false;      // F1自动开启过J连段（结束时恢复原状态）
+        private var _zcEggInitDone:Boolean = false;          // 异兽营孵蛋初始检查是否完成
 
         // ===== F1 城池征战 =====
         private function toggleCampaign():void
@@ -110,7 +112,7 @@
             _zcLastHeartbeat = getTimer();
             aiNewSession("启动 F1 城池征战");
             logLine("[F1城池] 城池征战启动：先刷新城池数据…");
-            logLine("[F1战斗] 托管=" + aiModeName() + "（F11 切换）");
+            logLine("[城池战斗] 托管=" + aiModeName() + "（可从底部菜单切换AI）");
             zcRequestData();
             zcSetState(ZC_PREP);
             if (_zcTickId < 0)
@@ -222,6 +224,12 @@
                     {
                         zcStop(stopp);
                         return;
+                    }
+                    // 2026-10-25 用户要求：主城25级时启动孵蛋管理（初始检查）
+                    if (!_zcEggInitDone && zcIsHomeMaxLevel())
+                    {
+                        zcEggManage("初始检查");
+                        _zcEggInitDone = true;
                     }
                     // 仓库满 → 优先升级/捐献腾地方，而不是直接停
                     var ware:Object = zcWare();
@@ -376,6 +384,11 @@
                         var ware2:Object = zcWare();
                         logLine("[F1城池] ══ 第 " + _zcRounds + " 轮结束　仓库 " + ware2.used + "/" + ware2.cap
                             + (ware2.full ? "（已满→将维护）" : "") + " ══");
+                        // 2026-10-25 用户要求：每200轮检查一次异兽营孵蛋
+                        if (_zcRounds > 0 && _zcRounds % ZC_EGG_CHECK_INTERVAL == 0 && zcIsHomeMaxLevel())
+                        {
+                            zcEggManage("第" + _zcRounds + "轮检查");
+                        }
                         zcSetState(ZC_COOLDOWN);
                         return;
                     }
@@ -425,7 +438,15 @@
             {
                 case MT_UPGRADE:
                     logLine("[F1城池] ── 维护步骤1/4：尝试升级建筑 ──");
-                    logLine("[F1城池] " + zcTryUpgradeBuildings());
+                    var upgradeResult:String = zcTryUpgradeBuildings();
+                    logLine("[F1城池] " + upgradeResult);
+                    // 2026-10-25 用户要求：主城满级时跳过升级，直接进入捐献
+                    if (upgradeResult.indexOf("跳过升级") >= 0)
+                    {
+                        logLine("[F1城池] 跳过升级等待，直接进入捐献");
+                        _zcMaintainStep = MT_DONATE;
+                        return;
+                    }
                     _zcMaintainStep = MT_WAIT_UPGRADE;
                     _zcSince = now;
                     break;
@@ -475,6 +496,7 @@
         }
 
         // 优先主城(1)/仓库(4)；都到25级后升产粮(3)/采石(2)
+        // 2026-10-25 用户要求：主城达到25级时跳过升级逻辑，直接继续刷图
         private function zcTryUpgradeBuildings():String
         {
             try
@@ -485,9 +507,15 @@
                 {
                     return "升级模块未加载";
                 }
-                var order:Array = [1, 4];
                 var lvHome:int = int(kdcI["getBuildingLevel"](1));
+                // 主城达到25级时跳过升级（用户要求一直刷图）
+                if (lvHome >= ZC_BUILDING_MAX)
+                {
+                    logLine("[F1城池] 主城已达" + ZC_BUILDING_MAX + "级，跳过升级，继续征战");
+                    return "主城已满级，跳过升级";
+                }
                 var lvStore:int = int(kdcI["getBuildingLevel"](4));
+                var order:Array = [1, 4];
                 if (lvHome >= ZC_BUILDING_MAX && lvStore >= ZC_BUILDING_MAX)
                 {
                     order = [3, 2];
@@ -972,6 +1000,7 @@
             JChainBridge.clear();
             if (_zcJChainAuto && _jChain && _jChain.isEnabled) _jChain.toggleEnabled();
             _zcJChainAuto = false;
+            _zcEggInitDone = false;  // 下次启动时重新检查孵蛋
             _zcMsg = "已停止：" + msg;
             logLine("[F1城池] 城池征战停止：" + msg);
             hudUpdate();
@@ -1239,5 +1268,199 @@
             }
             catch (err:Error)
             {
+            }
+        }
+
+        // ===== 异兽营孵蛋管理（2026-10-25 用户要求）=====
+        // 主城25级时：启动检查两个孵蛋池(103太清/104太虚)
+        // - 空池 → 设置孵化（从背包装蛋）
+        // - 孵化完成 → 开蛋收蛋
+        // - 孵化中 → 不关心
+        // 检查频率：启动时 + 每200轮
+
+        // 检查主城是否25级
+        private function zcIsHomeMaxLevel():Boolean
+        {
+            var result:Boolean = false;
+            try
+            {
+                var kdcI:* = zcKdc();
+                if (kdcI)
+                {
+                    var lvHome:int = int(kdcI["getBuildingLevel"](1));
+                    result = lvHome >= ZC_BUILDING_MAX;
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return result;
+        }
+
+        // 孵蛋管理入口
+        private function zcEggManage(source:String):void
+        {
+            logLine("[F1城池] ━━━ 异兽营孵蛋管理（" + source + "）━━━");
+            // 刷新异兽营背包数据
+            zcEggRequestBagData();
+            // 检查两个孵蛋池
+            zcEggCheckPond(103);
+            zcEggCheckPond(104);
+        }
+
+        // 请求异兽营背包数据
+        private function zcEggRequestBagData():void
+        {
+            try
+            {
+                var send:* = def("newFunc.animalCamp.AnimalCampSend");
+                if (send)
+                {
+                    send["requestBeastBagAllData"]();
+                    logLine("[F1城池] 已请求异兽营背包数据");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("[F1城池] 请求异兽营背包数据失败：" + err.message);
+            }
+        }
+
+        // 检查单个孵蛋池
+        private function zcEggCheckPond(buildingId:int):void
+        {
+            try
+            {
+                var acc:* = def("newFunc.animalCamp.AnimalCampDataControl");
+                if (!acc) return;
+                var inst:* = acc["getInstance"]();
+                if (!inst) return;
+                var chiData:Array = inst["getChiData"](buildingId);
+
+                if (chiData == null || chiData[0] == 0)
+                {
+                    // 空池 → 尝试放蛋
+                    logLine("[F1城池] 孵蛋池" + buildingId + " 为空 → 尝试设置孵化");
+                    var specId:int = zcEggGetFreeSpecId();
+                    if (specId > 0)
+                    {
+                        zcEggPlace(buildingId, specId);
+                    }
+                    else
+                    {
+                        logLine("[F1城池] 孵蛋池" + buildingId + " 背包无蛋可用");
+                    }
+                }
+                else if (chiData[1] > 0)
+                {
+                    // 有蛋，检查是否孵化完成
+                    var timeFn:Function = inst["getTime"];
+                    var remaining:int = timeFn(chiData[1]);
+                    if (remaining <= 0)
+                    {
+                        // 孵化完成 → 开蛋收蛋，然后立即重新孵化
+                        logLine("[F1城池] 孵蛋池" + buildingId + " 孵化完成 → 开蛋收蛋");
+                        zcEggClaim(buildingId);
+                        // 开蛋后立即尝试放新蛋（服务器会顺序处理）
+                        var newSpecId:int = zcEggGetFreeSpecId();
+                        if (newSpecId > 0)
+                        {
+                            logLine("[F1城池] 孵蛋池" + buildingId + " 开蛋后设置新蛋孵化");
+                            zcEggPlace(buildingId, newSpecId);
+                        }
+                        else
+                        {
+                            logLine("[F1城池] 孵蛋池" + buildingId + " 开蛋后无新蛋可用");
+                        }
+                    }
+                    else
+                    {
+                        // 孵化中 → 不关心
+                        logLine("[F1城池] 孵蛋池" + buildingId + " 孵化中（剩余 " + remaining + "s）→ 跳过");
+                    }
+                }
+                else
+                {
+                    // 有蛋但时间为0 → 视为空池
+                    logLine("[F1城池] 孵蛋池" + buildingId + " 异常状态（有蛋无时间）→ 尝试放蛋");
+                    var specId2:int = zcEggGetFreeSpecId();
+                    if (specId2 > 0)
+                    {
+                        zcEggPlace(buildingId, specId2);
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("[F1城池] 检查孵蛋池" + buildingId + "异常：" + err.message);
+            }
+        }
+
+        // 从背包装找一个可用的蛋，返回specId；无蛋返回0
+        private function zcEggGetFreeSpecId():int
+        {
+            try
+            {
+                var acc:* = def("newFunc.animalCamp.AnimalCampDataControl");
+                if (!acc) return 0;
+                var inst:* = acc["getInstance"]();
+                if (!inst) return 0;
+                var eggBag:Array = inst["g_eggBag"];
+                if (eggBag == null || eggBag.length == 0)
+                {
+                    return 0;
+                }
+                for (var i:int = 0; i < eggBag.length; i++)
+                {
+                    var egg:* = eggBag[i];
+                    if (egg && int(egg["curHeapNum"]) > 0)
+                    {
+                        var specId:int = int(egg["specId"]);
+                        if (specId > 0)
+                        {
+                            return specId;
+                        }
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return 0;
+        }
+
+        // 放蛋到孵蛋池
+        private function zcEggPlace(buildingId:int, specId:int):void
+        {
+            try
+            {
+                var send:* = def("newFunc.animalCamp.AnimalCampSend");
+                if (send)
+                {
+                    send["requestUnifyBeastSetProd"](buildingId, specId);
+                    logLine("[F1城池] 孵蛋池" + buildingId + " 已发送放蛋请求（specId=" + specId + "）");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("[F1城池] 孵蛋池" + buildingId + " 放蛋失败：" + err.message);
+            }
+        }
+
+        // 开蛋收蛋
+        private function zcEggClaim(buildingId:int):void
+        {
+            try
+            {
+                var send:* = def("newFunc.animalCamp.AnimalCampSend");
+                if (send)
+                {
+                    send["requestUnifyBeastRetriveProd"](buildingId);
+                    logLine("[F1城池] 孵蛋池" + buildingId + " 已发送开蛋请求");
+                }
+            }
+            catch (err:Error)
+            {
+                logLine("[F1城池] 孵蛋池" + buildingId + " 开蛋失败：" + err.message);
             }
         }

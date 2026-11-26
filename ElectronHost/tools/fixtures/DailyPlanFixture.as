@@ -12,8 +12,13 @@ package
 
         public function run():Array
         {
-            check(DailyDungeonPlan.PASSES.join(",") == "700003,710003,730002,181082,280032,290042,290092,290142",
-                "fixed queue includes all requested dungeons in order");
+            check(DailyDungeonPlan.PASSES.join(",") == "122902,217942,217922,700003,710003,730002,181082,280032,290092",
+                "fixed queue includes all requested dungeons in order (last-pass dungeons moved to LAST_PASSES)");
+            check(DailyDungeonPlan.LAST_PASSES.join(",") == "290042,290094,290142",
+                "the three last-farmed passes are ordered at the very end");
+            check(DailyDungeonPlan.isLastPass(290042) && DailyDungeonPlan.isLastPass(290094)
+                && DailyDungeonPlan.isLastPass(290142) && !DailyDungeonPlan.isLastPass(290092),
+                "isLastPass identifies exactly the three end-of-pool dungeons");
             var list:Array = [ad(500001,600001),ad(500002,600002),ad(500003,600003),ad(500004,600004),
                 ad(500001,600001),ad(500005,600002),ad(181082,181082)];
             list[2].dateList = ["closed"];
@@ -33,8 +38,18 @@ package
             var jobs:Array = DailyDungeonPlan.jobs(model, activities);
             var ids:Array = [];
             for each (var job:Object in jobs) ids.push(job.id);
-            check(ids.join(",") == "700003,710003,730002,181082,280032,290042,290092,290142,500001,500002",
-                "dynamic jobs append after fixed jobs without duplicating a fixed dungeon");
+            check(ids.join(",") == "122902,217942,217922,700003,710003,730002,181082,280032,290092,500001,500002,290042,290094,290142",
+                "last-farmed passes append after dynamic jobs at the very end of the pool");
+            // 2026-11-07：如果 LAST_PASSES 副本出现在动态活动列表里，也要延后到队尾。
+            var activitiesWithLast:Array = activities.concat([ad(290042, 290042)]);
+            var jobsWithLast:Array = DailyDungeonPlan.jobs(model, activitiesWithLast);
+            var idsWithLast:Array = [];
+            for each (var jobWL:Object in jobsWithLast) idsWithLast.push(jobWL.id);
+            check(idsWithLast[idsWithLast.length - 3] == 290042
+                && idsWithLast[idsWithLast.length - 2] == 290094
+                && idsWithLast[idsWithLast.length - 1] == 290142
+                && idsWithLast.indexOf(290042) == idsWithLast.length - 3,
+                "a LAST_PASSES dungeon discovered as dynamic activity is still deferred to the pool tail");
             list.shift(); flags[600002] = 1; list.push(ad(510001,610001));
             activities = DungeonScan.activityJobs(model, dates, hidden);
             ids = [];

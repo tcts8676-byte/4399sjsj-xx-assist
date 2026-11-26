@@ -87,6 +87,7 @@ package
         private var _lastHeartbeatAt:int = 0;
         private var _lastErrLogAt:int = 0;
         private var _lastCandKey:String = "";
+        private var _lastListReqAt:int = 0;
 
         // 窗口出现跟踪（日志用）
         private var _lp:* = null;
@@ -97,6 +98,8 @@ package
         // 选魂
         private var _soulId:int = 0;
         private var _soulData:* = null;
+        // 指定武魂（>0 必须，由下拉框指定要抓的 itemId；0=未选择，不启动）
+        private var _targetItemId:int = 0;
 
         // 抓取
         private var _held:DisplayObject = null;
@@ -165,6 +168,366 @@ package
         }
 
         public function get capturing():Boolean { return _on; }
+
+        public function get dayCatch():int { return _dayCatch; }
+
+        // 指定要捕捉的武魂 itemId（>0 必须；0=未选择，pickSoul 不会自动选）
+        public function setTargetSoul(itemId:int):void
+        {
+            _targetItemId = itemId;
+        }
+
+        // 捕捉面板当前可选武魂列表：itemId|GodName,itemId|GodName,...
+        // 列出"魂器裂魂"配置里的全部武魂（propCatchGod），不再自动选魂，
+        // 由 HTML 下拉框指定要抓哪一个。
+        public function catchSoulList():String
+        {
+            _catchDiag = "";
+            _catchCalls++;
+            try
+            {
+                _catchDiag += _resolutionReport() + ";";
+                // 确保 1129 包装器在位（游戏可能晚注册覆盖），并主动发 1128 触发服务器回包。
+                // 这样即使 ui.godcatch.* / cfg.Global 都解析不到，也能从 1129 拿到武魂列表。
+                _ensure1129();
+                // 优先走控制器 getList()（与捕捉面板同一数据源）
+                resolveClasses();
+                var ctrl:* = gcCtrl();
+                var a:Array = [];
+                if (ctrl && ctrl["getList"])
+                {
+                    var list:* = ctrl["getList"]();
+                    if (list && int(list["length"]) > 0)
+                    {
+                        _catchDiag += "ctrl:OK n=" + int(list["length"]) + ";";
+                        for (var i:int = 0; i < int(list["length"]); i++)
+                        {
+                            var d:* = list[i];
+                            if (!d) continue;
+                            a.push(String(int(d["itemId"])) + "|"
+                                + String(d["GodName"] || ("武魂" + int(d["itemId"]))));
+                        }
+                    }
+                    else
+                    {
+                        _catchDiag += "ctrl:n=0;";
+                    }
+                }
+                else
+                {
+                    _catchDiag += "ctrl:null;";
+                }
+                // 控制器未初始化（模块没打开过）→ 直接读 propCatchGod 配置，
+                // 这是 GodCatchControl.parseToCatchData 的数据源，列出全部裂魂武魂。
+                if (a.length == 0)
+                {
+                    a = _catchGodConfigList();
+                    _catchDiag += "cfg:n=" + a.length + ";";
+                }
+                // 配置也拿不到（cfg.Global 可能不在 hook 域）→ 从已打开的捕捉面板显示列表读。
+                // 面板打开时 GodSmallView.m_soulPropList = GodCatchControl.instance.getList()。
+                if (a.length == 0)
+                {
+                    a = _catchPanelSouls();
+                    _catchDiag += "panel:n=" + a.length + ";";
+                }
+                // 面板也没扫到 → 用 1129 缓存（服务器回包里的武魂，含名字）。
+                if (a.length == 0 && _catchNetSouls != "")
+                {
+                    a = _catchNetSouls.split(",");
+                    _catchDiag += "net:n=" + a.length + ";";
+                }
+                if (a.length == 0)
+                {
+                    // 列表还空：主动发 1128（走 net.SendData），节流，等 1129 回来后再取。
+                    if (getTimer() - _last1128At > 2000)
+                    {
+                        _requestCatchData();
+                    }
+                    else
+                    {
+                        _catchDiag += "req:cool;";
+                    }
+                    return "";
+                }
+                _catchDiag += "ok n=" + a.length + ";";
+                return a.join(",");
+            }
+            catch (err:Error)
+            {
+                _catchDiag += "err:" + err.message + ";";
+            }
+            return "";
+        }
+
+        // 直接读 propCatchGod XML 配置：itemId|GodName（含绝版/未点亮，与面板"全部"一致）。
+        private function _catchGodConfigList():Array
+        {
+            var out:Array = [];
+            try
+            {
+                var g:* = def("cfg.Global");
+                if (!g) { _catchDiag += "cfg:noGlobal;"; return out; }
+                var res:* = g["g_ResourcesManager"];
+                if (!res) { _catchDiag += "cfg:noResMgr;"; return out; }
+                var cfg:* = res["getResXMLObject"]("propCatchGod");
+                if (!cfg) { _catchDiag += "cfg:noCfg;"; return out; }
+                var cnt:int = 0;
+                for each (var node:* in cfg)
+                {
+                    cnt++;
+                    if (!node || node is String) continue;
+                    var id:int = int(node["SouID"]);
+                    if (id <= 0) continue;
+                    var name:String = String(node["GodName"] || ("武魂" + id));
+                    out.push(String(id) + "|" + name);
+                }
+                _catchDiag += "cfg:parsed=" + cnt + " valid=" + out.length + ";";
+            }
+            catch (err:Error)
+            {
+                _catchDiag += "cfg:err:" + err.message + ";";
+            }
+            return out;
+        }
+
+        // 诊断字符串（catchSoulList 内部状态），经 mytState 的 catchdiag 键带出去。
+        private var _catchDiag:String = "";
+        private var _catchCalls:int = 0;
+        public function catchDiag():String { return _catchDiag; }
+        public function catchCalls():int { return _catchCalls; }
+
+        // 一次性类解析报告（哪些包在 hook 域可解析/不可解析），用于定位域问题。
+        private var _resReport:String = "";
+        private function _resolutionReport():String
+        {
+            if (_resReport != "") return _resReport;
+            var r:Array = [];
+            var names:Array = [
+                "data.GameData", "data.soul.SoulModel",
+                "func.orbment.OrbmentModule", "signal.NetData",
+                "net.SendData", "net.BufferFactory", "net.Gateway",
+                "cfg.Global", "cfg.staticCFG",
+                "ui.godcatch.GodCatchControl", "ui.godcatch.GodCatchPanel",
+                "net.protocol.godcatch.GodCatchSend"
+            ];
+            for (var i:int = 0; i < names.length; i++)
+            {
+                var ok:Boolean = def(names[i]) != null;
+                r.push((ok ? "+" : "-") + names[i]);
+            }
+            _resReport = r.join(";");
+            return _resReport;
+        }
+
+        // 武魂列表缓存：经 mytState 每 5s 带一次（比独立的 mytCatchSouls 调用可靠，
+        // 因为 mytState 轮询固定工作，而 callSwf('mytCatchSouls') 偶发失败 calls 停在 1）。
+        // 返回的字符串把 "|" 换成 "~"（状态串用 "|" 分隔键值，不能含 "|"）。
+        private var _catchSoulsCache:String = "";
+        private var _catchSoulsCacheAt:int = 0;
+        public function catchSoulsCached():String
+        {
+            if (getTimer() - _catchSoulsCacheAt < 5000) return _catchSoulsCache;
+            _catchSoulsCacheAt = getTimer();
+            _catchSoulsCache = catchSoulList().split("|").join("~");
+            return _catchSoulsCache;
+        }
+
+        // ===== 协议 1129 兜底（不依赖 getDefinitionByName 解析 ui.godcatch.* / cfg.Global）=====
+        // 1129 = 服务器回包（GodCatchCallback.onReceiveGodData），含每个武魂的器灵列表。
+        // 服务器只下发"当前有器灵可抓"的武魂，这些就是下拉框真正可选的。
+        // 武魂名经 data.GameData.g_soulKeyBox.getValue(id).name 解析（hook 可解析 data.*）。
+        // 注意：GameData.g_soulKeyBox 在 Hook.as:439 已证明可解析并可用。
+        private var _catchNetSouls:String = "";      // itemId|name,itemId|name（1129 缓存）
+        private var _catchNetAt:int = 0;
+        private var _1129Wrapper:Function = null;    // 当前已安装的 1129 包装器（防重复嵌套）
+        private var _last1128At:int = 0;             // 主动发 1128 的节流
+
+        // 确保 g_msgDic[1129] 已包装我们的解析器（游戏晚注册会覆盖，需幂等重装）。
+        private function _ensure1129():void
+        {
+            try
+            {
+                var nd:* = def("signal.NetData");
+                var dic:* = nd ? nd["g_msgDic"] : null;
+                if (!dic) { _catchDiag += "nd:null;"; return; }
+                var cur:* = dic[1129];
+                if (cur != null && cur === _1129Wrapper) return; // 已装
+                var orig:* = cur;
+                var self:* = this;
+                var w:Function = function(b:*):void
+                {
+                    try { self.onMkPower(b); } catch (e:Error) { }
+                    if (orig != null)
+                    {
+                        try { orig(b); } catch (e2:Error) { }
+                    }
+                };
+                _1129Wrapper = w;
+                dic[1129] = w;
+            }
+            catch (err:Error)
+            {
+            }
+        }
+
+        // 主动发 1128（触发服务器回 1129）。不用 GodCatchSend（解析不到），直接走 net.SendData。
+        private function _requestCatchData():void
+        {
+            try
+            {
+                var bf:* = def("net.BufferFactory");
+                var sd:* = def("net.SendData");
+                if (!bf) { _catchDiag += "noBuf;"; }
+                if (!sd) { _catchDiag += "noSend;"; }
+                if (bf && sd)
+                {
+                    var buf:* = bf["createBufferEx"](1128);
+                    if (buf)
+                    {
+                        sd["sendGameData"](buf);
+                        _last1128At = getTimer();
+                        _catchDiag += "req1128:net;";
+                    }
+                    else { _catchDiag += "buf:null;"; }
+                }
+            }
+            catch (err:Error)
+            {
+                _catchDiag += "sendErr:" + err.message + ";";
+            }
+        }
+
+        // 解析 1129 响应：开头 2 个 uint，然后武魂数，每武魂：soulId + 器灵条数 + 条数×2 uint。
+        // 读完还原 position（原回调还要读）。只存 soulId|name，供下拉框。
+        private function _parse1129(b:*):void
+        {
+            var pos:int = -1;
+            try
+            {
+                pos = int(b["position"]);
+                b["readUnsignedInt"]();       // field1
+                b["readUnsignedInt"]();       // field2
+                var cnt:int = int(b["readUnsignedInt"]());
+                var ids:Array = [];
+                for (var i:int = 0; i < cnt; i++)
+                {
+                    var sid:int = int(b["readUnsignedInt"]());
+                    ids.push(sid);
+                    var gc:int = int(b["readUnsignedInt"]());
+                    for (var j:int = 0; j < gc; j++)
+                    {
+                        b["readUnsignedInt"]();
+                        b["readUnsignedInt"]();
+                    }
+                }
+                b["position"] = pos;
+                var out:Array = [];
+                for (var k:int = 0; k < ids.length; k++)
+                {
+                    out.push(String(ids[k]) + "|" + _soulName(ids[k]));
+                }
+                if (out.length > 0)
+                {
+                    _catchNetSouls = out.join(",");
+                    _catchNetAt = getTimer();
+                }
+            }
+            catch (err:Error)
+            {
+                if (pos >= 0)
+                {
+                    try { b["position"] = pos; } catch (e:Error) { }
+                }
+            }
+        }
+
+        // 武魂名：优先 g_soulKeyBox（Hook.as 已在用，可解析），无则"武魂{id}"。
+        private function _soulName(id:int):String
+        {
+            try
+            {
+                var gd:* = def("data.GameData");
+                if (gd && gd["g_soulKeyBox"])
+                {
+                    var key:* = gd["g_soulKeyBox"]["getValue"](id);
+                    if (key)
+                    {
+                        var nm:* = key["name"] || key["GodName"];
+                        if (nm) return String(nm);
+                    }
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return "武魂" + id;
+        }
+
+        // ===== 显示列表兜底：从已打开的捕捉面板读全部武魂 =====
+        // 面板打开时 GodSmallView.m_soulPropList = GodCatchControl.instance.getList()。
+        // 不依赖 getDefinitionByName（cfg.Global / ui.godcatch.* 可能不在 hook 域）。
+        private function _catchPanelSouls():Array
+        {
+            var out:Array = [];
+            try
+            {
+                var panel:* = _findGodCatchPanel(_stage);
+                if (!panel) return out;
+                var view:* = null;
+                try { view = panel["m_allGodView"]; } catch (e:Error) { }
+                if (!view)
+                {
+                    try { view = panel["m_freeGodView"]; } catch (e2:Error) { }
+                }
+                if (!view) return out;
+                var list:* = null;
+                try { list = view["m_soulPropList"]; } catch (e3:Error) { }
+                if (!list) return out;
+                var n:int = int(list["length"]);
+                for (var i:int = 0; i < n; i++)
+                {
+                    var d:* = list[i];
+                    if (!d) continue;
+                    out.push(String(int(d["itemId"])) + "|"
+                        + String(d["GodName"] || ("武魂" + int(d["itemId"]))));
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return out;
+        }
+
+        // 递归找捕捉面板（含 m_allGodView / m_freeGodView 的对象）。
+        private function _findGodCatchPanel(root:*):*
+        {
+            if (root == null) return null;
+            var hasView:Boolean = false;
+            try
+            {
+                hasView = (root["m_allGodView"] != null) || (root["m_freeGodView"] != null);
+            }
+            catch (err:Error)
+            {
+                hasView = false;
+            }
+            if (hasView) return root;
+            try
+            {
+                var n:int = int(root["numChildren"]);
+                for (var i:int = 0; i < n; i++)
+                {
+                    var c:* = root["getChildAt"](i);
+                    var found:* = _findGodCatchPanel(c);
+                    if (found) return found;
+                }
+            }
+            catch (err:Error)
+            {
+            }
+            return null;
+        }
 
         public function get statusText():String
         {
@@ -860,6 +1223,9 @@ package
         }
 
         // ===== 选魂 =====
+        // 用户要求不再自动选魂：必须由下拉框指定要抓的武魂。
+        // _targetItemId>0 时只在列表里精确匹配该武魂；匹配不到返回 null（下一拍重试），
+        // 绝不回退到出战/备席/列表首个，避免抓错武魂。
         private function pickSoul():*
         {
             try
@@ -874,30 +1240,21 @@ package
                 {
                     return null;
                 }
-                var eq:Array = equippedPickList();
-                var pass:int;
-                var ignoreOpen:Boolean;
-                var d:*;
-                var i:int;
-                for (pass = 0; pass < 2; pass++)
+                if (_targetItemId <= 0)
                 {
-                    ignoreOpen = pass == 1;
-                    for (i = 0; i < eq.length; i++)
+                    logLine("未指定捕捉武魂，等待下拉框选择");
+                    return null;
+                }
+                var t:int;
+                for (t = 0; t < int(list["length"]); t++)
+                {
+                    if (list[t] && int(list[t]["itemId"]) == _targetItemId)
                     {
-                        d = findByItemIdEq(list, int(eq[i]["id"]), ignoreOpen);
-                        if (d)
-                        {
-                            logLine("选魂来源=" + String(eq[i]["label"]) + " itemId=" + int(eq[i]["id"]));
-                            return d;
-                        }
-                    }
-                    d = findFirst(list, ignoreOpen);
-                    if (d)
-                    {
-                        logLine("选魂来源=列表首个 itemId=" + int(d["itemId"]));
-                        return d;
+                        logLine("选魂来源=指定 itemId=" + _targetItemId + " 名=" + String(list[t]["GodName"]));
+                        return list[t];
                     }
                 }
+                logLine("指定武魂 itemId=" + _targetItemId + " 不在捕捉列表，等待同步");
             }
             catch (err:Error)
             {
@@ -1436,10 +1793,11 @@ package
             {
                 return;
             }
-            var r1:String = mkHook(1129, onMkPower);
+            // 1129 由 _ensure1129() 单独幂等包装（需要随时重装，游戏晚注册会覆盖），
+            // 不在 mkInstallHooks 里装，避免 _ensure1129 再次包一层导致 onMkPower 跑两次。
             var r2:String = mkHook(1131, onMkEnter);
             var r3:String = mkHook(1133, onMkCatch);
-            logLine("协议钩子 1129=" + r1 + " 1131=" + r2 + " 1133=" + r3);
+            logLine("协议钩子 1131=" + r2 + " 1133=" + r3);
             _hooked = true;
         }
 
@@ -1482,6 +1840,8 @@ package
 
         private function onMkPower(b:*):void
         {
+            // 总是先解析 1129 的武魂列表（不依赖 _on，保证下拉框即使脚本未启动也有数据）。
+            _parse1129(b);
             if (!_on)
             {
                 return;
@@ -1657,28 +2017,11 @@ package
         }
 
         // ===== 基础设施 =====
+        // 2026-11-08：日志已全部移除（用户确认所有功能测试完毕）。
+        // logLine 保留为回调占位（_log = Hook 的空 logLine），不再产生任何输出/网络请求。
         private function logLine(msg:String):void
         {
-            if (_log != null) { _log("[F5魂器] " + msg); return; }
-            var ts:String = _t0 < 0 ? "" : ((getTimer() - _t0) / 1000).toFixed(1) + "s ";
-            postLog(ts + "[魂捕捉] " + msg + "\n");
-        }
-
-        private function postLog(text:String):void
-        {
-            try
-            {
-                var loader:URLLoader = new URLLoader();
-                loader.dataFormat = URLLoaderDataFormat.TEXT;
-                var req:URLRequest = new URLRequest("/www_sjsj/myt/hook-log");
-                req.method = URLRequestMethod.POST;
-                req.contentType = "text/plain;charset=UTF-8";
-                req.data = text;
-                loader.load(req);
-            }
-            catch (err:Error)
-            {
-            }
+            if (_log != null) _log("[F5魂器] " + msg);
         }
 
         private function zcFindChild(root:DisplayObjectContainer, cls:*):*

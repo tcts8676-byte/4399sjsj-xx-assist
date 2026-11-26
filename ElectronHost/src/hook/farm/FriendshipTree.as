@@ -191,7 +191,7 @@
                 if (dailyInFight() || zcIsInRoom())
                 { dailyStop("已进入队伍/副本"); return; }
                 if (getTimer() - _heartSince > 20000)
-                { dailyStop("等待服务器/界面超时，阶段=" + _dailyState + "；再次按 F3 将重新检查服务器状态"); return; }
+                { dailyStop("等待服务器/界面超时，阶段=" + _dailyState + "；再次点击日常可重新检查服务器状态"); return; }
                 var control:* = dailyInstance("func.MieMieYear.MieMieYearControl");
                 var data:* = control["pinkBagData"];
                 var reply:Object;

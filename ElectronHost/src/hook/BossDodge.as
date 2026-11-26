@@ -88,36 +88,54 @@ package
         {
             if (s_installed) return true;
             if (log != null) s_log = log;
-            var cls:* = resolve("control.skill.SkillActOtherRoleControl");
-            var inst:* = cls ? cls["getInstance"]() : null;
-            var origP:* = inst ? inst["monsterPrepareSkill"] : null;
-            var origC:* = inst ? inst["monsterCaseSkill"] : null;
-            if (!origP || !origC) return false;
-            s_instance = inst; s_origPrepare = origP; s_origCase = origC;
-            var self:BossDodge = new BossDodge(resolve, log);
+            // 2026-11-01 实测：getInstance() 首次构造可能抛异常（依赖未就绪），
+            // 会阻塞 tickJChain 后续的安装。这里内部捕获并记失败原因。
+            try
+            {
+                var cls:* = resolve("control.skill.SkillActOtherRoleControl");
+                var inst:* = cls ? cls["getInstance"]() : null;
+                var origP:* = inst ? inst["monsterPrepareSkill"] : null;
+                var origC:* = inst ? inst["monsterCaseSkill"] : null;
+                if (!origP || !origC)
+                {
+                    if (s_failReason != "方法不可达") { s_failReason = "方法不可达"; s_log("[Boss规避] 安装中...方法不可达"); }
+                    return false;
+                }
+                s_instance = inst; s_origPrepare = origP; s_origCase = origC;
+                var self:BossDodge = new BossDodge(resolve, log);
 
-            // 只包一层实例方法：原实现照常执行（技能动画/回放不受影响），之后按
-            // skillId+monsterId 记录危险区。必须用 orig.call(inst, ...)——替换类级
-            // 方法会让 this 指向错对象。
-            inst["monsterPrepareSkill"] = function(skillId:int, monsterId:int, panelDir:int,
-                x:int, y:int, prevFlag:int, ex:int, ey:int):void
+                // 只包一层实例方法：原实现照常执行（技能动画/回放不受影响），之后按
+                // skillId+monsterId 记录危险区。必须用 orig.call(inst, ...)——替换类级
+                // 方法会让 this 指向错对象。
+                inst["monsterPrepareSkill"] = function(skillId:int, monsterId:int, panelDir:int,
+                    x:int, y:int, prevFlag:int, ex:int, ey:int):void
+                {
+                    origP.call(inst, skillId, monsterId, panelDir, x, y, prevFlag, ex, ey);
+                    self.noteThreat(skillId, monsterId, int(panelDir), Number(x), Number(y));
+                };
+                inst["monsterCaseSkill"] = function(skillId:int, monsterId:int):void
+                {
+                    origC.call(inst, skillId, monsterId);
+                    var mon:* = self.findMonster(monsterId);
+                    self.noteThreat(skillId, monsterId,
+                        mon && ("panelDir" in mon) ? int(mon["panelDir"]) : 1,
+                        mon ? Number(mon["x"]) : 0, mon ? Number(mon["y"]) : 0);
+                };
+                s_installed = true;
+                s_failReason = "";
+                if (s_log != null) s_log("[Boss规避] 已启用：监听服务器 Boss 出手信号（协议36870/36866）"
+                    + "，按命中几何预判地面危险区并提前走位");
+                return true;
+            }
+            catch (err:Error)
             {
-                origP.call(inst, skillId, monsterId, panelDir, x, y, prevFlag, ex, ey);
-                self.noteThreat(skillId, monsterId, int(panelDir), Number(x), Number(y));
-            };
-            inst["monsterCaseSkill"] = function(skillId:int, monsterId:int):void
-            {
-                origC.call(inst, skillId, monsterId);
-                var mon:* = self.findMonster(monsterId);
-                self.noteThreat(skillId, monsterId,
-                    mon && ("panelDir" in mon) ? int(mon["panelDir"]) : 1,
-                    mon ? Number(mon["x"]) : 0, mon ? Number(mon["y"]) : 0);
-            };
-            s_installed = true;
-            if (s_log != null) s_log("[Boss规避] 已启用：监听服务器 Boss 出手信号（协议36870/36866）"
-                + "，按命中几何预判地面危险区并提前走位");
-            return true;
+                var reason:String = "异常: " + err.message;
+                if (reason != s_failReason) { s_failReason = reason; if (s_log != null) s_log("[Boss规避] 安装中..." + reason); }
+            }
+            return false;
         }
+
+        private static var s_failReason:String = "";
 
         public static function uninstall():void
         {

@@ -43,12 +43,12 @@
             _demoEnabled = !_demoEnabled;
             if (!_demoEnabled)
             {
-                if (_demoOn) demoStop("用户按 F9 停止采集");
+                if (_demoOn) demoStop("用户从菜单停止采集");
                 else logLine("[后台学习] 用户已暂停采集");
             }
             else
             {
-                logLine("[后台学习] 用户按 F9 开启采集，进入游戏后记录手动操作");
+                logLine("[后台学习] 用户从菜单开启采集，进入游戏后记录手动操作");
                 if (_demoTimer < 0) _demoTimer = setInterval(demoTick, 250);
                 demoTick();
             }
@@ -74,7 +74,7 @@
             dailyHook(5387);
             dailyHook(5451);
             if (_demoTimer < 0) _demoTimer = setInterval(demoTick, 250);
-            logLine("[后台学习] F9采集已开始，再按 F9 停止");
+            logLine("[后台学习] 采集已开始，可从底部菜单停止");
             hudUpdate();
         }
 
