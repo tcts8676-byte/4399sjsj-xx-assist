@@ -15,6 +15,17 @@
 - 新增 `farm/LotusTower.as`：轮回莲台自动挑战。只走游戏公开挑战入口（`ThousandTowerControl.openThousandTower` / `requestEnterLayer` / `isCurrLayer`）与正常换魂控制器（`ChangeSoulControl.tryChangeSoul`），**不改伤害、怪物 AI 或生存校验**；四备战武魂按 I→L 轮换，Boss 追踪/地面危险区优先躲避，死亡继续闯本，连续失败 10 次或到达 220 层上限停止。
 - SWF 经本地代理链接 `/www_sjsj/myt/hook.swf` 提供，编译 `build.ps1` 后按文件 mtime 自动更新；可用 `node tools/verify-hook-link.js` 校验链接返回的字节与 `dist/hook.swf` 一致。
 
+## 调试面板启动自动显示（2026-11-29）
+
+- `farm/DebugPanels.as`：`Hook.onAdded` 启动 500ms 定时器，等游戏本体类定义就绪后显示两个面板，成功后（或 60 秒后）停止定时器；两者都挂在 **stage 根层**，不受登录/切场景时 SceneManager/PopUpControl 清层影响。
+- **F1 / F2**：F1 开关 GM 命令控制台，F2 开关脚本调试面板（`Hook.onKeyDown` → `debugPanelKey()`，内部 350ms 去重捕获/冒泡两次回调）。
+- **命令导出**：面板创建后调用 `CommandConfigData.getSearchResult("")`，把 8 页共 60 条命令以 `[GMCMD_JSON]<URI编码JSON>` POST 到 `/www_sjsj/myt/hook-log`；解析后生成 `sj-source/GM命令清单.html`（含页-序、ID、标题、类型、说明、命令、参数、需刷新，支持搜索/按类型筛选）。
+- **日志**：所有创建/异常/导出/F1F2 操作写 `[DBGPANEL] ...` 到同一个 hook-log，排查黑屏先看这里。
+  1. **GM 命令控制台**：`new CommandPanel()`（内含 `CommandIO`，对应 `CommandIO.as:157` 的 `@xxx` → `sendGMCommand`）→ `show()` 初始化 → 移到 stage 根层，位置 (40,60)。
+  2. **脚本调试面板**：`new DebugPosition()` → 显式派发 `ItemClickEvent(index=3)` 切到"脚本"页，即 `DebugViewScript`（对应 `DebugViewScript.as:70` 的 `@xxx` → `sendGMCommand`），位置由 `DebugPosition` 自身决定（`x=1000-width, y=200`）。
+- `farm/BootLoader.as`：`onGameReady` 把游戏 SWF 加到 stage 后调用 `debugPanelsBringToFront()`，若面板先于游戏内容挂上则重新置顶。
+- 实测（真服登录）：登录页/进入游戏后两个面板均常驻可见；`@` 命令输入、命令列表搜索、执行/清空按钮可用。
+
 ## 快速索引（表中 F 键为历史标识，现已全部改为菜单点击）
 
 | 历史快捷键 | 脚本文件 | 说明 |

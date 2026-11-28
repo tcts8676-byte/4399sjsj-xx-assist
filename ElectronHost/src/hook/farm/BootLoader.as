@@ -41,6 +41,8 @@
             _game.contentLoaderInfo.removeEventListener(Event.COMPLETE, onGameReady);
             _game.contentLoaderInfo.removeEventListener(IOErrorEvent.IO_ERROR, onGameFail);
             stage.addChild(_game.content);
+            // 调试面板可能早于游戏 SWF 挂到 stage，这里把它重新置顶
+            debugPanelsBringToFront();
         }
 
         private function onGameFail(e:Event):void

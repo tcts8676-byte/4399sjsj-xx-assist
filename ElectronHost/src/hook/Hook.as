@@ -58,6 +58,8 @@ package
 
         include "farm/DailyTasks.as";
 
+        include "farm/DebugPanels.as";
+
 
         // ===== 基础设施（按键状态 / 脚本实例 / 帧率控制） =====
         private var _t0:int = -1;
@@ -110,6 +112,8 @@ package
             // 真正的打补丁由 tickJChain 每 40ms 重试直到成功。
             aiStart();
             boot();
+            // 调试面板（GM命令控制台 + 脚本调试面板）：游戏本体异步加载，类就绪后自动显示一次
+            debugPanelsStart();
             // 协议抓包：包装所有 g_msgDic 回调，dump 真实服务器回包（重建离线 stub）
             netcapStart();
             // 窗口底部 HTML 功能菜单：直接调用命令，不再依赖模拟按键 / 键盘焦点。
@@ -133,12 +137,13 @@ package
             }
         }
 
-        // ===== 按键（只保留底层记录：J连意图、采集示范；功能键全部解绑） =====
-        // F1~F12 / Ctrl+F1 不再由键盘触发，统一走窗口底部菜单（runCommand）。
+        // ===== 按键（功能键仍走底部菜单；F1/F2 专用于调试面板开关） =====
         private function onKeyDown(e:KeyboardEvent):void
         {
             var key:int = int(e.keyCode);
             if (!e.ctrlKey && !e.altKey && !e.shiftKey && _jChain) _jChain.noteKeyDown(key);
+            // F1 = GM 命令控制台，F2 = 脚本调试面板（内部 350ms 去重捕获/冒泡两次回调）
+            debugPanelKey(key);
             demoKey(e, true);
         }
 
