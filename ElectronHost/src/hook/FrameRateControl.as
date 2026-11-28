@@ -27,7 +27,9 @@ package
         private var _since:int;
         private var _frames:int = 0;
         private var _reportAt:int = -1;
-        private var _target:int = 60;
+        // 2026-11-29 卡顿优化：默认 30 FPS（原来是 60）。
+        // 多开时每个窗口的渲染量接近翻倍，降到 30 可显著减少 CPU 争用。
+        private var _target:int = 30;
         private var _actual:Number = -1;
         private var _overlay:Sprite;
         private var _text:TextField;
@@ -78,7 +80,7 @@ package
                 _reportAt = now + 3000;
                 _stage.frameRate = _target;
                 showRate();
-                _log("[帧率] 进入游戏，已自动设为 60 FPS");
+                _log("[帧率] 进入游戏，已自动设为 30 FPS（多开优化；菜单可循环 30/60/120/180）");
                 return;
             }
             enforceRate(e);

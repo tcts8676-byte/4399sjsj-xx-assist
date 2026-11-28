@@ -37,6 +37,13 @@
         // 由 Hook.as include "farm/NetCapture.as"; 内联进 Hook 类。
         // ================================================================
 
+        // 2026-11-29 卡顿优化：抓包默认关闭。
+        // 每个热点回包都做全量 hex 转换 + 独立 HTTP POST，多开时按窗口数叠加，
+        // 并汇入代理主进程的 hook-log 写入。需要抓包时用 mytNetcapToggle() 开启。
+        private var _netcapEnabled:Boolean = false;
+        private var _netcapTimer:int = -1;
+        private var _netcapOrigFn:Object = {};      // proto字符串 -> 原始 handler（关闭时还原）
+
         private var _netcapStarted:Boolean = false;
         private var _netcapTries:int = 0;
         private var _netcapLastDiagStep:int = 0;
@@ -66,12 +73,50 @@
 
         private function netcapStart():void
         {
+            if (!_netcapEnabled) return;
             if (_netcapStarted) return;
             _netcapStarted = true;
             // 游戏本体 SWF 异步加载（BootLoader loadBytes），类定义晚于 hook 出现；
             // 另外模块可能在进主城后才补注册协议，所以持续轮询（装全后自动降频）。
-            setInterval(netcapTry, 100);
+            _netcapTimer = setInterval(netcapTry, 100);
             netcapPost("netcap v4 started, scanning NetData.g_msgDic ...");
+        }
+
+        // JS 侧 mytNetcapToggle() 调用；返回切换后的开关状态。
+        public function netcapToggle():Boolean
+        {
+            _netcapEnabled = !_netcapEnabled;
+            if (_netcapEnabled)
+            {
+                netcapStart();
+            }
+            else
+            {
+                if (_netcapTimer >= 0) { clearInterval(_netcapTimer); _netcapTimer = -1; }
+                // 还原 g_msgDic，彻底去掉每包一层 wrapper 的开销
+                try
+                {
+                    var nd:* = def("signal.NetData");
+                    var dic:* = nd ? nd["g_msgDic"] : null;
+                    if (dic)
+                    {
+                        for (var key:String in _netcapOrigFn)
+                        {
+                            if (dic[key] === _netcapWrapFn[key]) dic[key] = _netcapOrigFn[key];
+                        }
+                    }
+                }
+                catch (e:Error) { }
+                _netcapStarted = false;
+                _netcapAllDone = false;
+                _netcapWrapFn = {};
+                _netcapOrigFn = {};
+                _netcapSeen = {};
+                _netcapPkts = 0;
+                _netcapWrapped = 0;
+                _netcapReported = false;
+            }
+            return _netcapEnabled;
         }
 
         // —— 诊断：同一原因只报一次；每 500 次（≈50s）无条件报一次进度 ——
@@ -88,6 +133,7 @@
 
         private function netcapTry():void
         {
+            if (!_netcapEnabled) return;
             _netcapTries++;
             // 已装全后降到 5s 一次：只为兜住重连时 g_msgDic 被整体重建
             if (_netcapAllDone && (_netcapTries % 50) != 0) return;
@@ -126,6 +172,7 @@
                     {
                         var w:Function = netcapMakeWrap(int(k), cur as Function);
                         dic[k] = w;
+                        _netcapOrigFn[k] = cur;
                         _netcapWrapFn[k] = w;
                         wrappedNow++;
                     }
@@ -231,6 +278,7 @@
         // POST 到本地 hook-log 端点（swf-proxy 写 src/hook/dist/hook-log-<port>.txt）
         private function netcapPost(msg:String):void
         {
+            if (!_netcapEnabled) return;
             try
             {
                 var req:URLRequest = new URLRequest("/www_sjsj/myt/hook-log");

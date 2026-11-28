@@ -265,7 +265,10 @@ class GameWindow {
       try {
         await this.win.webContents.session.setProxy({
           proxyRules: 'http=127.0.0.1:' + proxyPort,
-          proxyBypassRules: '4399.com,*.4399.com'
+          // 2026-11-29 卡顿优化：统计/风控上报域名直连，不再占用本地代理的
+          // 全局并发闸门（这些域名频繁 socket hang up，重试会长时间占槽）。
+          // 注意：sjsj-client.wanwan4399.com 必须继续走代理（hook 注入点）。
+          proxyBypassRules: '4399.com,*.4399.com,link.wanwan4399.com,pv.sohu.com,log.catearsgame.com'
         });
         this.log('session proxy -> 127.0.0.1:' + proxyPort);
       } catch (e) {

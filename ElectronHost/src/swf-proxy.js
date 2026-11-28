@@ -19,8 +19,9 @@ const zlib = require('zlib');
 const pkAI = require('./pk-ai-bridge');
 
 const TIMEOUT_MS = 10000;
-const ATTEMPTS = 3;
-const RETRY_DELAYS = [250, 800];
+// 2026-11-29 卡顿优化：失败上报不再反复重试占用并发闸门。
+const ATTEMPTS = 2;
+const RETRY_DELAYS = [250];
 const MAX_CONCURRENT = 8;
 
 const HOP_HEADERS = new Set([
@@ -165,7 +166,9 @@ function forwardOnce(target, method, headers, body) {
 // 连接阶段的致命错误（连不上/拒绝/超时）重试注定还是失败，
 // 白占并发闸门 30+ 秒，会让游戏同时刻的其它请求被拖慢 → 直接快速失败。
 const FATAL_CONNECT_CODES = new Set([
-  'ETIMEDOUT', 'ECONNECTTIMEOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL'
+  'ETIMEDOUT', 'ECONNECTTIMEOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL',
+  // 连上后卡住：重试通常同样卡住，却会白占闸门约 10 秒 → 直接快速失败。
+  'ESTALL'
 ]);
 
 async function forwardWithRetry(target, req, body) {
@@ -405,6 +408,38 @@ function resolveHookLogPath() {
   return hookLogPath;
 }
 
+// 2026-11-29 卡顿优化：hook-log 改为批量异步写。
+// 原实现每条 POST 在主进程做两次 appendFileSync，多开时 netcap 高频 POST
+// 会同步阻塞事件循环，拖慢所有窗口的代理转发。
+let _hookLogPending = [];
+let _hookLogFlushTimer = 0;
+
+function hookLogTargets() {
+  if (!hookLogPath) resolveHookLogPath();
+  // 固定名（用户排查用）：src/hook/dist/hook-log.txt，打包版回退 %TEMP%/maiyatang-hook-log.txt
+  const fixedPath = String(__dirname).indexOf('app.asar') >= 0
+    ? path.join(os.tmpdir(), 'maiyatang-hook-log.txt')
+    : path.join(__dirname, 'hook', 'dist', 'hook-log.txt');
+  return [hookLogPath, fixedPath];
+}
+
+function flushHookLog() {
+  _hookLogFlushTimer = 0;
+  if (!_hookLogPending.length) return;
+  const batch = Buffer.concat(_hookLogPending);
+  _hookLogPending = [];
+  for (const target of hookLogTargets()) {
+    fs.appendFile(target, batch, function (err) {
+      if (err) log('HOOKLOG ERR ' + target + ' ' + err.message);
+    });
+  }
+}
+
+function queueHookLog(data) {
+  _hookLogPending.push(data);
+  if (!_hookLogFlushTimer) _hookLogFlushTimer = setTimeout(flushHookLog, 50);
+}
+
 function handleHookLog(req, res) {
   if (req.method !== 'POST') {
     res.writeHead(405, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
@@ -419,14 +454,7 @@ function handleHookLog(req, res) {
   });
   req.on('end', function () {
     try {
-      if (!hookLogPath) resolveHookLogPath();
-      const data = Buffer.concat(chunks);
-      // 固定名（用户排查用）：src/hook/dist/hook-log.txt，打包版回退 %TEMP%/maiyatang-hook-log.txt
-      const fixedPath = String(__dirname).indexOf('app.asar') >= 0
-        ? path.join(os.tmpdir(), 'maiyatang-hook-log.txt')
-        : path.join(__dirname, 'hook', 'dist', 'hook-log.txt');
-      fs.appendFileSync(hookLogPath, data);
-      fs.appendFileSync(fixedPath, data);
+      queueHookLog(Buffer.concat(chunks));
       res.writeHead(200, { 'content-type': 'text/plain', 'cache-control': 'no-store' });
       res.end('ok');
     } catch (e) {

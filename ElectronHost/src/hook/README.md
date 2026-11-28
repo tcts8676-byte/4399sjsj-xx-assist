@@ -15,6 +15,16 @@
 - 新增 `farm/LotusTower.as`：轮回莲台自动挑战。只走游戏公开挑战入口（`ThousandTowerControl.openThousandTower` / `requestEnterLayer` / `isCurrLayer`）与正常换魂控制器（`ChangeSoulControl.tryChangeSoul`），**不改伤害、怪物 AI 或生存校验**；四备战武魂按 I→L 轮换，Boss 追踪/地面危险区优先躲避，死亡继续闯本，连续失败 10 次或到达 220 层上限停止。
 - SWF 经本地代理链接 `/www_sjsj/myt/hook.swf` 提供，编译 `build.ps1` 后按文件 mtime 自动更新；可用 `node tools/verify-hook-link.js` 校验链接返回的字节与 `dist/hook.swf` 一致。
 
+## 多开卡顿优化（2026-11-29，1-4 项；第 5 项"后台窗口暂停轮询"未做）
+
+问题现象：多开时请求延迟高但带宽占用不高。根因是本地代理并发闸门被失败上报的重试占满，以及 Hook 抓包/帧率开销按窗口线性叠加。已做：
+
+1. **上报域名直连**（`ElectronHost/src/game-window.js`）：`proxyBypassRules` 加入 `link.wanwan4399.com`、`pv.sohu.com`、`log.catearsgame.com`，这些频繁 `socket hang up` 的统计/风控请求不再占用本地代理 8 槽闸门。注意 `sjsj-client.wanwan4399.com` 仍走代理（hook 注入点）。
+2. **代理快速失败 + 减少重试**（`ElectronHost/src/swf-proxy.js`）：`ESTALL` 加入 `FATAL_CONNECT_CODES`，`ATTEMPTS` 3→2、`RETRY_DELAYS` `[250,800]`→`[250]`；卡住的请求不再白占闸门约 10~30 秒。
+3. **hook-log 批量异步写**（`ElectronHost/src/swf-proxy.js`）：去掉每条 POST 两次 `appendFileSync`，改为 50ms 批量 `fs.appendFile`，避免多开时同步 IO 阻塞代理主进程。
+4. **协议抓包默认关闭**（`farm/NetCapture.as`、`Hook.as`）：`_netcapEnabled` 默认 false，`netcapStart()` 直接返回；需要抓包时用 JS 调 `mytNetcapToggle()` 开启/关闭（关闭时还原 `g_msgDic` wrapper）。避免热点包 hex 转换 + 独立 POST 阻塞客户端回调。
+5. **帧率默认 30**（`FrameRateControl.as`）：原默认 60 会把游戏舞台从 29fps 拉到 60，多开渲染量接近翻倍；菜单仍可循环 30/60/120/180。
+
 ## 快速索引（表中 F 键为历史标识，现已全部改为菜单点击）
 
 | 历史快捷键 | 脚本文件 | 说明 |

@@ -125,6 +125,8 @@ package
                 ExternalInterface.addCallback("mytCatchStart", mytCatchStart);
                 ExternalInterface.addCallback("mytCatchSouls", mytCatchSouls);
                 ExternalInterface.addCallback("mytCatchDiag", mytCatchDiag);
+                // 2026-11-29 卡顿优化：协议抓包默认关闭，可在需要时开关
+                ExternalInterface.addCallback("mytNetcapToggle", mytNetcapToggle);
                 ExternalInterface.call("mytHookReady");
             }
             catch (e:Error)
@@ -190,6 +192,13 @@ package
         public function mytLotusToggle():void
         {
             lotusToggle();
+        }
+
+        // 协议抓包开关：默认关闭（卡顿优化），需要抓包时用 JS 调 mytNetcapToggle()
+        public function mytNetcapToggle():void
+        {
+            var on:Boolean = netcapToggle();
+            logLine("[抓包] 已" + (on ? "开启" : "关闭") + "（默认关闭，多开时建议保持关闭）");
         }
 
         // 7 种星魂碎片总数量（地水火风暗电冰），给底部菜单"星魂"子页实时显示。
