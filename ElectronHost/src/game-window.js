@@ -408,6 +408,12 @@ class GameWindow {
         + '.tmbtn{flex:0 0 auto!important;height:26px!important;min-width:58px!important;padding:0 12px!important;font:12px/26px "Microsoft YaHei",sans-serif!important;color:#000000!important;background:#ffffff!important;border:1px solid #999999!important;border-radius:4px!important;cursor:pointer!important;user-select:none!important}'
         + '.tmbtn.on{background:#e0eedd!important;border-color:#66a366!important}'
         + '.tmbtn:hover{background:#f0f0f0!important}'
+        // 日常面板：副本多选 + 功能勾选 + 一键日常（144px 菜单条内固定高度，列表可滚动）
+        + '.dailywrap{flex:0 0 100%!important;display:flex!important;flex-direction:column!important;gap:1px!important;height:70px!important;overflow:hidden!important}'
+        + '.dailyrow{display:flex!important;flex:0 0 auto!important;align-items:center!important;gap:6px!important;min-height:24px!important}'
+        + '.dailyfeats{flex-wrap:wrap!important;gap:2px 8px!important}'
+        + '.dailylist{flex:1!important;display:flex!important;flex-wrap:wrap!important;align-content:flex-start!important;gap:1px 8px!important;height:26px!important;overflow-y:auto!important;overflow-x:hidden!important;padding:2px 4px!important;background:#ffffff!important;border:1px solid #cccccc!important;border-radius:3px!important}'
+        + '.dailylist .tmchk{font-size:11px!important;line-height:16px!important}'
         + '#mythint{display:none;position:fixed!important;right:8px!important;bottom:100px!important;padding:6px 12px!important;background:#ffffff!important;border:1px solid #999999!important;color:#000000!important;font:12px/18px "Microsoft YaHei",sans-serif!important;z-index:9999!important}'
         + '</style></head><body>'
         + '<iframe id="gf" src="' + safeUrl + '" scrolling="no" allowfullscreen="true"'

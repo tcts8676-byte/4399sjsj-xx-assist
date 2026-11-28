@@ -127,7 +127,7 @@ app.whenReady().then(async function () {
     assert.strictEqual(info.barTop, 560, '菜单条应紧贴游戏区下方');
     assert.strictEqual(info.tabs, 3, '应有 3 个一级 sheet');
     assert.strictEqual(info.subs, 6, '刷材料应有 6 个子 sheet（含魂器捕捉）');
-    assert.strictEqual(info.btns, 3, '应有 3 个通用功能按钮（刷日常/城池征战/校场PK）');
+    assert.strictEqual(info.btns, 2, '应有 2 个通用功能按钮（城池征战/校场PK；日常已改为自定义面板）');
     report('PASS layout + sheet structure');
     await shot(wc, 'layout');
 

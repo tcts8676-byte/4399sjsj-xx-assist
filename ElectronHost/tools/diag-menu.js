@@ -33,7 +33,7 @@ app.whenReady().then(async () => {
   log('waited');
   const r = await withTimeout(wc.executeJavaScript(
     '(function(){var t=document.querySelector(".mtab[data-sheet=\\"farm\\"]");if(t)t.click();'
-    + 'var e=document.querySelector(".mbtn[data-cmd=\\"daily\\"]");'
+    + 'var e=document.getElementById("dailystart");'
     + 'if(!e)return "no button";e.click();return "clicked label=" + (window.__mytMenuLast||"");})()'),
     15000, 'js click');
   log('click result=' + r);

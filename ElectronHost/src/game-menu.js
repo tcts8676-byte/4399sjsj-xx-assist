@@ -15,6 +15,7 @@ const ALLOWED = [
   'catch_config', // 魂器捕捉（带配置启动/关闭，可指定武魂）
   'lotus',      // 轮回莲台
   'daily',      // 日常副本
+  'daily_config', // 一键日常（副本多选 + 功能勾选）
   'star',       // 星魂石
   'capture',    // 魂器捕捉
   'pk',         // 校场 PK

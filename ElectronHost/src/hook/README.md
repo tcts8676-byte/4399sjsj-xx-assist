@@ -15,6 +15,15 @@
 - 新增 `farm/LotusTower.as`：轮回莲台自动挑战。只走游戏公开挑战入口（`ThousandTowerControl.openThousandTower` / `requestEnterLayer` / `isCurrLayer`）与正常换魂控制器（`ChangeSoulControl.tryChangeSoul`），**不改伤害、怪物 AI 或生存校验**；四备战武魂按 I→L 轮换，Boss 追踪/地面危险区优先躲避，死亡继续闯本，连续失败 10 次或到达 220 层上限停止。
 - SWF 经本地代理链接 `/www_sjsj/myt/hook.swf` 提供，编译 `build.ps1` 后按文件 mtime 自动更新；可用 `node tools/verify-hook-link.js` 校验链接返回的字节与 `dist/hook.swf` 一致。
 
+## 日常 UI 重做（2026-11-29）
+
+- 底部菜单「刷材料 → 日常」由单按钮改为自定义面板：
+  - **副本列表（多选）**：12 个固定/最后刷副本（ID + 中文名）内置在 `src/game-preload.js` 的 `DAILY_DUNGEONS`，选中项经 `daily_config` 的 `pass=` 传给 SWF，写入 `DailyDungeonPlan.userPassIds`，在 `jobs()` 结果上过滤；不选表示全部（含动态活动副本）。
+  - **功能（多选）**：城池赠心 + 日常任务 8 项（魂力品质/技能灵炼/煮酒答题/研习心法/卧龙塔/过关斩将/躲猫猫/领日常奖），经 `feat=` 传递；`gift` 控制 `DailyFarm.giftEnabled`，1-8 控制 `DailyTasks.enabledStates`（未勾选的 `dtTick()` 状态直接跳过）。
+  - **一键日常**：`dailystart` → `daily_config` → `mytDailyStart(opts)` → `stopOtherScripts` + `toggleDaily()`，再点变「停止日常」。opts 格式 `pass=122902,700003;feat=gift,1,2`（分号键值、列表逗号）。
+- 改动文件：`game-preload.js`、`game-menu.js`（白名单 `daily_config`）、`game-window.js`（CSS）、`Hook.as`、`DailyDungeonPlan.as`、`farm/DailyFarm.as`、`farm/DailyTasks.as`、`tools/test-menu-bar.js`、`tools/diag-menu.js`；hook.swf 已重编译。
+- **遮罩结论**：「点击这里 返回神将世界哦！！」在源码层没有开关。`mythkF9.as:628-689` 原逻辑靠 TextField 文字匹配隐藏（仅神话卡脚本运行期间生效）；实测选服/主城这块提示的文字是**画死在 MovieClip 里的矢量文字**（Stage 上找不到含该文案的 TextField），因此文字扫描无法命中。已把原逻辑提炼成常驻模块 `farm/GuideOverlay.as`（对 TextField 版本仍有效），画死文字版本需从游戏资源/类名入手，当前源码未提供入口。
+
 ## 多开卡顿优化（2026-11-29，1-4 项；第 5 项"后台窗口暂停轮询"未做）
 
 问题现象：多开时请求延迟高但带宽占用不高。根因是本地代理并发闸门被失败上报的重试占满，以及 Hook 抓包/帧率开销按窗口线性叠加。已做：

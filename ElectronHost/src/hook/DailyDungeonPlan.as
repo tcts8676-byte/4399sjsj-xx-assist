@@ -31,6 +31,13 @@
         // channel=4 的普通活动本，走统一武魂战斗策略即可。需要重新排除时在此填回 passId。
         public static const BLOCKED_PASSES:Array = [];
 
+        // 2026-11-29 UI 多选：null=全部；否则只刷选中的副本 ID。
+        public static var userPassIds:Array = null;
+        public static function setUserPasses(ids:Array):void
+        {
+            userPassIds = (ids && ids.length > 0) ? ids.slice() : null;
+        }
+
         // 每天只允许进一次的副本（2026-10-24 用户口径：700003 兵贵神速 只需打一次）。
         //
         // 为什么必须自己记，不能信 getPassComCount：服务器把共享限制组 31 的次数
@@ -173,6 +180,17 @@
                     name:lastAd ? String(lastAd["title"]) + " " + String(lastAd["passName"]) : String(lastId),
                     source:"last"});
                 seen["id" + lastId] = true; seen["pass" + lastPassId] = true;
+            }
+            // 用户在菜单勾选的副本：只保留选中的 job（含动态活动）。
+            if (userPassIds)
+            {
+                var picked:Array = [];
+                for each (var j:Object in result)
+                {
+                    if (userPassIds.indexOf(int(j.id)) >= 0 || userPassIds.indexOf(int(j.passId)) >= 0)
+                        picked.push(j);
+                }
+                return picked;
             }
             return result;
         }

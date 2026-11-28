@@ -51,7 +51,7 @@ const SHEETS = [
   {
     id: 'farm', label: '刷材料',
     subs: [
-      { id: 'daily', label: '日常', items: ['daily'] },
+      { id: 'daily', label: '日常' },   // 自定义控件面板，见 dailyPanelHtml()
       { id: 'star', label: '星魂' },   // 自定义控件面板，见 starPanelHtml()
       { id: 'tm', label: '天命兽' },   // 自定义控件面板，见 tmPanelHtml()
       { id: 'lotus', label: '轮回莲台' },
@@ -76,6 +76,39 @@ const BTN = {
 function btnHtml(cmd) {
   const b = BTN[cmd] || { label: cmd };
   return '<button type="button" class="mbtn" data-cmd="' + cmd + '">' + b.label + '</button>';
+}
+
+// 日常子页（2026-11-29 重做）：副本多选 + 功能勾选 + 一键日常。
+// 副本列表由 SWF 经 mytState 的 dailydungeons 键推送（id|名称~…）动态填充。
+// 日常可刷副本（ID + 中文名）。源码中名称多来自运行时配置，这里按 DailyDungeonPlan
+// 的 PASSES / LAST_PASSES 固定下来；选中项通过 opts 传给 SWF 做 jobs() 过滤。
+const DAILY_DUNGEONS = [
+  ['122902', '定身陷阱副本'], ['217942', '神君营副本（上层）'], ['217922', '神君营副本'],
+  ['700003', '兵贵神速'], ['710003', '每日副本 710003'], ['730002', '每日副本 730002'],
+  ['181082', '每日副本 181082'], ['280032', '每日副本 280032'], ['290092', '每日副本 290092'],
+  ['290042', '天命鲮龙'], ['290094', '每日副本 290094'], ['290142', '每日副本 290142']
+];
+
+const DAILY_FEATS = [
+  ['gift', '城池赠心'], ['1', '魂力品质'], ['2', '技能灵炼'], ['3', '煮酒答题'],
+  ['4', '研习心法'], ['5', '卧龙塔'], ['6', '过关斩将'], ['7', '躲猫猫'], ['8', '领日常奖']
+];
+
+function dailyPanelHtml() {
+  const dungs = DAILY_DUNGEONS.map(function (d) {
+    return '<label class="tmchk"><input type="checkbox" value="' + d[0] + '" />' + d[1] + '</label>';
+  }).join('');
+  const feats = DAILY_FEATS.map(function (f) {
+    return '<label class="tmchk"><input type="checkbox" id="df_' + f[0] + '" value="' + f[0] + '" />' + f[1] + '</label>';
+  }).join('');
+  return '<div class="dailywrap">'
+    + '<div class="dailyrow"><span class="tmhint">副本</span>'
+    + '<div id="dailydungs" class="dailylist">' + dungs + '</div>'
+    + '<span class="tmhint">不选=全部</span></div>'
+    + '<div class="dailyrow dailyfeats" id="dailyfeats">' + feats + '</div>'
+    + '<div class="dailyrow"><div id="dailylog" class="tmlog">未运行</div>'
+    + '<button type="button" class="tmbtn" id="dailystart">一键日常</button></div>'
+    + '</div>';
 }
 
 // 天命兽子页：左→右依次是 多选组 / 指定副本 / 次数 / 日志 / 开始关闭。
@@ -196,7 +229,8 @@ function buildMenuBar() {
     const inner = s.id === 'tm' ? tmPanelHtml()
       : (s.id === 'star' ? starPanelHtml()
       : (s.id === 'lotus' ? lotusPanelHtml()
-      : (s.id === 'capture' ? catchPanelHtml() : s.items.map(btnHtml).join(''))));
+      : (s.id === 'daily' ? dailyPanelHtml()
+      : (s.id === 'capture' ? catchPanelHtml() : s.items.map(btnHtml).join('')))));
     return '<div class="msubpane' + (i === 0 ? ' on' : '') + '" data-subpane="' + s.id + '">'
       + inner + '</div>';
   }).join('');
@@ -234,6 +268,12 @@ function buildMenuBar() {
       }
       // 魂器捕捉子页：切过来时刷新"指定武魂"下拉（捕捉面板数据可能刚同步）
       if (t.getAttribute('data-sub') === 'capture') requestCatchSouls();
+      return;
+    }
+    if (t.id === 'dailystart') {
+      const ids = [].map.call(document.querySelectorAll('#dailydungs input:checked'), function (e) { return e.value; });
+      const feats = [].map.call(document.querySelectorAll('#dailyfeats input:checked'), function (e) { return e.value; });
+      sendMenuCmd({ cmd: 'daily_config', opts: 'pass=' + ids.join(',') + ';feat=' + feats.join(',') });
       return;
     }
     if (t.id === 'tmstart') {
@@ -297,6 +337,29 @@ function populateTMDungeons() {
   });
 }
 
+// 日常副本多选列表（SWF 推送过来）：格式 id|名称~id|名称~…
+let dailyDungeonData = '';
+function populateDailyDungeons() {
+  const box = document.getElementById('dailydungs');
+  if (!box || !dailyDungeonData || box.childElementCount > 0) return;
+  const checked = {};
+  [].forEach.call(box.querySelectorAll('input:checked'), function (e) { checked[e.value] = true; });
+  box.innerHTML = '';
+  dailyDungeonData.split('~').forEach(function (pair) {
+    const kv = pair.split('|');
+    if (kv.length !== 2) return;
+    const label = document.createElement('label');
+    label.className = 'tmchk';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = kv[0];
+    cb.checked = !!checked[kv[0]];
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(kv[1]));
+    box.appendChild(label);
+  });
+}
+
 // 魂器捕捉武魂列表（SWF 推送过来），等下拉框出现后填入
 let catchSoulData = '';
 let catchReqCount = 0;
@@ -352,6 +415,23 @@ function applyMenuState(s) {
     else if (on) text = '停止' + def.label;
     else text = def.label;
     b.textContent = text;
+  }
+
+  // 日常面板：副本多选列表 + 功能勾选 + 一键日常按钮
+  if (typeof s.dailydungeons === 'string' && s.dailydungeons) {
+    dailyDungeonData = s.dailydungeons;
+    populateDailyDungeons();
+  }
+  const dailyStart = document.getElementById('dailystart');
+  if (dailyStart) {
+    const running = !!s.dailyrunning;
+    dailyStart.textContent = running ? '停止日常' : '一键日常';
+    dailyStart.classList.toggle('on', running);
+  }
+  const dailyLog = document.getElementById('dailylog');
+  if (dailyLog) {
+    dailyLog.textContent = (s.dailyrunning ? '运行中' : '未运行')
+      + (s.dailystage ? ' | 阶段 ' + s.dailystage : '');
   }
 
   // 天命兽面板：开始/关闭按钮 + 副本次数日志
@@ -537,7 +617,8 @@ if (loc.indexOf('data:') === 0) {
     if (data && typeof data === 'object') { cmd = String(data.cmd || ''); opts = String(data.opts || ''); }
     else { cmd = String(data || ''); opts = ''; }
     diag('cmd=' + cmd + ' from=' + from);
-    if (cmd === 'tm_config') callSwf('mytTMStart', opts);
+    if (cmd === 'daily_config') callSwf('mytDailyStart', opts);
+    else if (cmd === 'tm_config') callSwf('mytTMStart', opts);
     else if (cmd === 'star_config') callSwf('mytStarStart', opts);
     else if (cmd === 'catch_config') callSwf('mytCatchStart', opts);
     else callSwf('mytCommand', cmd);

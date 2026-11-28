@@ -5,6 +5,9 @@
         // 2026-10-24 用户要求：F3 只做刷副本。副本全部跑完（含跳过）即结束，不再接
         // 日常活动状态机——原 farm/DailyActivities.as（魂力品质/技能灵炼/烽火拼/研习心法/
         // 躲猫猫/过关斩将/卧龙塔/领取奖励）连同 Hook.as 的 include 一并删除。
+        // 2026-11-29 UI 开关：赠心阶段是否执行（默认开）。
+        public static var giftEnabled:Boolean = true;
+
         private var _dailyOn:Boolean = false;
         private var _dailyState:String = "OFF";
         private var _dailyTimer:int = -1;
@@ -55,9 +58,11 @@
             // 虚拟按住J追打；F3结束时恢复用户原开关状态（我们开的才关）。
             if (_jChain && !_jChain.isEnabled) { _jChain.toggleEnabled(); _jChainAuto = true; }
             logLine("[F3启动] 版本=soul-combat-v6 出战武魂=" + _dailySoulID
-                + "；先赠心，再由统一武魂策略执行固定本+动态活动副本（副本跑完即结束）"
+                + (giftEnabled ? "；先赠心，再" : "；跳过赠心，直接")
+                + "由统一武魂策略执行固定本+动态活动副本（副本跑完即结束）"
                 + (_jChainAuto ? "；J连段已随F3自动开启" : ""));
-            startGiftHearts();
+            if (giftEnabled) startGiftHearts();
+            else dailyAfterHearts();
         }
 
         private function dailyStop(reason:String):void

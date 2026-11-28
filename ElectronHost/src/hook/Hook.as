@@ -32,6 +32,8 @@ package
 
         include "farm/Support.as";
 
+        include "farm/GuideOverlay.as";
+
         include "farm/BootLoader.as";
 
         include "farm/HudPanel.as";
@@ -125,6 +127,8 @@ package
                 ExternalInterface.addCallback("mytCatchStart", mytCatchStart);
                 ExternalInterface.addCallback("mytCatchSouls", mytCatchSouls);
                 ExternalInterface.addCallback("mytCatchDiag", mytCatchDiag);
+                // 2026-11-29 日常 UI：带配置的一键日常
+                ExternalInterface.addCallback("mytDailyStart", mytDailyStart);
                 // 2026-11-29 卡顿优化：协议抓包默认关闭，可在需要时开关
                 ExternalInterface.addCallback("mytNetcapToggle", mytNetcapToggle);
                 ExternalInterface.call("mytHookReady");
@@ -157,6 +161,13 @@ package
             a.push("starrounds=" + (_starOn ? _tmRounds : 0));
             a.push("starmax=" + (_starOn ? _tmMaxRounds : 0));
             a.push("daily=" + (_dailyOn ? 1 : 0));
+            try
+            {
+                a.push("dailyrunning=" + (_dailyOn ? 1 : 0));
+                a.push("dailystage=" + _dailyState);
+                a.push("dailydungeons=" + dailyDungeonList());
+            }
+            catch (de:Error) { }
             a.push("capture=" + ((_mythk && _mythk.capturing) ? 1 : 0));
             a.push("pk=" + ((_pk && _pk.running) ? 1 : 0));
             a.push("jchain=" + ((_jChain && _jChain.isEnabled) ? 1 : 0));
@@ -199,6 +210,82 @@ package
         {
             var on:Boolean = netcapToggle();
             logLine("[抓包] 已" + (on ? "开启" : "关闭") + "（默认关闭，多开时建议保持关闭）");
+        }
+
+        // ===== 一键日常（带副本多选 + 功能勾选）=====
+        // opts 格式：pass=122902,700003,...;feat=gift,1,2,3,4,5,6,7,8
+        // pass 为空表示全部副本；feat 未出现表示全部功能；feat 出现但为空表示一个都不做。
+        public function mytDailyStart(opts:String):void
+        {
+            var passArr:Array = [];
+            var featArr:Array = [];
+            var hasPass:Boolean = false, hasFeat:Boolean = false;
+            var parts:Array = String(opts || "").split(";");
+            for (var i:int = 0; i < parts.length; i++)
+            {
+                var kv:Array = String(parts[i]).split("=");
+                if (kv.length != 2) continue;
+                if (kv[0] == "pass") { hasPass = true; passArr = kv[1] ? String(kv[1]).split(",") : []; }
+                else if (kv[0] == "feat") { hasFeat = true; featArr = kv[1] ? String(kv[1]).split(",") : []; }
+            }
+            DailyDungeonPlan.setUserPasses(hasPass ? passArr : null);
+            if (hasFeat)
+            {
+                var states:Array = [];
+                var gift:Boolean = false;
+                for (var j:int = 0; j < featArr.length; j++)
+                {
+                    if (featArr[j] == "gift") gift = true;
+                    else states.push(int(featArr[j]));
+                }
+                giftEnabled = gift;
+                setEnabledStates(states);
+            }
+            else
+            {
+                giftEnabled = true;
+                setEnabledStates(null);
+            }
+            logLine("[一键日常] 副本=" + (hasPass ? passArr.join(",") : "全部")
+                + "；功能=" + (hasFeat ? featArr.join(",") : "全部"));
+            runCommand("daily");
+        }
+
+        // 日常副本列表（给菜单多选框）：id|名称~id|名称…
+        // 名称优先取游戏运行时配置（与 DailyDungeonPlan.jobs() 同源），失败回退到内置中文名。
+        private function dailyDungeonList():String
+        {
+            var fallback:Object = {
+                "122902": "定身陷阱副本", "217942": "神君营副本（上层）", "217922": "神君营副本",
+                "700003": "兵贵神速", "710003": "每日副本 710003", "730002": "每日副本 730002",
+                "181082": "每日副本 181082", "280032": "每日副本 280032", "290092": "每日副本 290092",
+                "290042": "天命鲮龙", "290094": "每日副本 290094", "290142": "每日副本 290142"
+            };
+            var model:* = null;
+            try
+            {
+                var cls:* = def("data.Adventure.AdventureModel");
+                if (cls) model = cls["getInstance"] ? cls["getInstance"]() : null;
+            }
+            catch (e:Error) { }
+            var out:Array = [];
+            var ids:Array = DailyDungeonPlan.PASSES.concat(DailyDungeonPlan.LAST_PASSES);
+            for (var i:int = 0; i < ids.length; i++)
+            {
+                var id:int = int(ids[i]);
+                var name:String = fallback[String(id)] || String(id);
+                try
+                {
+                    if (model)
+                    {
+                        var ad:* = model["getDataById"](id);
+                        if (ad) name = String(ad["title"]) + " " + String(ad["passName"]);
+                    }
+                }
+                catch (e2:Error) { }
+                out.push(String(id) + "|" + name);
+            }
+            return out.join("~");
         }
 
         // 7 种星魂碎片总数量（地水火风暗电冰），给底部菜单"星魂"子页实时显示。
@@ -625,6 +712,8 @@ package
             // 必须 try/catch 隔离，避免一个补丁失败拖死另一个。
             try { BossDodge.install(def, logLine); }
             catch (err:Error) { if (String(err.message).indexOf("1010") < 0) logLine("[Boss规避] install异常: " + err.message); }
+            // 常驻隐藏"点击这里 返回神将世界哦！！"遮罩（内部 700ms 节流）
+            killGuideOverlayGlobal(getTimer());
         }
 
         private function jChainPaused():Boolean

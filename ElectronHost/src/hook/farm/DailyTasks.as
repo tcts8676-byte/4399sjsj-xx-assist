@@ -15,6 +15,17 @@
         //       5=卧龙塔GP扫荡 6=过关斩将(真实进本) 7=躲猫猫(含猎魂) 8=领奖 9=完成
         // ================================================================
 
+        // 2026-11-29 UI 开关：null=全部 8 项；否则只执行选中的状态编号。
+        public static var enabledStates:Object = null;
+        public static function setEnabledStates(states:Array):void
+        {
+            // null = 全部；空数组 = 一项都不做。
+            if (!states) { enabledStates = null; return; }
+            var o:Object = {};
+            for each (var s:int in states) o[s] = true;
+            enabledStates = o;
+        }
+
         private var _dtOn:Boolean = false;
         private var _dtState:int = 0;
         private var _dtSub:int = 0;
@@ -188,6 +199,9 @@
                 var gd:* = def("data.GameData");
                 var me:* = gd ? gd["me"] : null;
                 if (!me || int(me["id"]) != _dailyAccount) { dtFinish(); return; }
+                // 用户只勾选了部分日常任务：跳过未勾选的状态（9=收尾不跳过）。
+                if (enabledStates && _dtState >= 1 && _dtState <= 8 && !enabledStates[_dtState])
+                { dtNext(); return; }
                 switch (_dtState)
                 {
                     case 1: dtSoulQuality(now); break;
