@@ -32,6 +32,7 @@ function evalJS(js) {
 
 const loc = String(location.href || '');
 const timers = [];
+let mainControllerConnected = false;
 
 function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
 
@@ -145,9 +146,19 @@ function syncDungGroup(gi) {
   master.indeterminate = !all && some;
 }
 
+function syncAllDungeons() {
+  const allBox = document.getElementById('dungselectall');
+  if (!allBox) return;
+  const items = document.querySelectorAll('#dungdrop input[data-item]');
+  let checked = 0;
+  for (let i = 0; i < items.length; i++) if (items[i].checked) checked++;
+  allBox.checked = items.length > 0 && checked === items.length;
+  allBox.indeterminate = checked > 0 && checked < items.length;
+}
+
 function buildDailyDrops() {
   if (__mytDrop) return;
-  let dung = '';
+  let dung = '<label class="tmchk dungselectall"><input type="checkbox" id="dungselectall" checked />一键全选 / 取消副本</label>';
   DAILY_GROUPS.forEach(function (g, gi) {
     dung += '<div class="dgrp">' + g.name + '</div><div class="mydtiles">';
     g.items.forEach(function (it) {
@@ -176,6 +187,17 @@ function buildDailyDrops() {
   document.addEventListener('change', function (ev) {
     const t = ev.target;
     if (!t || !t.getAttribute || !__mytDrop) return;
+    if (t.id === 'dungselectall') {
+      DAILY_GROUPS.forEach(function (g, gi) {
+        g.items.forEach(function (it) {
+          const cb = document.querySelector('#dungdrop input[data-item="' + it[0] + '"]');
+          if (cb) cb.checked = t.checked;
+        });
+        syncDungGroup(gi);
+      });
+      t.indeterminate = false;
+      return;
+    }
     const gi = t.getAttribute('data-group');
     if (gi === null || gi === '') return;
     const idx = Number(gi);
@@ -192,6 +214,7 @@ function buildDailyDrops() {
         syncDungGroup(idx);
       }
     }
+    syncAllDungeons();
   }, false);
 
   // 点浮层外面 / 点另一个「更多」时收起
@@ -280,6 +303,7 @@ function basicPanelHtml() {
     + '<div class="basicleft">'
     + '<div class="soultitle" id="soultitle">出战武魂：-</div>'
     + '<div class="soulinfo" id="soulinfo">未进入游戏</div>'
+    + '<div class="soultitle" id="controllerstatus">主控板状态：检测中…</div>'
     + '<div class="soultitle" id="curpass">当前副本ID：-</div>'
     + '</div>'
     + '<div class="basicright">'
@@ -600,6 +624,7 @@ function applyMenuState(s) {
   if (soulTitle) soulTitle.textContent = '出战武魂：' + String(s.soulname || '-');
   const soulInfo = document.getElementById('soulinfo');
   if (soulInfo) soulInfo.textContent = String(s.soulinfo || '未进入游戏');
+  updateMainControllerStatus();
   const curPass = document.getElementById('curpass');
   if (curPass) {
     const pid = Number(s.curpass) || 0;
@@ -638,6 +663,13 @@ function applyMenuState(s) {
   }
 }
 
+function updateMainControllerStatus() {
+  const controllerStatus = document.getElementById('controllerstatus');
+  if (!controllerStatus) return;
+  controllerStatus.textContent = '主控板状态：' + (mainControllerConnected ? '已连接' : '未连接');
+  controllerStatus.classList.toggle('controller-offline', !mainControllerConnected);
+}
+
 // Order matters: the wrapper's data: URL contains the iframe src (with "game.html"
 // in it), so the data: check must come first.
 if (loc.indexOf('data:') === 0) {
@@ -645,6 +677,7 @@ if (loc.indexOf('data:') === 0) {
   // preload 跑在 DOM 解析之前，等 menu 容器就位再填按钮。
   function initMenu() {
     buildMenuBar();
+    updateMainControllerStatus();
     populateTMDungeons();
     populateCatchSouls();
     // 菜单建好后主动向 game frame 要一次副本列表（hookReady 可能早于这里）
@@ -673,6 +706,10 @@ if (loc.indexOf('data:') === 0) {
   });
   ipcRenderer.on('game-menu-state', function (e, json) {
     try { applyMenuState(parseMenuState(json)); } catch (err) { /* ignore */ }
+  });
+  ipcRenderer.on('game-menu-controller-status', function (e, value) {
+    mainControllerConnected = !!(value && value.connected);
+    updateMainControllerStatus();
   });
   // SWF 提示（"请先进入游戏"等）显示在菜单条上方，3 秒后自动消失
   ipcRenderer.on('game-menu-notify', function (e, msg) {
@@ -704,9 +741,11 @@ if (loc.indexOf('data:') === 0) {
       }
       return null;
     }
-    // 无参回调（mytState/mytTMDungeons）不能多传 undefined，否则 ExternalInterface 抛
-    // "An invalid exception was thrown"
-    try { return (arg === undefined) ? el[method]() : el[method](arg); }
+    // 无参回调不能多传 undefined；需要多参数时用数组转发。
+    try {
+      if (Array.isArray(arg)) return el[method].apply(el, arg);
+      return (arg === undefined) ? el[method]() : el[method](arg);
+    }
     catch (e) {
       if (method === 'mytCommand' || method === 'mytTMDungeons') diag(method + ': threw ' + String(e));
       return null;   // mytState 在 SWF 忙时会偶发失败，静默跳过即可
@@ -727,6 +766,33 @@ if (loc.indexOf('data:') === 0) {
   // SWF 侧提示（如"请先进入游戏"）→ 主进程 → wrapper 显示在菜单条上方
   window.mytNotify = function (msg) {
     ipcRenderer.send('game-menu-notify', String(msg));
+  };
+
+  // Hook 侧的题目/提示请求由本机动态代理处理，API Key 不会进入游戏 frame。
+  window.mytDailyAgentRequest = function (kind, requestId, payloadText) {
+    let payload;
+    try { payload = JSON.parse(String(payloadText || '{}')); }
+    catch (_) { payload = {}; }
+    const action = String(payload.action || 'resolve');
+    const route = action === 'learn'
+      ? '/www_sjsj/myt/launcher/knowledge/learn'
+      : '/www_sjsj/myt/launcher/knowledge/resolve';
+    fetch(route, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify(payload)
+    }).then(function (response) {
+      return response.json().then(function (value) {
+        if (!response.ok && !value.error) value.error = '主控板 HTTP ' + response.status;
+        return value;
+      });
+    }).catch(function (error) {
+      return { ok: false, source: 'none', error: String(error && error.message || error) };
+    }).then(function (result) {
+      if (action === 'learn') return;
+      callSwf('mytDailyAgentResult', [String(kind), String(requestId), JSON.stringify(result)]);
+    });
   };
 
   // SWF 侧 ExternalInterface.call("mytHookReady") 会落到这个全局函数。
@@ -769,6 +835,22 @@ if (loc.indexOf('data:') === 0) {
     diag('catchsouls-request len=' + String(clist || '').length);
     ipcRenderer.send('game-menu-catchsouls', String(clist || ''));
   });
+
+  // 登录器状态由游戏 frame 通过资源代理同源查询；主控板不可达时菜单显示未连接。
+  function probeMainController() {
+    fetch('/www_sjsj/myt/launcher/session', { method: 'GET', cache: 'no-store' })
+      .then(function (response) { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); })
+      .then(function (value) {
+        ipcRenderer.send('game-menu-controller-status', {
+          connected: !!(value && value.ok && value.service === 'maiyatang-game-session'),
+          port: Number(value && value.port) || 0
+        });
+      })
+      .catch(function () { ipcRenderer.send('game-menu-controller-status', { connected: false }); });
+  }
+  probeMainController();
+  const controllerTimer = setInterval(probeMainController, 5000);
+  timers.push(controllerTimer);
 
   // 定时把 SWF 状态推给 wrapper（按钮文案/高亮）。SWF 还没加载完时 callSwf
   // 返回 null，跳过即可，下一拍自然补上。

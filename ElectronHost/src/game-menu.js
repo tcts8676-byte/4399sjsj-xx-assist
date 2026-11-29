@@ -99,6 +99,14 @@ function register(ipcMain, findByWcId) {
       gw.win.webContents.send('game-menu-state', String(json).slice(0, 4000));
     } catch (err) { /* ignore */ }
   });
+
+  // 游戏 frame 通过本地会话端口探测主控板 → wrapper 基础页显示连接状态。
+  ipcMain.on('game-menu-controller-status', function (e, value) {
+    const gw = findByWcId(e.sender.id);
+    if (!gw || !gw.win || gw.win.isDestroyed()) return;
+    const status = { connected: !!(value && value.connected), port: Number(value && value.port) || 0 };
+    try { gw.win.webContents.send('game-menu-controller-status', status); } catch (err) { /* ignore */ }
+  });
 }
 
 module.exports = { register: register, ALLOWED: ALLOWED };

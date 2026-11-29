@@ -2,10 +2,13 @@
 
 const http = require('http');
 const https = require('https');
+const { createLocalKnowledgeStore } = require('./local-knowledge');
 
 const PREFIX = '/www_sjsj/myt/launcher';
 const ROUTE = PREFIX + '/session';
 const CHAT_ROUTE = PREFIX + '/agent/chat';
+const KNOWLEDGE_RESOLVE_ROUTE = PREFIX + '/knowledge/resolve';
+const KNOWLEDGE_LEARN_ROUTE = PREFIX + '/knowledge/learn';
 const BODY_LIMIT = 64 * 1024;
 const RESPONSE_LIMIT = 512 * 1024;
 const MAX_ACTIVE_MODEL_CALLS = 3;
@@ -15,6 +18,7 @@ const AGENTS = {
   quiz: '你是《神将世界》答题专家。优先根据题目和选项给出答案与简短理由；信息不足时说明不确定，不编造题库事实。',
   dungeon: '你是《神将世界》高难度副本专家。根据副本、队伍和战况给出安全、分步骤的通关建议；不确定的机制要标明需要验证。'
 };
+const HIDE_PROMPT = '你是《神将世界》躲猫猫谜题分析助手。根据每日提示词推断可能答案，简洁作答；若线索不足，返回空答案并降低置信度。';
 
 function reply(res, status, value) {
   if (res.writableEnded || res.destroyed) return;
@@ -112,6 +116,119 @@ function readBody(req, res, callback) {
   });
 }
 
+function gameOriginAllowed(req) {
+  const origin = String(req.headers && req.headers.origin || '');
+  return /^https?:\/\/(sjsj-client\.wanwan4399\.com|sjsj\.4399\.com)$/i.test(origin);
+}
+
+function getKnowledgeStore(settings) {
+  const dir = settings && settings.answerer && String(settings.answerer.vectorStorePath || '').trim();
+  if (!dir) throw new Error('向量库目录未配置');
+  return createLocalKnowledgeStore(dir);
+}
+
+function parseModelJson(answer) {
+  const text = String(answer || '').trim();
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(text.slice(start, end + 1)); } catch (_) { return null; }
+}
+
+function resolveKnowledge(input, settings, model) {
+  const kind = String(input && input.kind || '');
+  if (kind !== 'quiz' && kind !== 'hide') {
+    return Promise.resolve({ status: 400, body: { ok: false, error: 'kind must be quiz or hide' } });
+  }
+  const choices = Array.isArray(input.choices)
+    ? input.choices.slice(0, 4).map(function (v) { return String(v || '').slice(0, 500); })
+    : [];
+  const query = kind === 'quiz'
+    ? String(input.question || '') + '\n' + choices.join('\n')
+    : String(input.clue || input.hint || '');
+  if (!query.trim()) return Promise.resolve({ status: 400, body: { ok: false, error: 'question/clue required' } });
+
+  let store;
+  try { store = getKnowledgeStore(settings); }
+  catch (error) { return Promise.resolve({ status: 500, body: { ok: false, error: error.message } }); }
+  const local = store.search(kind, query);
+  if (local) {
+    return Promise.resolve({ status: 200, body: Object.assign({ ok: true, source: 'local' }, local) });
+  }
+  if (kind === 'quiz' && !(settings.answerer && settings.answerer.aiAssist)) {
+    return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: 'AI 辅助答题已关闭' } });
+  }
+  if (!model || !model.model || !model.baseUrl) {
+    return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: '尚未配置启用模型' } });
+  }
+  if (activeModelCalls >= MAX_ACTIVE_MODEL_CALLS) {
+    return Promise.resolve({ status: 429, body: { ok: false, source: 'ai', error: 'AI 请求繁忙，请稍后重试' } });
+  }
+
+  let prompt;
+  let system;
+  if (kind === 'quiz') {
+    system = AGENTS.quiz + ' 必须严格返回 JSON：{"answerIndex":1,"confidence":0.0,"reason":""}。answerIndex 是选项序号 1-4。';
+    prompt = JSON.stringify({
+      question: String(input.question || '').slice(0, 1500),
+      choices: choices
+    });
+  } else {
+    system = HIDE_PROMPT + ' 必须严格返回 JSON：{"answerText":"","confidence":0.0,"reason":""}。';
+    prompt = JSON.stringify({
+      clue: String(input.clue || input.hint || '').slice(0, 1500),
+      type: Number(input.type) || 0,
+      serverHintId: Number(input.info) || 0
+    });
+  }
+  activeModelCalls++;
+  return callModel(model, [
+    { role: 'system', content: system },
+    { role: 'user', content: prompt }
+  ]).then(function (result) {
+    if (result.status !== 200) {
+      return { status: 200, body: { ok: false, source: 'ai', error: result.body.error || 'AI 暂不可用' } };
+    }
+    const parsed = parseModelJson(result.body.answer);
+    if (!parsed) return { status: 200, body: { ok: false, source: 'ai', error: 'AI 返回格式无法识别' } };
+    if (kind === 'quiz') {
+      const answerIndex = Number(parsed.answerIndex);
+      if (!Number.isInteger(answerIndex) || answerIndex < 1 || answerIndex > choices.length) {
+        return { status: 200, body: { ok: false, source: 'ai', error: 'AI 未给出有效选项' } };
+      }
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          source: 'ai',
+          answerIndex: answerIndex,
+          answerText: choices[answerIndex - 1],
+          confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0)),
+          reason: String(parsed.reason || '').slice(0, 500)
+        }
+      };
+    }
+    const answerText = String(parsed.answerText || '').trim().slice(0, 1000);
+    if (!answerText) return { status: 200, body: { ok: false, source: 'ai', error: 'AI 未能推断躲猫猫答案' } };
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        source: 'ai',
+        answerText: answerText,
+        confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0)),
+        reason: String(parsed.reason || '').slice(0, 500)
+      }
+    };
+  }).then(function (result) {
+    activeModelCalls = Math.max(0, activeModelCalls - 1);
+    return result;
+  }, function () {
+    activeModelCalls = Math.max(0, activeModelCalls - 1);
+    return { status: 502, body: { ok: false, source: 'ai', error: 'AI 服务暂不可用' } };
+  });
+}
+
 function handle(req, res, pathname, options) {
   if (pathname.indexOf(PREFIX + '/') !== 0) return false;
   if (pathname === ROUTE) {
@@ -125,13 +242,13 @@ function handle(req, res, pathname, options) {
       ok: true,
       service: 'maiyatang-game-session',
       port: options.port,
-      agents: settings.agents,
+      agents: { pk: true, quiz: true, dungeon: true },
       answerer: { aiAssist: !!settings.answerer.aiAssist },
       model: model ? { id: model.id, name: model.name, provider: model.provider, model: model.model } : null
     });
     return true;
   }
-  if (pathname !== CHAT_ROUTE) {
+  if (pathname !== CHAT_ROUTE && pathname !== KNOWLEDGE_RESOLVE_ROUTE && pathname !== KNOWLEDGE_LEARN_ROUTE) {
     reply(res, 404, { error: 'unknown launcher route' });
     return true;
   }
@@ -139,31 +256,44 @@ function handle(req, res, pathname, options) {
     reply(res, 405, { error: 'POST only' });
     return true;
   }
-  const origin = String(req.headers && req.headers.origin || '');
-  if (!/^https?:\/\/(sjsj-client\.wanwan4399\.com|sjsj\.4399\.com)$/i.test(origin)) {
+  if (!gameOriginAllowed(req)) {
     reply(res, 403, { error: 'game origin required' });
     return true;
   }
-  if (activeModelCalls >= MAX_ACTIVE_MODEL_CALLS) {
-    reply(res, 429, { error: 'AI 请求繁忙，请稍后重试' });
-    return true;
-  }
-
   readBody(req, res, function (input) {
+    const settings = options.getSettings();
+    if (pathname === KNOWLEDGE_LEARN_ROUTE) {
+      try {
+        const store = getKnowledgeStore(settings);
+        const record = input && input.record && typeof input.record === 'object' ? input.record : input;
+        reply(res, 200, Object.assign({ ok: true }, store.learn(record)));
+      } catch (error) {
+        reply(res, 400, { ok: false, error: error.message || 'knowledge record rejected' });
+      }
+      return;
+    }
+    if (pathname === KNOWLEDGE_RESOLVE_ROUTE) {
+      const model = options.getModel();
+      resolveKnowledge(input, settings, model).then(function (result) {
+        reply(res, result.status, result.body);
+      }).catch(function () {
+        reply(res, 502, { ok: false, error: '知识检索服务失败' });
+      });
+      return;
+    }
+
     const agent = String(input && input.agent || '');
     if (!Object.prototype.hasOwnProperty.call(AGENTS, agent)) {
       reply(res, 400, { error: 'unknown agent' });
       return;
     }
-    const settings = options.getSettings();
-    const enabled = settings.agents && settings.agents[agent];
-    if (!enabled || (agent === 'quiz' && !(settings.answerer && settings.answerer.aiAssist))) {
-      reply(res, 403, { error: '该 Agent 尚未在设置中启用' });
-      return;
-    }
     const model = options.getModel();
     if (!model || !model.model || !model.baseUrl) {
       reply(res, 503, { error: '请先在设置中选择一个 AI 模型' });
+      return;
+    }
+    if (activeModelCalls >= MAX_ACTIVE_MODEL_CALLS) {
+      reply(res, 429, { error: 'AI 请求繁忙，请稍后重试' });
       return;
     }
     const source = Array.isArray(input.messages) ? input.messages
@@ -201,4 +331,11 @@ function handle(req, res, pathname, options) {
   return true;
 }
 
-module.exports = { PREFIX: PREFIX, ROUTE: ROUTE, CHAT_ROUTE: CHAT_ROUTE, handle: handle };
+module.exports = {
+  PREFIX: PREFIX,
+  ROUTE: ROUTE,
+  CHAT_ROUTE: CHAT_ROUTE,
+  KNOWLEDGE_RESOLVE_ROUTE: KNOWLEDGE_RESOLVE_ROUTE,
+  KNOWLEDGE_LEARN_ROUTE: KNOWLEDGE_LEARN_ROUTE,
+  handle: handle
+};

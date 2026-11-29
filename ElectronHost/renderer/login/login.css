@@ -450,13 +450,8 @@ main {
 .theme-swatch { width: 40px; height: 40px; border-radius: 7px; border: 1px solid rgba(255,255,255,.18); }
 .theme-current { background: linear-gradient(135deg, #0A0E18 0 55%, #FFC846 55%); }
 .theme-fresh { background: linear-gradient(135deg, #F0F8F5 0 55%, #79B99B 55%); }
-.agent-box { margin-top: 24px; padding: 13px; border: 1px solid var(--field-border); border-radius: 8px; }
-.agent-box h2 { margin-bottom: 5px; }
-.agent-box p, .setting-help { color: var(--text-dim); font-size: 10px; line-height: 1.55; }
-.agent-list { display: flex; gap: 8px; margin-top: 12px; }
-.agent-list label { flex: 1; padding: 9px; border-radius: 6px; background: var(--row-bg); font-size: 11px; }
-.agent-list input, .setting-toggle input { accent-color: var(--gold); }
-.agent-list span { display: block; margin: 4px 0 0 19px; color: var(--text-dim); font-size: 9px; }
+.setting-help { color: var(--text-dim); font-size: 10px; line-height: 1.55; }
+.setting-toggle input { accent-color: var(--gold); }
 .setting-toggle { display: block; margin: 15px 0; font-size: 12px; }
 .setting-help { margin: 7px 0 16px; }
 .setting-label { display: block; margin: 12px 0 5px; color: var(--text-dim); font-size: 10px; }

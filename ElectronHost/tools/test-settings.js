@@ -19,6 +19,7 @@ async function run() {
   };
   let modelServer = null;
   let proxyStarted = false;
+  let modelCalls = 0;
 
   try {
     const defaultPath = path.join(root, 'program', 'data', 'vector-db');
@@ -79,6 +80,8 @@ async function run() {
     assert.strictEqual(sessionCode, 200);
     assert.strictEqual(session.port, 43821);
     assert.strictEqual(session.agents.pk, true);
+    assert.strictEqual(session.agents.quiz, true);
+    assert.strictEqual(session.agents.dungeon, true);
     assert.strictEqual(JSON.stringify(session).indexOf('secret-test-key'), -1);
 
     let receivedAuthorization = '';
@@ -88,14 +91,22 @@ async function run() {
       req.on('data', function (chunk) { body += chunk.toString(); });
       req.on('end', function () {
         const parsed = JSON.parse(body);
+        modelCalls++;
         assert.strictEqual(parsed.messages[0].role, 'system');
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ choices: [{ message: { content: 'PK 建议：观察对方技能后再反击。' } }] }));
+        const system = String(parsed.messages[0].content || '');
+        const answer = system.indexOf('answerIndex') >= 0
+          ? '{"answerIndex":2,"confidence":0.9,"reason":"mock"}'
+          : (system.indexOf('躲猫猫') >= 0
+            ? '{"answerText":"桃源村西侧的红花","confidence":0.8,"reason":"mock"}'
+            : 'PK 建议：观察对方技能后再反击。');
+        res.end(JSON.stringify({ choices: [{ message: { content: answer } }] }));
       });
     });
     await new Promise(function (resolve) { modelServer.listen(0, '127.0.0.1', resolve); });
     const modelStore = createSettingsStore(path.join(root, 'agent'), safeStorage);
     modelStore.save({
+      answerer: { aiAssist: true, vectorStorePath: path.join(root, 'agent', 'vector-db') },
       agents: { pk: true },
       activeModelId: 'local-model',
       models: [{
@@ -135,6 +146,81 @@ async function run() {
     assert.ok(chat.answer.indexOf('观察对方') >= 0);
     assert.strictEqual(receivedAuthorization, 'Bearer local-test-key');
 
+    async function postBridge(route, payload) {
+      const req = new EventEmitter();
+      req.method = 'POST';
+      req.headers = { origin: 'http://sjsj-client.wanwan4399.com' };
+      const res = new EventEmitter();
+      res.writableEnded = false;
+      res.destroyed = false;
+      let status = 0;
+      let text = '';
+      res.writeHead = function (code) { status = code; };
+      res.end = function (body) {
+        text = body.toString();
+        res.writableEnded = true;
+        res.emit('done');
+      };
+      const done = new Promise(function (resolve) { res.once('done', resolve); });
+      sessionBridge.handle(req, res, route, {
+        port: 43821,
+        getSettings: modelStore.getPublic,
+        getModel: modelStore.getRuntimeModel
+      });
+      req.emit('data', Buffer.from(JSON.stringify(payload)));
+      req.emit('end');
+      await done;
+      return { status: status, body: JSON.parse(text) };
+    }
+
+    const savedQuiz = await postBridge(sessionBridge.KNOWLEDGE_LEARN_ROUTE, {
+      kind: 'quiz',
+      questionId: 7,
+      question: '题库命中测试题：赤壁之战的主将是谁？',
+      choices: ['周瑜', '吕布', '关羽', '赵云'],
+      answerIndex: 1
+    });
+    assert.strictEqual(savedQuiz.status, 200);
+    const callsBeforeLocal = modelCalls;
+    const localQuiz = await postBridge(sessionBridge.KNOWLEDGE_RESOLVE_ROUTE, {
+      kind: 'quiz',
+      question: '题库命中测试题：赤壁之战的主将是谁？',
+      choices: ['周瑜', '吕布', '关羽', '赵云']
+    });
+    assert.strictEqual(localQuiz.body.source, 'local');
+    assert.strictEqual(localQuiz.body.answerIndex, 1);
+    assert.strictEqual(modelCalls, callsBeforeLocal, 'local hit should not call the AI provider');
+
+    const learnedHide = await postBridge(sessionBridge.KNOWLEDGE_LEARN_ROUTE, {
+      kind: 'hide',
+      clue: '躲猫猫本地命中测试：桃源村石桥边的白色蝴蝶',
+      type: 2,
+      info: 7788,
+      answerText: 'type=2;info=7788'
+    });
+    assert.strictEqual(learnedHide.status, 200);
+    const localHide = await postBridge(sessionBridge.KNOWLEDGE_RESOLVE_ROUTE, {
+      kind: 'hide',
+      clue: '躲猫猫本地命中测试：桃源村石桥边的白色蝴蝶'
+    });
+    assert.strictEqual(localHide.body.source, 'local');
+    assert.strictEqual(localHide.body.info, 7788);
+
+    const aiQuiz = await postBridge(sessionBridge.KNOWLEDGE_RESOLVE_ROUTE, {
+      kind: 'quiz',
+      question: '没有记录时的 AI mock 问题是什么？',
+      choices: ['甲', '乙', '丙', '丁']
+    });
+    assert.strictEqual(aiQuiz.body.source, 'ai');
+    assert.strictEqual(aiQuiz.body.answerIndex, 2);
+
+    const aiHide = await postBridge(sessionBridge.KNOWLEDGE_RESOLVE_ROUTE, {
+      kind: 'hide',
+      clue: '没有本地记录的躲猫猫 AI mock 提示'
+    });
+    assert.strictEqual(aiHide.body.source, 'ai');
+    assert.ok(aiHide.body.answerText.indexOf('桃源村') >= 0);
+
     swfProxy.setSessionProviders(modelStore.getPublic, modelStore.getRuntimeModel);
     await swfProxy.start({ log: function () {} });
     proxyStarted = true;
@@ -157,6 +243,39 @@ async function run() {
     assert.strictEqual(proxiedSession.status, 200);
     assert.strictEqual(proxiedSession.body.port, dynamicPort);
     assert.strictEqual(proxiedSession.body.service, 'maiyatang-game-session');
+    const callsBeforeProxiedKnowledge = modelCalls;
+    const proxiedKnowledge = await new Promise(function (resolve, reject) {
+      const body = JSON.stringify({
+        kind: 'quiz',
+        question: '题库命中测试题：赤壁之战的主将是谁？',
+        choices: ['周瑜', '吕布', '关羽', '赵云']
+      });
+      const request = http.request({
+        hostname: '127.0.0.1',
+        port: dynamicPort,
+        method: 'POST',
+        path: sessionBridge.KNOWLEDGE_RESOLVE_ROUTE,
+        headers: {
+          host: 'sjsj-client.wanwan4399.com',
+          origin: 'http://sjsj-client.wanwan4399.com',
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body)
+        }
+      }, function (response) {
+        let text = '';
+        response.on('data', function (chunk) { text += chunk.toString(); });
+        response.on('end', function () {
+          try { resolve({ status: response.statusCode, body: JSON.parse(text) }); }
+          catch (error) { reject(error); }
+        });
+      });
+      request.on('error', reject);
+      request.end(body);
+    });
+    assert.strictEqual(proxiedKnowledge.status, 200);
+    assert.strictEqual(proxiedKnowledge.body.source, 'local');
+    assert.strictEqual(proxiedKnowledge.body.answerIndex, 1);
+    assert.strictEqual(modelCalls, callsBeforeProxiedKnowledge);
 
     console.log('[settings-test] OK');
   } finally {

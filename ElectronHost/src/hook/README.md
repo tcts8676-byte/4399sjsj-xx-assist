@@ -31,6 +31,10 @@
   - **基础页**：新增「当前副本ID」，由 `mytState()` 的 `curpass=` 键读取 `RoomControl.stateData.roomType`，进副本后实时显示。
   - **功能（多选）**：城池赠心 + 日常任务 8 项（魂力品质/技能灵炼/煮酒答题/研习心法/卧龙塔/过关斩将/躲猫猫/领日常奖），经 `feat=` 传递；`gift` 控制 `DailyFarm.giftEnabled`，1-8 控制 `DailyTasks.enabledStates`（未勾选的 `dtTick()` 状态直接跳过）。
   - **一键日常**：`dailystart` → `daily_config` → `mytDailyStart(opts)` → `stopOtherScripts` + `toggleDaily()`，再点变「停止日常」。opts 格式 `pass=122902,700003;feat=gift,1,2`（分号键值、列表逗号）。
+  - 副本「更多」浮层顶部有「一键全选 / 取消副本」，与 4 个分组主勾选和组内副本联动。
+  - **执行顺序**：城池赠心（若勾选）→勾选的 8 项日常功能→勾选的固定/活动副本队列。功能阶段结束后才启动副本队列。
+  - **主控板联动**：基础页当前副本 ID 前显示「主控板状态：已连接/未连接」。游戏 frame 通过动态本机代理读取会话状态，并以 `ExternalInterface` 将煮酒题目/躲猫猫提示发给主控板。
+  - 煮酒答题先查程序目录下向量库；未命中时用当前启用模型辅助选择。作答后从游戏服务端回包读取正确选项，连同题目和选项写入本地库。躲猫猫也先本地检索、未命中再让模型分析；任务状态被服务端确认完成后保存提示词、类型、目标 ID 和答案记录。
 - 改动文件：`game-preload.js`、`game-menu.js`（白名单 `daily_config`）、`game-window.js`（CSS）、`Hook.as`、`DailyDungeonPlan.as`、`farm/DailyFarm.as`、`farm/DailyTasks.as`、`tools/test-menu-bar.js`、`tools/diag-menu.js`；hook.swf 已重编译。
 - **遮罩结论**：「点击这里 返回神将世界哦！！」在源码层没有开关。`mythkF9.as:628-689` 原逻辑靠 TextField 文字匹配隐藏（仅神话卡脚本运行期间生效）；实测选服/主城这块提示的文字是**画死在 MovieClip 里的矢量文字**（Stage 上找不到含该文案的 TextField），因此文字扫描无法命中。已把原逻辑提炼成常驻模块 `farm/GuideOverlay.as`（对 TextField 版本仍有效），画死文字版本需从游戏资源/类名入手，当前源码未提供入口。
 

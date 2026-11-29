@@ -58,8 +58,8 @@
             // 虚拟按住J追打；F3结束时恢复用户原开关状态（我们开的才关）。
             if (_jChain && !_jChain.isEnabled) { _jChain.toggleEnabled(); _jChainAuto = true; }
             logLine("[F3启动] 版本=soul-combat-v6 出战武魂=" + _dailySoulID
-                + (giftEnabled ? "；先赠心，再" : "；跳过赠心，直接")
-                + "由统一武魂策略执行固定本+动态活动副本（副本跑完即结束）"
+                + (giftEnabled ? "；赠心→日常功能→" : "；跳过赠心，日常功能→")
+                + "所选固定本+动态活动副本"
                 + (_jChainAuto ? "；J连段已随F3自动开启" : ""));
             if (giftEnabled) startGiftHearts();
             else dailyAfterHearts();
@@ -96,9 +96,27 @@
         private function dailyAfterHearts():void
         {
             if (!_dailyOn) return;
+            logLine("[F3流程] 赠心阶段结束，先执行勾选的日常功能");
+            dtStart();
+        }
+
+        // 日常功能（包含煮酒、躲猫猫）全部结束后，再进入副本队列。
+        private function dailyTasksFinished(reason:String):void
+        {
+            if (!_dailyOn) return;
             var gd:* = def("data.GameData");
             if (!gd || !gd["me"] || int(gd["me"]["id"]) != _dailyAccount)
-            { dailyStop("赠心后账号已变化"); return; }
+            { dailyStop("日常功能后账号已变化"); return; }
+            logLine("[F3流程] 日常功能结束：" + reason + "；现在开始刷选中的副本");
+            dailyStartDungeons();
+        }
+
+        private function dailyStartDungeons():void
+        {
+            if (!_dailyOn) return;
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"] || int(gd["me"]["id"]) != _dailyAccount)
+            { dailyStop("日常功能后账号已变化"); return; }
             _dailySoulID = int(gd["me"]["soulID"]);
             try
             {
@@ -243,12 +261,8 @@
                 if (enterDailyDungeon(_dailyPassId, quota)) return;
                 _dailyPassIndex++;
             }
-            // 2026-10-24 用户要求：F3 只做刷副本。副本全部跑完（含跳过）后直接结束，
-            // 不再接日常活动状态机（原 dailyActStart()，模块 DailyActivities.as 已删除）。
-            // 2026-11-07 重建：副本队列走完（含全部被额度/黑名单挡掉）都接"日常任务自动完成"
-            // 模块（farm/DailyTasks.as）——日常任务独立于副本次数，即使一轮没进本也照跑。
-            logLine("[F3] 副本队列走完，开始日常任务自动执行");
-            dtStart();
+            // 所选副本全部跑完（日常功能已在副本队列前执行），结束本轮。
+            dailyStop("选中的副本队列处理完成");
         }
 
         // 2026-10-28 用户要求：单个副本无法通关不再终止整个F3——

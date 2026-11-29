@@ -88,9 +88,6 @@
     applyTheme(settings.theme);
     $('answerAi').checked = !!settings.answerer.aiAssist;
     $('vectorPath').value = settings.answerer.vectorStorePath || '';
-    $('agentPk').checked = !!settings.agents.pk;
-    $('agentQuiz').checked = !!settings.agents.quiz;
-    $('agentDungeon').checked = !!settings.agents.dungeon;
     renderModels();
     fillEditor(null);
   }
@@ -201,11 +198,7 @@
       aiAssist: $('answerAi').checked,
       vectorStorePath: $('vectorPath').value.trim()
     };
-    settings.agents = {
-      pk: $('agentPk').checked,
-      quiz: $('agentQuiz').checked,
-      dungeon: $('agentDungeon').checked
-    };
+    settings.agents = { pk: true, quiz: true, dungeon: true };
     $('settingsSave').disabled = true;
     status('正在保存…');
     try {

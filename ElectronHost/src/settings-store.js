@@ -6,8 +6,8 @@ const childProcess = require('child_process');
 
 const DEFAULTS = {
   theme: 'current',
-  answerer: { aiAssist: false, vectorStorePath: '' },
-  agents: { pk: false, quiz: false, dungeon: false },
+  answerer: { aiAssist: true, vectorStorePath: '' },
+  agents: { pk: true, quiz: true, dungeon: true },
   activeModelId: '',
   models: []
 };
@@ -118,9 +118,9 @@ function createSettingsStore(userDataPath, safeStorage, options) {
         vectorStorePath: cleanText(value.answerer.vectorStorePath, 1024)
       },
       agents: {
-        pk: !!value.agents.pk,
-        quiz: !!value.agents.quiz,
-        dungeon: !!value.agents.dungeon
+        pk: true,
+        quiz: true,
+        dungeon: true
       },
       activeModelId: cleanText(value.activeModelId, 80),
       models: value.models.map(function (m) {
@@ -141,14 +141,11 @@ function createSettingsStore(userDataPath, safeStorage, options) {
     const old = read();
     const next = clone(DEFAULTS);
     next.theme = input.theme === 'fresh' ? 'fresh' : 'current';
-    next.answerer.aiAssist = !!(input.answerer && input.answerer.aiAssist);
+    next.answerer.aiAssist = input.answerer && input.answerer.aiAssist !== undefined
+      ? !!input.answerer.aiAssist : true;
     next.answerer.vectorStorePath = cleanText(input.answerer && input.answerer.vectorStorePath, 1024)
       || defaultVectorStorePath;
-    next.agents = {
-      pk: !!(input.agents && input.agents.pk),
-      quiz: !!(input.agents && input.agents.quiz),
-      dungeon: !!(input.agents && input.agents.dungeon)
-    };
+    next.agents = { pk: true, quiz: true, dungeon: true };
 
     const oldById = Object.create(null);
     old.models.forEach(function (m) { if (m && m.id) oldById[m.id] = m; });

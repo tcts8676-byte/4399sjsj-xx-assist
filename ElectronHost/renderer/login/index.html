@@ -77,20 +77,11 @@
                 <span><b>小清新</b><small>薄荷绿 · 暖白</small></span>
               </label>
             </div>
-            <div class="agent-box">
-              <h2>游戏 AI Agent</h2>
-              <p>预置 PK、答题与高难副本专家，通过登录器动态本地会话端口调用当前启用的模型。</p>
-              <div class="agent-list">
-                <label><input type="checkbox" id="agentPk"> PK 专家 <span>对战分析与策略建议</span></label>
-                <label><input type="checkbox" id="agentQuiz"> 答题专家 <span>知识检索与答题辅助</span></label>
-                <label><input type="checkbox" id="agentDungeon"> 高难副本专家 <span>副本机制与路线建议</span></label>
-              </div>
-            </div>
           </section>
           <section class="settings-pane" data-settings-pane="answer">
             <h2>答题器设置</h2>
             <label class="setting-toggle"><input type="checkbox" id="answerAi"> 启用 AI 辅助答题</label>
-            <p class="setting-help">开启后允许答题器使用当前启用模型辅助判断；模型未配置时仍可使用原有答题逻辑。</p>
+            <p class="setting-help">先查本地向量库，未命中时调用当前启用模型；模型不可用则不随机作答，并跳过该题。</p>
             <label class="setting-label" for="vectorPath">向量库位置</label>
             <div class="path-row">
               <input id="vectorPath" type="text" placeholder="默认：程序目录 data/vector-db" readonly>

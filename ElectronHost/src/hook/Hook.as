@@ -129,6 +129,8 @@ package
                 ExternalInterface.addCallback("mytCatchDiag", mytCatchDiag);
                 // 2026-11-29 日常 UI：带配置的一键日常
                 ExternalInterface.addCallback("mytDailyStart", mytDailyStart);
+                // 日常答题/躲猫猫 → 主控板本机知识库与 AI 回传
+                ExternalInterface.addCallback("mytDailyAgentResult", mytDailyAgentResult);
                 // 2026-11-29 卡顿优化：协议抓包默认关闭，可在需要时开关
                 ExternalInterface.addCallback("mytNetcapToggle", mytNetcapToggle);
                 ExternalInterface.call("mytHookReady");
@@ -268,6 +270,11 @@ package
             logLine("[一键日常] 副本=" + (hasPass ? passIds.join(",") + (includeActivity ? ",活动" : "") : "全部")
                 + "；功能=" + (hasFeat ? featArr.join(",") : "全部"));
             runCommand("daily");
+        }
+
+        public function mytDailyAgentResult(kind:String, requestId:String, resultJson:String):void
+        {
+            dtAgentResult(kind, requestId, resultJson);
         }
 
         // 日常副本列表（给菜单多选框）：id|名称~id|名称…
