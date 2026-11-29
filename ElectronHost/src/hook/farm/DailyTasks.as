@@ -34,6 +34,7 @@
         private var _dtStartAt:int = 0;
         private var _dtData:Object = {};
         private var _dtAgentReply:Object = {};
+        private var _dtStandalone:String = "";
         private var _dtPassId:int = 0;          // 当前战斗副本（过关斩将/猎魂）
         private var _dtCombat:FarmFight;        // 战斗引用（复用 farm() 共享核心）
         private var _dtHookRewardInfo:Object = null;   // 5434 奖励回包钩子 {original, wrapper}
@@ -139,6 +140,7 @@
         {
             if (_dtOn) return;
             _dtOn = true;
+            _dtStandalone = "";
             _dtState = 1; _dtSub = 0; _dtData = {};
             _dtSince = getTimer(); _dtStartAt = _dtSince;
             _dtPassId = 0;
@@ -154,6 +156,41 @@
             hudUpdate();
         }
 
+        // 独立测试入口：只跑煮酒答题(状态3)或躲猫猫(状态7)，不启动整套日常/副本队列。
+        public function dtStartStandalone(kind:String):void
+        {
+            if (_dtOn)
+            {
+                if (_dtStandalone == kind) dtStop("用户停止独立测试：" + kind);
+                else logLine("[日常测试] 另一个日常任务正在运行，请先停止后再测试");
+                return;
+            }
+            if (_dailyOn) { dailyStop("切换到独立日常测试"); }
+            var gd:* = def("data.GameData");
+            if (!gd || !gd["me"] || int(gd["me"]["maxHP"]) <= 0)
+            { logLine("[日常测试] 请进入游戏后再启动"); return; }
+            _dailyAccount = int(gd["me"]["id"]);
+            _dtStandalone = kind;
+            _dtOn = true;
+            _dtState = kind == "quiz" ? 3 : 7;
+            _dtSub = 0;
+            _dtData = {};
+            _dtSince = getTimer();
+            _dtStartAt = _dtSince;
+            _dtPassId = 0;
+            try
+            {
+                _dtCombat = farm();
+                _dtCombat.reset();
+            }
+            catch (e:Error) { _dtCombat = null; }
+            dtHookReward();
+            dtHookKillOne();
+            _dtTimer = setInterval(dtTick, 200);
+            logLine("[日常测试] 单独启动 " + (kind == "quiz" ? "煮酒答题（15题）" : "躲猫猫"));
+            hudUpdate();
+        }
+
         // ===== 停止：F3 结束时调用（dailyStop 内兜底） =====
         private function dtStop(reason:String):void
         {
@@ -166,6 +203,7 @@
             dtUnhookReward();                          // 还原 5434 回包
             dtUnhookKillOne();                         // 还原 5430 回包
             _dtState = 0; _dtSub = 0;
+            _dtStandalone = "";
             logLine("[日常任务] " + reason);
             hudUpdate();
         }
@@ -174,7 +212,15 @@
         private function dtFinish():void
         {
             var done:Boolean = _dtState >= 9;
+            var standalone:String = _dtStandalone;
             dtStop(done ? "所有日常任务处理完毕" : "日常任务提前结束（状态" + _dtState + "）");
+            if (standalone != "")
+            {
+                _dtStandalone = "";
+                hudUpdate();
+                logLine("[日常测试] " + (standalone == "quiz" ? "煮酒答题" : "躲猫猫") + " 独立测试结束");
+                return;
+            }
             dailyTasksFinished(done ? "所有功能已完成" : "功能阶段已结束");
         }
 
@@ -196,6 +242,13 @@
         // ===== 进入下一活动 =====
         private function dtNext():void
         {
+            if ((_dtStandalone == "quiz" && _dtState == 3)
+                || (_dtStandalone == "catchcat" && _dtState == 7))
+            {
+                _dtState = 9;
+                dtFinish();
+                return;
+            }
             _dtState++;
             _dtSub = 0;
             _dtSince = getTimer();
@@ -216,7 +269,7 @@
                 var me:* = gd ? gd["me"] : null;
                 if (!me || int(me["id"]) != _dailyAccount) { dtFinish(); return; }
                 // 用户只勾选了部分日常任务：跳过未勾选的状态（9=收尾不跳过）。
-                if (enabledStates && _dtState >= 1 && _dtState <= 8 && !enabledStates[_dtState])
+                if (!_dtStandalone && enabledStates && _dtState >= 1 && _dtState <= 8 && !enabledStates[_dtState])
                 { dtNext(); return; }
                 switch (_dtState)
                 {

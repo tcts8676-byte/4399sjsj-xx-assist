@@ -163,6 +163,8 @@ package
             a.push("starrounds=" + (_starOn ? _tmRounds : 0));
             a.push("starmax=" + (_starOn ? _tmMaxRounds : 0));
             a.push("daily=" + (_dailyOn ? 1 : 0));
+            a.push("bonfiretest=" + ((_dtOn && _dtStandalone == "quiz") ? 1 : 0));
+            a.push("catchcattest=" + ((_dtOn && _dtStandalone == "catchcat") ? 1 : 0));
             // 基础页：当前所在副本 ID（RoomControl.stateData.roomType）
             var curPassId:int = 0;
             try
@@ -662,6 +664,14 @@ package
                     logLine("[菜单] 刷日常本（" + (_dailyOn ? "停止" : "启动") + "）");
                     if (!_dailyOn) stopOtherScripts("daily");
                     toggleDaily(); break;
+                case "bonfire_test":
+                    if (_dtOn && _dtStandalone == "quiz") dtStop("用户停止煮酒答题测试");
+                    else { stopOtherScripts("bonfire_test"); dtStartStandalone("quiz"); }
+                    break;
+                case "catchcat_test":
+                    if (_dtOn && _dtStandalone == "catchcat") dtStop("用户停止躲猫猫测试");
+                    else { stopOtherScripts("catchcat_test"); dtStartStandalone("catchcat"); }
+                    break;
                 case "star":
                     logLine("[菜单] 刷星魂石（" + (_starOn ? "停止" : "启动") + "）");
                     if (!_starOn) stopOtherScripts("star");
@@ -687,6 +697,7 @@ package
             if (next != "campaign" && _zcOn) zcStop("切换脚本");
             if (next != "tm" && _tmOn) tmStop("切换脚本");
             if (next != "daily" && _dailyOn) dailyStop("切换脚本");
+            if (_dtOn && !_dailyOn) dtStop("切换脚本");
             if (next != "capture" && _mythk && _mythk.capturing) _mythk.stopCapture("切换脚本");
             if (next != "pk" && _pk && _pk.running) _pk.stop("切换脚本");
         }

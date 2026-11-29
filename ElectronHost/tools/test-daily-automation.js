@@ -53,6 +53,14 @@ app.whenReady().then(async function () {
     }
     assert.ok(ready, 'wrapper menu did not load');
     await delay(6500);
+    const otherSheet = JSON.parse(await wc.executeJavaScript(
+      'JSON.stringify((function(){var t=[].map.call(document.querySelectorAll(".mtab"),function(e){return e.getAttribute("data-sheet")});' +
+      'document.querySelector(".mtab[data-sheet=\\"other\\"]").click();' +
+      'return {tabs:t,commands:[].map.call(document.querySelectorAll(".mpane[data-pane=\\"other\\"] .mbtn"),' +
+      'function(e){return e.getAttribute("data-cmd")})};})())'
+    ));
+    assert.deepStrictEqual(otherSheet.tabs, ['basic', 'farm', 'pk', 'other']);
+    assert.deepStrictEqual(otherSheet.commands, ['bonfire_test', 'catchcat_test']);
     await wc.executeJavaScript(
       'document.querySelector(".mtab[data-sheet=\\"farm\\"]").click();' +
       'document.querySelector(".msub[data-sub=\\"daily\\"]").click();' +

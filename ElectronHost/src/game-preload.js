@@ -65,6 +65,10 @@ const SHEETS = [
   {
     id: 'pk', label: 'PK',
     items: ['pk']
+  },
+  {
+    id: 'other', label: '其他',
+    items: ['bonfire_test', 'catchcat_test']
   }
 ];
 
@@ -73,7 +77,9 @@ const SHEETS = [
 const BTN = {
   daily:      { label: '刷日常',  state: 'daily' },
   campaign:   { label: '城池征战', state: 'campaign' },
-  pk:         { label: '校场PK',  state: 'pk' }
+  pk:         { label: '校场PK',  state: 'pk' },
+  bonfire_test: { label: '煮酒答题', onText: '停止煮酒答题', state: 'bonfiretest' },
+  catchcat_test: { label: '躲猫猫', onText: '停止躲猫猫', state: 'catchcattest' }
 };
 
 function btnHtml(cmd) {
@@ -380,6 +386,7 @@ function buildMenuBar() {
     + '<div id="msubs">' + subTabs + '</div><div id="msubpanes">' + subPanes + '</div>'
     + '</div>'
     + '<div class="mpane" data-pane="pk">' + SHEETS[2].items.map(btnHtml).join('') + '</div>'
+    + '<div class="mpane" data-pane="other">' + SHEETS[3].items.map(btnHtml).join('') + '</div>'
     + '</div>';
 
   buildDailyDrops();   // 「更多」浮层挂在 body 上（fixed 定位，避免被菜单条 overflow 裁掉）

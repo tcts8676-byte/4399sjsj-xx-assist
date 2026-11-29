@@ -16,6 +16,8 @@ const ALLOWED = [
   'lotus',      // 轮回莲台
   'daily',      // 日常副本
   'daily_config', // 一键日常（副本多选 + 功能勾选）
+  'bonfire_test', // 单独测试煮酒答题（完整15题）
+  'catchcat_test', // 单独测试躲猫猫
   'star',       // 星魂石
   'capture',    // 魂器捕捉
   'pk',         // 校场 PK
