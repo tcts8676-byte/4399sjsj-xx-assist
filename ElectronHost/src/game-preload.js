@@ -33,6 +33,8 @@ function evalJS(js) {
 const loc = String(location.href || '');
 const timers = [];
 let mainControllerConnected = false;
+const isMytGameFrame = /^(sjsj-client\.wanwan4399\.com|sjsj\.4399\.com)$/i
+  .test(String(location.hostname || ''));
 
 function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
 
@@ -769,7 +771,7 @@ if (loc.indexOf('data:') === 0) {
   };
 
   // Hook 侧的题目/提示请求由本机动态代理处理，API Key 不会进入游戏 frame。
-  window.mytDailyAgentRequest = function (kind, requestId, payloadText) {
+  if (isMytGameFrame) window.mytDailyAgentRequest = function (kind, requestId, payloadText) {
     let payload;
     try { payload = JSON.parse(String(payloadText || '{}')); }
     catch (_) { payload = {}; }
@@ -838,6 +840,7 @@ if (loc.indexOf('data:') === 0) {
 
   // 登录器状态由游戏 frame 通过资源代理同源查询；主控板不可达时菜单显示未连接。
   function probeMainController() {
+    if (!isMytGameFrame) return;
     fetch('/www_sjsj/myt/launcher/session', { method: 'GET', cache: 'no-store' })
       .then(function (response) { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); })
       .then(function (value) {
