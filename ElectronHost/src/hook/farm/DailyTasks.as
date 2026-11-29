@@ -272,6 +272,24 @@
                         + (value["answerIndex"] ? " option=" + int(value["answerIndex"]) : "")
                         + (value["error"] ? " error=" + String(value["error"]) : ""));
                 }
+                else if (kind == "quiz" && String(_dtData.quizLearnRequestId || "") == requestId)
+                {
+                    if (Boolean(value["ok"]))
+                    {
+                        _dtData.quizLearned = true;
+                        _dtDiagPhase = "答案已写入本地向量库";
+                        _dtDiagLast = "第" + _dtDiagQuestion + "题已保存，库内记录数=" + int(value["count"]);
+                    }
+                    else
+                    {
+                        _dtData.quizLearnSentAt = getTimer();
+                        _dtDiagPhase = "正确答案写库失败";
+                        _dtDiagLast = String(value["error"] || "写库失败，将重试");
+                    }
+                    logLine("[主控板] 煮酒答案写库 request=" + requestId + " ok=" + Boolean(value["ok"])
+                        + (value["count"] ? " count=" + int(value["count"]) : "")
+                        + (value["error"] ? " error=" + String(value["error"]) : ""));
+                }
                 else if (kind == "hide" && String(_dtData.hideRequestId || "") == requestId)
                 {
                     _dtData.hideAgentReply = value;
@@ -283,6 +301,24 @@
                         : String(value["error"] || "未知错误");
                     logLine("[主控板] 躲猫猫请求返回 request=" + requestId + " ok=" + Boolean(value["ok"])
                         + " source=" + String(value["source"] || "-")
+                        + (value["error"] ? " error=" + String(value["error"]) : ""));
+                }
+                else if (kind == "hide" && String(_dtData.hideLearnRequestId || "") == requestId)
+                {
+                    if (Boolean(value["ok"]))
+                    {
+                        _dtData.hideLearned = true;
+                        _dtDiagPhase = "躲猫猫答案已写入本地向量库";
+                        _dtDiagLast = "库内记录数=" + int(value["count"]);
+                    }
+                    else
+                    {
+                        _dtData.hideLearnSentAt = getTimer();
+                        _dtDiagPhase = "躲猫猫写库失败";
+                        _dtDiagLast = String(value["error"] || "写库失败，将重试");
+                    }
+                    logLine("[主控板] 躲猫猫答案写库 request=" + requestId + " ok=" + Boolean(value["ok"])
+                        + (value["count"] ? " count=" + int(value["count"]) : "")
                         + (value["error"] ? " error=" + String(value["error"]) : ""));
                 }
             }
@@ -449,33 +485,38 @@
 
         private function dtLearnBonfireAnswer(bf:*):void
         {
-            if (_dtData.quizLearned || !_dtData.quizSent || int(_dtData.quizQuestionId) <= 0) return;
-            if (int(bf["questionId"]) != int(_dtData.quizQuestionId)) return;
-            var answerIndex:int = int(bf["answerIndex"]);
-            if (answerIndex < 1 || answerIndex > 4) return;
-            var choices:Array = _dtData.quizChoices as Array;
-            if (!choices || choices.length < answerIndex) return;
-            var record:Object = {
-                action: "learn",
-                kind: "quiz",
-                questionId: int(_dtData.quizQuestionId),
-                question: String(_dtData.quizQuestion || ""),
-                choices: choices,
-                answerIndex: answerIndex,
-                answerText: String(choices[answerIndex - 1]),
-                source: "server"
-            };
-            var reqId:String = "quiz-learn-" + _dtData.quizRequestId;
-            dtRequestMainAgent("quiz", reqId, record);
-            _dtData.quizLearned = true;
-            _dtData.quizCorrectAt = getTimer();
-            var selectedIndex:int = int(bf["selectAnswerIndex"]);
-            if (selectedIndex == answerIndex) _dtDiagCorrect++;
-            _dtDiagPhase = "服务器已判题";
-            _dtDiagLast = "第" + _dtDiagQuestion + "题正确答案 " + answerIndex
-                + "，所选" + selectedIndex + (selectedIndex == answerIndex ? "（正确）" : "（错误）");
-            logLine("[煮酒答题] 服务端正确答案已回传主控板并写入本地题库，题目=" + _dtData.quizQuestionId
-                + " 答案=" + answerIndex);
+            if (!_dtData.quizSent || int(_dtData.quizQuestionId) <= 0) return;
+            if (!_dtData.quizLearnRecord)
+            {
+                if (int(bf["questionId"]) != int(_dtData.quizQuestionId)) return;
+                var answerIndex:int = int(bf["answerIndex"]);
+                if (answerIndex < 1 || answerIndex > 4) return;
+                var choices:Array = _dtData.quizChoices as Array;
+                if (!choices || choices.length < answerIndex) return;
+                var selectedIndex:int = int(bf["selectAnswerIndex"]);
+                _dtData.quizLearnRecord = {
+                    action: "learn",
+                    kind: "quiz",
+                    questionId: int(_dtData.quizQuestionId),
+                    question: String(_dtData.quizQuestion || ""),
+                    choices: choices,
+                    answerIndex: answerIndex,
+                    answerText: String(choices[answerIndex - 1]),
+                    source: "server"
+                };
+                if (_dtData.quizCorrectAt <= 0) _dtData.quizCorrectAt = getTimer();
+                if (selectedIndex == answerIndex) _dtDiagCorrect++;
+                _dtDiagPhase = "服务器已判题，等待本地写入";
+                _dtDiagLast = "第" + _dtDiagQuestion + "题正确答案 " + answerIndex
+                    + "，所选" + selectedIndex + (selectedIndex == answerIndex ? "（正确）" : "（错误）");
+            }
+            if (_dtData.quizLearned || getTimer() - int(_dtData.quizLearnSentAt || 0) < 2500) return;
+            _dtData.quizLearnRequestId = "quiz-learn-" + _dtData.quizRequestId;
+            _dtData.quizLearnSentAt = getTimer();
+            dtRequestMainAgent("quiz", String(_dtData.quizLearnRequestId), _dtData.quizLearnRecord);
+            _dtDiagPhase = "答案写入本地向量库中";
+            logLine("[煮酒答题] 正确答案已交给主控板写入本地题库，题目=" + _dtData.quizQuestionId
+                + " 答案=" + int(_dtData.quizLearnRecord.answerIndex));
         }
 
         // ===== 3. 参与【煮酒答题】 =====
@@ -508,6 +549,9 @@
                 _dtData.quizAgentReply = null;
                 _dtData.quizSent = false;
                 _dtData.quizLearned = false;
+                _dtData.quizLearnRecord = null;
+                _dtData.quizLearnRequestId = "";
+                _dtData.quizLearnSentAt = 0;
                 _dtData.quizNextRequestedId = 0;
                 _dtSub = 1; _dtSince = now;
             }
@@ -516,6 +560,12 @@
                 dtLearnBonfireAnswer(bf);
                 if (status == 3)
                 {
+                    if (_dtData.quizLearnRecord && !_dtData.quizLearned)
+                    {
+                        dtLearnBonfireAnswer(bf);
+                        _dtDiagPhase = "等待最后一题写入本地向量库";
+                        return;
+                    }
                     _dtDiagQuestion = 15;
                     _dtDiagPhase = "15题全部完成";
                     _dtDiagLast = "服务端 answerStatus=3";
@@ -524,6 +574,7 @@
                     return;
                 }
                 if (status == 2 && _dtData.quizSent
+                    && _dtData.quizLearned
                     && now - int(_dtData.quizSentAt) >= 3000
                     && int(_dtData.quizNextRequestedId) != int(_dtData.quizQuestionId))
                 {
@@ -548,6 +599,12 @@
                     {
                         // 上一题确认后，按答题器规则留满 3 秒再切到下一题。
                         if (int(_dtData.quizCorrectAt) > 0 && now - int(_dtData.quizCorrectAt) < 3000) return;
+                        if (_dtData.quizLearnRecord && !_dtData.quizLearned)
+                        {
+                            dtLearnBonfireAnswer(bf);
+                            _dtDiagPhase = "等待正确答案写入本地库";
+                            return;
+                        }
                         _dtDiagQuestion = int(bf["questionIndex"]);
                         _dtDiagPhase = "本地题库检索";
                         _dtDiagLast = "收到第" + _dtDiagQuestion + "/15题 id=" + qid;
@@ -575,6 +632,9 @@
                             _dtData.quizAgentReply = null;
                             _dtData.quizSent = false;
                             _dtData.quizLearned = false;
+                            _dtData.quizLearnRecord = null;
+                            _dtData.quizLearnRequestId = "";
+                            _dtData.quizLearnSentAt = 0;
                             _dtData.quizNextRequestedId = 0;
                             _dtSince = now;
                             try { bf["answerIndex"] = 0; } catch (resetAnswer:Error) { }
@@ -1171,7 +1231,13 @@
             var cc:* = dtSafeInstance("control.catchCat.CatchCatModule");
             if (!cc) { logLine("[日常任务] 躲猫猫：模块不可用，跳过"); dtNext(); return; }
             dtLearnCatchCat();
-            if (dtTaskDone(["躲猫猫"])) { logLine("[日常任务] 躲猫猫：已达成，跳过"); dtNext(); return; }
+            if (dtTaskDone(["躲猫猫"]))
+            {
+                if (dtHideLearnPending(now)) return;
+                logLine("[日常任务] 躲猫猫：已达成，跳过");
+                dtNext();
+                return;
+            }
             if (_dtSub == 0)
             {
                 var today:* = dtTodayCatchData(cc);
@@ -1224,7 +1290,14 @@
                 // state: 1=可接 2=进行中 3=可领 4=已领 0/5=非今日/过期
                 _dtData.state = int(_dtData.today["state"]);
                 var st:int = int(_dtData.state);
-                if (st == 4) { dtLearnCatchCat(); logLine("[日常任务] 躲猫猫：已领取，完成"); dtNext(); return; }
+                if (st == 4)
+                {
+                    dtLearnCatchCat();
+                    if (dtHideLearnPending(now)) return;
+                    logLine("[日常任务] 躲猫猫：已领取，完成");
+                    dtNext();
+                    return;
+                }
                 if (st == 1)
                 {
                     try { def("net.protocol.catchCat.Send")["sendAcceptHide"](int(_dtData.hideId)); }
@@ -1370,13 +1443,17 @@
             else if (_dtSub == 4)
             {
                 if (int(_dtData.today["state"]) == 4 || now - _dtSince > 5000)
-                { dtLearnCatchCat(); dtNext(); }
+                {
+                    dtLearnCatchCat();
+                    if (dtHideLearnPending(now)) return;
+                    dtNext();
+                }
             }
         }
 
         private function dtLearnCatchCat():void
         {
-            if (_dtData.hideLearned || int(_dtData.hideId) <= 0) return;
+            if (_dtData.hideLearned || _dtData.hideLearnFailed || int(_dtData.hideId) <= 0) return;
             var clue:String = "";
             try
             {
@@ -1385,21 +1462,42 @@
             }
             catch (e:Error) { return; }
             if (!clue) return;
-            var answerText:String = "type=" + int(_dtData.type) + ";info=" + int(_dtData.info);
-            dtRequestMainAgent("hide", "hide-learn-" + int(_dtData.hideId), {
-                action: "learn",
-                record: {
-                    kind: "hide",
-                    clue: clue,
-                    type: int(_dtData.type),
-                    info: int(_dtData.info),
-                    answerText: answerText,
-                    suggestion: String(_dtData.hideSuggestion || ""),
-                    source: "server"
-                }
-            });
-            _dtData.hideLearned = true;
-            logLine("[日常任务] 躲猫猫：已完成提示词/服务端答案回传主控板，保存到本地向量库");
+            if (!_dtData.hideLearnRecord)
+            {
+                _dtData.hideLearnRecord = {
+                    action: "learn",
+                    record: {
+                        kind: "hide",
+                        clue: clue,
+                        type: int(_dtData.type),
+                        info: int(_dtData.info),
+                        answerText: "type=" + int(_dtData.type) + ";info=" + int(_dtData.info),
+                        suggestion: String(_dtData.hideSuggestion || ""),
+                        source: "server"
+                    }
+                };
+                _dtData.hideLearnRequestId = "hide-learn-" + int(_dtData.hideId);
+                _dtData.hideCompletedAt = getTimer();
+                _dtData.hideLearnSentAt = 0;
+                _dtData.hideLearnFailed = false;
+            }
+            if (getTimer() - int(_dtData.hideLearnSentAt || 0) < 2500) return;
+            _dtData.hideLearnSentAt = getTimer();
+            dtRequestMainAgent("hide", String(_dtData.hideLearnRequestId), _dtData.hideLearnRecord);
+            _dtDiagPhase = "躲猫猫答案写入本地向量库中";
+        }
+
+        private function dtHideLearnPending(now:int):Boolean
+        {
+            if (!_dtData.hideLearnRecord || _dtData.hideLearned || _dtData.hideLearnFailed) return false;
+            dtLearnCatchCat();
+            if (_dtData.hideLearned) return false;
+            if (now - int(_dtData.hideCompletedAt) < 10000) return true;
+            _dtDiagPhase = "躲猫猫答案写库回执超时";
+            _dtDiagLast = "已重试，仍未收到主控板确认";
+            logLine("[日常任务] 躲猫猫：写库回执超时，保留已知答案并继续任务");
+            _dtData.hideLearnFailed = true;
+            return false;
         }
 
         private function dtTodayCatchData(cc:*):*

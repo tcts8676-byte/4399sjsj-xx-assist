@@ -747,7 +747,9 @@ if (loc.indexOf('data:') === 0) {
   ipcRenderer.on('game-menu-agent-status', function (e, value) {
     const kind = value && value.kind === 'quiz' ? '煮酒' : '躲猫猫';
     if (value && value.action === 'learn') {
-      lastMainAgentStatus = value.ok ? kind + '答案已入库' : kind + '入库失败';
+      lastMainAgentStatus = value.ok
+        ? kind + '答案已入库(' + (Number(value.recordCount) || 0) + '条)'
+        : kind + '入库失败';
     } else if (value && value.ok) {
       const source = value.source === 'local' ? '本地命中' : 'AI已返回';
       const answer = Number(value.answerIndex) > 0 ? '，选项' + value.answerIndex : '';
@@ -855,9 +857,9 @@ if (loc.indexOf('data:') === 0) {
         ok: !!(result && result.ok),
         source: String(result && result.source || ''),
         answerIndex: Number(result && result.answerIndex) || 0,
+        recordCount: Number(result && result.count) || 0,
         error: String(result && result.error || '').slice(0, 100)
       });
-      if (action === 'learn') return;
       callSwf('mytDailyAgentResult', [String(kind), String(requestId), JSON.stringify(result)]);
     });
   };

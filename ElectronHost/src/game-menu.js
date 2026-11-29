@@ -121,6 +121,7 @@ function register(ipcMain, findByWcId) {
       ok: !!(value && value.ok),
       source: String(value && value.source || '').slice(0, 20),
       answerIndex: Number(value && value.answerIndex) || 0,
+      recordCount: Number(value && value.recordCount) || 0,
       error: String(value && value.error || '').slice(0, 100)
     };
     try { gw.win.webContents.send('game-menu-agent-status', status); } catch (err) { /* ignore */ }
