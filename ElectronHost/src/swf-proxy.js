@@ -17,6 +17,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const pkAI = require('./pk-ai-bridge');
+const gameSession = require('./game-session-bridge');
 
 const TIMEOUT_MS = 10000;
 // 2026-11-29 卡顿优化：失败上报不再反复重试占用并发闸门。
@@ -32,6 +33,10 @@ const HOP_HEADERS = new Set([
 let server = null;
 let port = 0;
 let logFn = function () {};
+let sessionSettingsProvider = function () {
+  return { agents: { pk: false, quiz: false, dungeon: false }, answerer: { aiAssist: false } };
+};
+let sessionModelProvider = function () { return null; };
 
 const stats = { pass: 0, err: 0, htmlRewrite: 0, hookHit: 0, hookMiss: 0, swfHit: 0, swfMerged: 0, swfMiss: 0 };
 
@@ -588,6 +593,15 @@ function handleRequest(req, res) {
     return;
   }
 
+  if (u.pathname.indexOf(gameSession.PREFIX + '/') === 0) {
+    gameSession.handle(req, res, u.pathname, {
+      port: port,
+      getSettings: sessionSettingsProvider,
+      getModel: sessionModelProvider
+    });
+    return;
+  }
+
   if (GAME_HTML_RE.test(u.pathname)) {
     handleGameHtml(req, res, target);
     return;
@@ -674,6 +688,10 @@ module.exports = {
   start: start,
   stop: stop,
   getPort: function () { return port; },
+  setSessionProviders: function (settingsProvider, modelProvider) {
+    sessionSettingsProvider = typeof settingsProvider === 'function' ? settingsProvider : sessionSettingsProvider;
+    sessionModelProvider = typeof modelProvider === 'function' ? modelProvider : sessionModelProvider;
+  },
   getStats: function () { return Object.assign({}, stats); },
   _internals: {
     rewriteGameHtml: rewriteGameHtml,

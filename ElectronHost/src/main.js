@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, safeStorage } = require('electron');
 const path = require('path');
 const os = require('os');
 const flash = require('./flash');
@@ -12,6 +12,7 @@ const resourceManager = require('./resource-manager');
 const swfProxy = require('./swf-proxy');
 const localLearning = require('./local-learning');
 const trayModule = require('./tray');
+const settingsStoreModule = require('./settings-store');
 
 // Smoke modes: env var (mac legacy) or CLI flag (`electron . --smoke`), so the
 // same commands work in cmd/PowerShell without cross-env.
@@ -66,6 +67,14 @@ let loginWin = null;
 let loginHiddenToTray = false;
 let tray = null;
 const trayBusyUsers = new Set();
+let settingsStore = null;
+
+function getSettingsStore() {
+  if (!settingsStore) {
+    settingsStore = settingsStoreModule.createSettingsStore(app.getPath('userData'), safeStorage);
+  }
+  return settingsStore;
+}
 
 function delay(ms) {
   return new Promise(function (resolve) { setTimeout(resolve, ms); });
@@ -456,6 +465,32 @@ ipcMain.handle('windows:count', function () {
   return manager.windows.length;
 });
 
+ipcMain.handle('settings:get', function () {
+  return getSettingsStore().getPublic();
+});
+
+ipcMain.handle('settings:save', function (e, value) {
+  return getSettingsStore().save(value);
+});
+
+ipcMain.handle('settings:runtime', function () {
+  return {
+    port: swfProxy.getPort(),
+    host: '127.0.0.1',
+    localOnly: true,
+    gameWindows: manager.windows.length,
+    route: '/www_sjsj/myt/launcher/session'
+  };
+});
+
+ipcMain.handle('settings:pick-vector-dir', async function () {
+  const result = await dialog.showOpenDialog(loginWin && !loginWin.isDestroyed() ? loginWin : undefined, {
+    title: '选择答题向量库目录',
+    properties: ['openDirectory', 'createDirectory']
+  });
+  return result.canceled || !result.filePaths || !result.filePaths[0] ? '' : result.filePaths[0];
+});
+
 ipcMain.handle('flash:status', function () {
   return { path: flashPath, candidates: flash.candidates() };
 });
@@ -643,6 +678,12 @@ async function runDebug() {
 // --- Lifecycle --------------------------------------------------------------
 
 app.whenReady().then(async function () {
+  settingsStore = settingsStoreModule.createSettingsStore(app.getPath('userData'), safeStorage);
+  swfProxy.setSessionProviders(
+    function () { return settingsStore.getPublic(); },
+    function () { return settingsStore.getRuntimeModel(); }
+  );
+
   // 本地 SWF 仓库 + 严格本地代理：必须在任何游戏窗口 setProxy 之前就绪。
   try {
     await resourceManager.init({

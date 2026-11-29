@@ -19,6 +19,10 @@ contextBridge.exposeInMainWorld('api', {
     return ipcRenderer.invoke('login:captcha-refresh', username || null);
   },
   windowCount: function () { return ipcRenderer.invoke('windows:count'); },
+  getSettings: function () { return ipcRenderer.invoke('settings:get'); },
+  saveSettings: function (value) { return ipcRenderer.invoke('settings:save', value); },
+  settingsRuntime: function () { return ipcRenderer.invoke('settings:runtime'); },
+  pickVectorDir: function () { return ipcRenderer.invoke('settings:pick-vector-dir'); },
   flashStatus: function () { return ipcRenderer.invoke('flash:status'); },
   resStatus: function () { return ipcRenderer.invoke('res:status'); },
   resUpdate: function () { return ipcRenderer.invoke('res:update'); },

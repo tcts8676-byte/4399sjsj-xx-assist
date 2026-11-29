@@ -331,102 +331,7 @@
     $('confirmModal').classList.add('hidden');
   }
 
-  // --- 本地 SWF 资源更新（右上角 top 菜单） ----------------------------------
-
-  const resBtn = $('resUpdateBtn');
-  const resEl = $('resStatus');
-  let resUpdating = false;
-
-  function setResStatus(text, cls) {
-    resEl.textContent = text || '';
-    resEl.className = 'res-status' + (cls ? ' ' + cls : '');
-  }
-
-  function pad2(n) { return String(n).length < 2 ? '0' + n : String(n); }
-
-  function fmtTime(ts) {
-    if (!ts) return '';
-    const d = new Date(ts);
-    return (d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
-  }
-
-  function renderResStatus(st) {
-    if (!st || !st.ready) {
-      setResStatus('资源状态不可用', 'err');
-      return;
-    }
-    if (!st.proxyEnabled) {
-      setResStatus('资源代理未启动', 'warn');
-      return;
-    }
-    const ver = st.resVersion ? ' · 版本 ' + st.resVersion : '';
-    const base = '资源清单 ' + st.total + ' 项' + ver;
-    if (st.total && st.stored === 0) {
-      // 动态缓冲已移除：游戏直连官方源站，本地 SWF 仅作手动预下载（可选，非必需）
-      setResStatus(base + ' · 游戏直连官方源站，无需本地 SWF（可点右上角预下载）', 'ok');
-    } else if (st.missing > 0) {
-      const extra = st.observedMissing ? '，其中 ' + st.observedMissing + ' 个为游戏运行时新发现' : '';
-      setResStatus(base + ' · 未下载 ' + st.missing + extra + '（可选，点右上角补全）', 'ok');
-    } else {
-      const last = st.lastRefresh && st.lastRefresh.ok
-        ? ' · 上次更新 ' + fmtTime(st.lastRefresh.at)
-        : '';
-      setResStatus(base + last, 'ok');
-    }
-  }
-
-  async function refreshResStatus() {
-    if (resUpdating) return;
-    try {
-      renderResStatus(await api.resStatus());
-    } catch (e) {
-      setResStatus('本地资源状态读取失败: ' + (e && e.message ? e.message : e), 'err');
-    }
-  }
-
-  async function updateResources() {
-    if (resUpdating) return;
-    resUpdating = true;
-    resBtn.disabled = true;
-    setResStatus('正在更新资源文件...', 'busy');
-    let summary = null;
-    try {
-      summary = await api.resUpdate();
-      if (summary && summary.ok) {
-        let text = '更新完成：下载 ' + summary.downloaded
-          + ' · 已存在 ' + summary.upToDate
-          + ' · 缺失 ' + summary.missing;
-        if (summary.failed) text += ' · 失败 ' + summary.failed;
-        if (summary.resVersion) text += ' · 版本 ' + summary.resVersion;
-        setResStatus(text, summary.missing || summary.failed ? 'warn' : 'ok');
-      } else {
-        setResStatus('更新失败：' + ((summary && summary.error) || '未知错误'), 'err');
-      }
-    } catch (e) {
-      setResStatus('更新异常：' + (e && e.message ? e.message : e), 'err');
-    } finally {
-      resUpdating = false;
-      resBtn.disabled = false;
-      // 摘要停留几秒后回到常规状态行（顺带校正缺失/版本统计）
-      setTimeout(refreshResStatus, 6000);
-    }
-  }
-
-  resBtn.addEventListener('click', updateResources);
   $('trayBtn').addEventListener('click', function () { api.minimizeToTray(); });
-
-  api.onResProgress(function (p) {
-    if (!p || resUpdating) return; // 手动更新由自身流程负责显示
-    if (p.phase === 'gamehtml') {
-      setResStatus('正在获取游戏资源版本 (game.html)...', 'busy');
-    } else if (p.phase === 'download') {
-      setResStatus('正在校验/下载资源 ' + p.done + '/' + p.total
-        + (p.current ? ' · ' + p.current : ''), 'busy');
-    } else if (p.phase === 'found' || p.phase === 'done') {
-      // 周四自动刷新结束 / 运行时发现缺失 → 刷一次状态行
-      refreshResStatus();
-    }
-  });
 
   // --- wiring ----------------------------------------------------------------
 
@@ -508,6 +413,5 @@
     if (!st.path) {
       setMessage('未检测到 Flash 插件：请将 pepflashplayer.dll + manifest.json 放入 resources/flash/ 后重启', 'warn');
     }
-    await refreshResStatus();
   })();
 })();
