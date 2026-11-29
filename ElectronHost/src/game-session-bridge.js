@@ -31,6 +31,12 @@ function reply(res, status, value) {
   res.end(body);
 }
 
+function agentLog(options, event, fields) {
+  try {
+    if (options && typeof options.log === 'function') options.log(event, fields || {});
+  } catch (_) { /* diagnostic logging must never affect game flow */ }
+}
+
 function modelEndpoint(baseUrl) {
   const value = String(baseUrl || '').replace(/\/+$/, '');
   const full = /\/chat\/completions$/i.test(value) ? value : value + '/chat/completions';
@@ -40,11 +46,24 @@ function modelEndpoint(baseUrl) {
   return u;
 }
 
-function callModel(model, messages) {
+function callModel(model, messages, options, trace) {
   return new Promise(function (resolve) {
+    const startedAt = Date.now();
+    agentLog(options, 'model.start', {
+      requestId: trace && trace.requestId || '',
+      kind: trace && trace.kind || '',
+      provider: model && model.provider || '',
+      model: model && model.model || '',
+      messageCount: messages.length,
+      promptChars: messages.reduce(function (sum, item) { return sum + String(item.content || '').length; }, 0)
+    });
     let endpoint;
     try { endpoint = modelEndpoint(model.baseUrl); }
-    catch (error) { resolve({ status: 400, body: { error: error.message } }); return; }
+    catch (error) {
+      agentLog(options, 'model.endpoint-error', { requestId: trace && trace.requestId || '', error: error.message });
+      resolve({ status: 400, body: { error: error.message } });
+      return;
+    }
 
     const body = Buffer.from(JSON.stringify({
       model: model.model,
@@ -67,6 +86,7 @@ function callModel(model, messages) {
         size += chunk.length;
         if (size > RESPONSE_LIMIT) {
           request.destroy();
+          agentLog(options, 'model.response-too-large', { requestId: trace && trace.requestId || '' });
           resolve({ status: 502, body: { error: '模型响应过大' } });
         } else chunks.push(chunk);
       });
@@ -74,25 +94,59 @@ function callModel(model, messages) {
         if (size > RESPONSE_LIMIT) return;
         let data;
         try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-        catch (_) { resolve({ status: 502, body: { error: '模型返回了无效 JSON' } }); return; }
+        catch (_) {
+          agentLog(options, 'model.invalid-json', {
+            requestId: trace && trace.requestId || '',
+            httpStatus: response.statusCode,
+            elapsedMs: Date.now() - startedAt
+          });
+          resolve({ status: 502, body: { error: '模型返回了无效 JSON' } });
+          return;
+        }
         if (response.statusCode < 200 || response.statusCode >= 300) {
+          agentLog(options, 'model.http-error', {
+            requestId: trace && trace.requestId || '',
+            httpStatus: response.statusCode,
+            elapsedMs: Date.now() - startedAt
+          });
           resolve({ status: 502, body: { error: '模型服务返回 HTTP ' + response.statusCode } });
           return;
         }
         const answer = data && data.choices && data.choices[0]
           && data.choices[0].message && data.choices[0].message.content;
         if (typeof answer !== 'string') {
+          agentLog(options, 'model.no-answer', {
+            requestId: trace && trace.requestId || '',
+            httpStatus: response.statusCode,
+            elapsedMs: Date.now() - startedAt
+          });
           resolve({ status: 502, body: { error: '模型响应中没有答案内容' } });
           return;
         }
+        agentLog(options, 'model.complete', {
+          requestId: trace && trace.requestId || '',
+          httpStatus: response.statusCode,
+          elapsedMs: Date.now() - startedAt,
+          answerChars: answer.length,
+          usage: data.usage || null
+        });
         resolve({ status: 200, body: { answer: answer.slice(0, 12000), usage: data.usage || null } });
       });
       response.on('error', function () {
+        agentLog(options, 'model.response-error', {
+          requestId: trace && trace.requestId || '',
+          elapsedMs: Date.now() - startedAt
+        });
         resolve({ status: 502, body: { error: '读取模型响应失败' } });
       });
     });
     request.setTimeout(25000, function () { request.destroy(new Error('timeout')); });
     request.on('error', function (error) {
+      agentLog(options, 'model.connection-error', {
+        requestId: trace && trace.requestId || '',
+        elapsedMs: Date.now() - startedAt,
+        error: String(error && (error.code || error.message) || 'network error').slice(0, 120)
+      });
       resolve({ status: 502, body: { error: '模型连接失败：' + (error.message || '网络错误') } });
     });
     request.end(body);
@@ -151,8 +205,9 @@ function parseModelJson(answer) {
   try { return JSON.parse(text.slice(start, end + 1)); } catch (_) { return null; }
 }
 
-function resolveKnowledge(input, settings, modelProvider) {
+function resolveKnowledge(input, settings, modelProvider, options) {
   const kind = String(input && input.kind || '');
+  const requestId = String(input && input.requestId || '').slice(0, 100);
   if (kind !== 'quiz' && kind !== 'hide') {
     return Promise.resolve({ status: 400, body: { ok: false, error: 'kind must be quiz or hide' } });
   }
@@ -164,22 +219,47 @@ function resolveKnowledge(input, settings, modelProvider) {
     : String(input.clue || input.hint || '');
   if (!query.trim()) return Promise.resolve({ status: 400, body: { ok: false, error: 'question/clue required' } });
 
+  agentLog(options, 'knowledge.resolve.start', {
+    requestId: requestId,
+    kind: kind,
+    questionId: Number(input.questionId) || 0,
+    hideId: Number(input.hideId) || 0,
+    type: Number(input.type) || 0,
+    queryChars: query.length,
+    choices: choices.length
+  });
+
   let store;
   try { store = getKnowledgeStore(settings); }
-  catch (error) { return Promise.resolve({ status: 500, body: { ok: false, error: error.message } }); }
+  catch (error) {
+    agentLog(options, 'knowledge.store-error', {
+      requestId: requestId, kind: kind, error: String(error.message || error).slice(0, 120)
+    });
+    return Promise.resolve({ status: 500, body: { ok: false, error: error.message } });
+  }
   const local = store.search(kind, query);
   if (local) {
+    agentLog(options, 'knowledge.local-hit', {
+      requestId: requestId, kind: kind, score: local.score,
+      answerIndex: Number(local.answerIndex) || 0, recordCount: store.status().count
+    });
     return Promise.resolve({ status: 200, body: Object.assign({ ok: true, source: 'local' }, local) });
   }
+  agentLog(options, 'knowledge.local-miss', {
+    requestId: requestId, kind: kind, recordCount: store.status().count
+  });
   if (kind === 'quiz' && !(settings.answerer && settings.answerer.aiAssist)) {
+    agentLog(options, 'knowledge.ai-disabled', { requestId: requestId, kind: kind });
     return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: 'AI 辅助答题已关闭' } });
   }
   // Resolve credentials only after local search misses and an AI call is needed.
   const model = typeof modelProvider === 'function' ? modelProvider() : modelProvider;
   if (!model || !model.model || !model.baseUrl) {
+    agentLog(options, 'knowledge.no-model', { requestId: requestId, kind: kind });
     return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: '尚未配置启用模型' } });
   }
   if (activeModelCalls >= MAX_ACTIVE_MODEL_CALLS) {
+    agentLog(options, 'knowledge.model-busy', { requestId: requestId, kind: kind });
     return Promise.resolve({ status: 429, body: { ok: false, source: 'ai', error: 'AI 请求繁忙，请稍后重试' } });
   }
 
@@ -203,17 +283,30 @@ function resolveKnowledge(input, settings, modelProvider) {
   return callModel(model, [
     { role: 'system', content: system },
     { role: 'user', content: prompt }
-  ]).then(function (result) {
+  ], options, { requestId: requestId, kind: kind }).then(function (result) {
     if (result.status !== 200) {
+      agentLog(options, 'knowledge.ai-error', {
+        requestId: requestId, kind: kind, error: String(result.body.error || 'AI error').slice(0, 120)
+      });
       return { status: 200, body: { ok: false, source: 'ai', error: result.body.error || 'AI 暂不可用' } };
     }
     const parsed = parseModelJson(result.body.answer);
-    if (!parsed) return { status: 200, body: { ok: false, source: 'ai', error: 'AI 返回格式无法识别' } };
+    if (!parsed) {
+      agentLog(options, 'knowledge.ai-unparseable', { requestId: requestId, kind: kind });
+      return { status: 200, body: { ok: false, source: 'ai', error: 'AI 返回格式无法识别' } };
+    }
     if (kind === 'quiz') {
       const answerIndex = Number(parsed.answerIndex);
       if (!Number.isInteger(answerIndex) || answerIndex < 1 || answerIndex > choices.length) {
+        agentLog(options, 'knowledge.ai-invalid-choice', {
+          requestId: requestId, kind: kind, answerIndex: answerIndex, choiceCount: choices.length
+        });
         return { status: 200, body: { ok: false, source: 'ai', error: 'AI 未给出有效选项' } };
       }
+      agentLog(options, 'knowledge.ai-answer', {
+        requestId: requestId, kind: kind, answerIndex: answerIndex,
+        confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0))
+      });
       return {
         status: 200,
         body: {
@@ -227,7 +320,14 @@ function resolveKnowledge(input, settings, modelProvider) {
       };
     }
     const answerText = String(parsed.answerText || '').trim().slice(0, 1000);
-    if (!answerText) return { status: 200, body: { ok: false, source: 'ai', error: 'AI 未能推断躲猫猫答案' } };
+    if (!answerText) {
+      agentLog(options, 'knowledge.ai-empty-hide-answer', { requestId: requestId, kind: kind });
+      return { status: 200, body: { ok: false, source: 'ai', error: 'AI 未能推断躲猫猫答案' } };
+    }
+    agentLog(options, 'knowledge.ai-hide-answer', {
+      requestId: requestId, kind: kind,
+      confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0))
+    });
     return {
       status: 200,
       body: {
@@ -250,18 +350,33 @@ function resolveKnowledge(input, settings, modelProvider) {
 function dispatchKnowledge(input, options) {
   input = input && typeof input === 'object' ? input : {};
   const settings = options.getSettings();
+  const requestId = String(input.requestId || '').slice(0, 100);
+  const kind = String(input.kind || (input.record && input.record.kind) || '');
   if (String(input.action || '') === 'learn') {
+    agentLog(options, 'knowledge.learn.start', {
+      requestId: requestId, kind: kind,
+      questionId: Number(input.questionId || input.record && input.record.questionId) || 0,
+      hideId: Number(input.hideId || input.record && input.record.hideId) || 0
+    });
     try {
       const store = getKnowledgeStore(settings);
       const record = input.record && typeof input.record === 'object' ? input.record : input;
-      return Promise.resolve(Object.assign({ ok: true }, store.learn(record)));
+      const saved = store.learn(record);
+      agentLog(options, 'knowledge.learn.saved', {
+        requestId: requestId, kind: saved.kind, recordCount: saved.count
+      });
+      return Promise.resolve(Object.assign({ ok: true }, saved));
     } catch (error) {
+      agentLog(options, 'knowledge.learn.error', {
+        requestId: requestId, kind: kind, error: String(error.message || error).slice(0, 120)
+      });
       return Promise.resolve({ ok: false, error: error.message || 'knowledge record rejected' });
     }
   }
-  return resolveKnowledge(input, settings, options.getModel).then(function (result) {
+  return resolveKnowledge(input, settings, options.getModel, options).then(function (result) {
     return result.body;
   }).catch(function () {
+    agentLog(options, 'knowledge.resolve.exception', { requestId: requestId, kind: kind });
     return { ok: false, error: '知识检索服务失败' };
   });
 }
@@ -285,9 +400,11 @@ function handle(req, res, pathname, options) {
     return true;
   }
   if (!gameOriginAllowed(req)) {
+    agentLog(options, 'http.reject-origin', { path: pathname, method: req.method });
     reply(res, 403, { error: 'game origin required' });
     return true;
   }
+  agentLog(options, 'http.received', { path: pathname, method: req.method });
   readBody(req, res, function (input) {
     if (pathname === KNOWLEDGE_LEARN_ROUTE) {
       input.action = 'learn';

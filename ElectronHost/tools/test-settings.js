@@ -24,6 +24,7 @@ async function run() {
   let modelServer = null;
   let proxyStarted = false;
   let modelCalls = 0;
+  const agentEvents = [];
 
   try {
     const defaultPath = path.join(root, 'program', 'data', 'vector-db');
@@ -176,7 +177,8 @@ async function run() {
       sessionBridge.handle(req, res, route, {
         port: 43821,
         getSettings: modelStore.getPublic,
-        getModel: modelStore.getRuntimeModel
+        getModel: modelStore.getRuntimeModel,
+        log: function (event, fields) { agentEvents.push({ event: event, fields: fields }); }
       });
       req.emit('data', Buffer.from(JSON.stringify(payload)));
       req.emit('end');
@@ -231,6 +233,13 @@ async function run() {
     });
     assert.strictEqual(aiHide.body.source, 'ai');
     assert.ok(aiHide.body.answerText.indexOf('桃源村') >= 0);
+    const trace = JSON.stringify(agentEvents);
+    assert.ok(trace.indexOf('knowledge.local-hit') >= 0);
+    assert.ok(trace.indexOf('knowledge.local-miss') >= 0);
+    assert.ok(trace.indexOf('model.start') >= 0);
+    assert.ok(trace.indexOf('model.complete') >= 0);
+    assert.strictEqual(trace.indexOf('local-test-key'), -1);
+    assert.strictEqual(trace.indexOf('题库命中测试题'), -1, 'diagnostic trace should not contain question text');
 
     const ipcFallback = await sessionBridge.dispatchKnowledge({
       kind: 'quiz',
@@ -240,7 +249,11 @@ async function run() {
     assert.strictEqual(ipcFallback.source, 'local');
     assert.strictEqual(ipcFallback.answerIndex, 1);
 
-    swfProxy.setSessionProviders(modelStore.getPublic, modelStore.getRuntimeModel);
+    swfProxy.setSessionProviders(
+      modelStore.getPublic,
+      modelStore.getRuntimeModel,
+      function (event, fields) { agentEvents.push({ event: event, fields: fields }); }
+    );
     await swfProxy.start({ log: function () {} });
     proxyStarted = true;
     const dynamicPort = swfProxy.getPort();

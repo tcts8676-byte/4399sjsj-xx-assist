@@ -37,6 +37,7 @@ let sessionSettingsProvider = function () {
   return { agents: { pk: false, quiz: false, dungeon: false }, answerer: { aiAssist: false } };
 };
 let sessionModelProvider = function () { return null; };
+let dailyAgentLog = function () {};
 
 const stats = { pass: 0, err: 0, htmlRewrite: 0, hookHit: 0, hookMiss: 0, swfHit: 0, swfMerged: 0, swfMiss: 0 };
 
@@ -597,7 +598,8 @@ function handleRequest(req, res) {
     gameSession.handle(req, res, u.pathname, {
       port: port,
       getSettings: sessionSettingsProvider,
-      getModel: sessionModelProvider
+      getModel: sessionModelProvider,
+      log: dailyAgentLog
     });
     return;
   }
@@ -688,9 +690,10 @@ module.exports = {
   start: start,
   stop: stop,
   getPort: function () { return port; },
-  setSessionProviders: function (settingsProvider, modelProvider) {
+  setSessionProviders: function (settingsProvider, modelProvider, logProvider) {
     sessionSettingsProvider = typeof settingsProvider === 'function' ? settingsProvider : sessionSettingsProvider;
     sessionModelProvider = typeof modelProvider === 'function' ? modelProvider : sessionModelProvider;
+    dailyAgentLog = typeof logProvider === 'function' ? logProvider : dailyAgentLog;
   },
   getStats: function () { return Object.assign({}, stats); },
   _internals: {

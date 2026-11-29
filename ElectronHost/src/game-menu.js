@@ -29,7 +29,8 @@ const ALLOWED = [
   'help'        // 帮助面板
 ];
 
-function register(ipcMain, findByWcId) {
+function register(ipcMain, findByWcId, logDailyAgent) {
+  const lastControllerState = new Map();
   ipcMain.on('game-menu-command', function (e, data) {
     const gw = findByWcId(e.sender.id);
     if (!gw || !gw.win || gw.win.isDestroyed()) return;
@@ -107,6 +108,11 @@ function register(ipcMain, findByWcId) {
     const gw = findByWcId(e.sender.id);
     if (!gw || !gw.win || gw.win.isDestroyed()) return;
     const status = { connected: !!(value && value.connected), port: Number(value && value.port) || 0 };
+    const previous = lastControllerState.get(e.sender.id);
+    if (previous !== status.connected && typeof logDailyAgent === 'function') {
+      logDailyAgent('client.controller-status', { connected: status.connected, port: status.port });
+    }
+    lastControllerState.set(e.sender.id, status.connected);
     try { gw.win.webContents.send('game-menu-controller-status', status); } catch (err) { /* ignore */ }
   });
 
@@ -124,6 +130,7 @@ function register(ipcMain, findByWcId) {
       recordCount: Number(value && value.recordCount) || 0,
       error: String(value && value.error || '').slice(0, 100)
     };
+    if (typeof logDailyAgent === 'function') logDailyAgent('client.agent-status', status);
     try { gw.win.webContents.send('game-menu-agent-status', status); } catch (err) { /* ignore */ }
   });
 }

@@ -34,6 +34,7 @@ const DEBUG_PASS = cliArg('--pass', null);
 const NO_LOCAL_SWF = process.env.MAIYATANG_NO_LOCAL_SWF === '1' || SMOKE || LOGIN_SMOKE;
 const PROXY_LOG = logger.tmpFile('sjsj_proxy.log');
 const RES_LOG = logger.tmpFile('sjsj_res.log');
+const DAILY_AI_LOG = logger.tmpFile('maiyatang_ai_daily.log');
 
 // Windows: stable app id so taskbar pinning / jump lists group our windows.
 if (process.platform === 'win32') app.setAppUserModelId('com.maiyatang.sjsj');
@@ -92,6 +93,13 @@ function getSettingsStore() {
     });
   }
   return settingsStore;
+}
+
+function logDailyAgent(event, fields) {
+  // Deliberately log metadata only: never write API keys, question text or full model answers.
+  let detail = '';
+  try { detail = JSON.stringify(fields || {}); } catch (_) { detail = '{}'; }
+  logger.append(DAILY_AI_LOG, '[AI-DAY] ' + String(event || 'event') + ' ' + detail.slice(0, 1200));
 }
 
 function delay(ms) {
@@ -311,7 +319,7 @@ ipcMain.on('game-probe', function (e, data) {
 
 // 底部功能菜单条（game-preload.js）→ 直接命令：逻辑在 game-menu.js，
 // 主程序和 tools/test-menu-bar.js 共用同一套注册。
-require('./game-menu').register(ipcMain, findByWcId);
+require('./game-menu').register(ipcMain, findByWcId, logDailyAgent);
 
 // --- Menu (Windows 版；⌘/Cmd 分支仅为在 mac 上调试保留) ---------------------
 
@@ -512,9 +520,31 @@ ipcMain.handle('game-session-status', function (e) {
 ipcMain.handle('game-agent-request', async function (e, input) {
   if (!findByWcId(e.sender.id)) return { ok: false, error: 'game window required' };
   const store = getSettingsStore();
-  return gameSessionBridge.dispatchKnowledge(input, {
+  const request = input && typeof input === 'object' ? input : {};
+  logDailyAgent('ipc-request', {
+    requestId: request.requestId || '',
+    action: request.action || 'resolve',
+    kind: request.kind || '',
+    questionId: Number(request.questionId) || 0,
+    hideId: Number(request.hideId) || 0,
+    type: Number(request.type) || 0
+  });
+  return gameSessionBridge.dispatchKnowledge(request, {
     getSettings: function () { return store.getPublic(); },
-    getModel: function () { return store.getRuntimeModel(); }
+    getModel: function () { return store.getRuntimeModel(); },
+    log: logDailyAgent
+  }).then(function (result) {
+    logDailyAgent('ipc-result', {
+      requestId: request.requestId || '',
+      action: request.action || 'resolve',
+      kind: request.kind || '',
+      ok: !!(result && result.ok),
+      source: result && result.source || '',
+      answerIndex: Number(result && result.answerIndex) || 0,
+      count: Number(result && result.count) || 0,
+      error: result && result.error || ''
+    });
+    return result;
   });
 });
 
@@ -718,7 +748,8 @@ app.whenReady().then(async function () {
   });
   swfProxy.setSessionProviders(
     function () { return settingsStore.getPublic(); },
-    function () { return settingsStore.getRuntimeModel(); }
+    function () { return settingsStore.getRuntimeModel(); },
+    logDailyAgent
   );
 
   // 本地 SWF 仓库 + 严格本地代理：必须在任何游戏窗口 setProxy 之前就绪。

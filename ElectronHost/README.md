@@ -21,6 +21,8 @@
 
 Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高难副本专家），默认常开。「其他」Sheet 可单独测试煮酒和躲猫猫；诊断行显示本地命中/AI 回答/提交/判题/写库状态与题数进度。煮酒答题在提交后用服务端下发的正确选项学习；躲猫猫在服务端状态确认完成后保存提示词与服务器任务答案。
 
+排查答题链路可查看 `%TEMP%\maiyatang_ai_daily.log`（主控收到请求、向量库命中/未命中、模型调用耗时/结果、学习写库确认）以及 `src/hook/dist/hook-log.txt`（游戏侧请求/回调和答题阶段）。日志只记题目 ID、请求 ID、来源、选项序号和错误摘要，不记录题目正文或 API Key。
+
 ## 验证
 
 运行 `node tools/test-settings.js`、`node tools/test-knowledge.js` 检查设置/模型代理、本地向量检索与学习；`electron tools/test-daily-automation.js` 可验证副本全选控件、底部按钮和游戏到主控板的会话连接。

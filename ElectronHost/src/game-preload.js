@@ -825,6 +825,7 @@ if (loc.indexOf('data:') === 0) {
     // The native hook passes agent kind separately from the payload; the HTTP
     // and IPC contracts both require it on the request object.
     payload.kind = String(kind || '');
+    payload.requestId = String(requestId || '');
     const action = String(payload.action || 'resolve');
     const route = action === 'learn'
       ? '/www_sjsj/myt/launcher/knowledge/learn'
