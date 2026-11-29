@@ -54,7 +54,8 @@
       const name = document.createElement('b');
       name.textContent = model.name || model.model || '未命名模型';
       const meta = document.createElement('small');
-      meta.textContent = (model.provider || 'custom') + ' · ' + (model.model || '未设置模型 ID');
+      meta.textContent = (model.provider || 'custom') + ' · ' + (model.model || '未设置模型 ID')
+        + (model.hasApiKey ? '' : ' · 未配置 API Key');
       pick.appendChild(name);
       pick.appendChild(meta);
       pick.addEventListener('click', function () { editModel(model.id); });
@@ -112,6 +113,12 @@
 
   function addPreset(provider) {
     const presets = {
+      sensenova: {
+        name: '日日新 SenseNova 6.8 Flash Lite',
+        provider: 'sensenova',
+        baseUrl: 'https://token.sensenova.cn/v1',
+        model: 'sensenova-6.8-flash-lite'
+      },
       openai: { name: 'OpenAI', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
       deepseek: { name: 'DeepSeek', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
       custom: { name: '自定义模型', provider: 'custom', baseUrl: '', model: '' }

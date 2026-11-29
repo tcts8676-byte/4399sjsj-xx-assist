@@ -6,7 +6,7 @@
 
 - **基础设置**：当前深色金色配色、小清新薄荷绿配色；PK 专家、答题专家、高难副本专家开关。
 - **答题器设置**：AI 辅助答题开关、向量库目录选择。
-- **AI 模型**：OpenAI、DeepSeek 预设和 OpenAI Chat Completions 兼容的自定义 API 地址；支持保存多个配置并指定当前启用模型。调用 AI 时，题目/战况文本会发送给所选模型服务商；登录密码和 Cookie 不会发送。
+- **AI 模型**：日日新 SenseNova、OpenAI、DeepSeek 预设和 OpenAI Chat Completions 兼容的自定义 API 地址；支持保存多个配置并指定当前启用模型。调用 AI 时，题目/战况文本会发送给所选模型服务商；登录密码和 Cookie 不会发送。
 - API Key 不回传到渲染进程；优先由 Electron safeStorage 加密，Electron 11 Windows 环境使用当前 Windows 用户 DPAPI 加密。
 
 设置保存在当前 Windows 用户的 `settings.json`。向量库默认路径为程序目录下的 `data/vector-db`；若程序安装目录不可写，则自动回退到用户数据目录下的 `vector-db`。当前只保存目录并准备好默认路径，尚未实现向量索引/导入流程。
