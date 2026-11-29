@@ -349,6 +349,7 @@
             var reqId:String = "quiz-learn-" + _dtData.quizRequestId;
             dtRequestMainAgent("quiz", reqId, record);
             _dtData.quizLearned = true;
+            _dtData.quizCorrectAt = getTimer();
             logLine("[煮酒答题] 服务端正确答案已回传主控板并写入本地题库，题目=" + _dtData.quizQuestionId
                 + " 答案=" + answerIndex);
         }
@@ -360,15 +361,6 @@
             var bf:* = dtSafeInstance("newFunc.bonFire.BonFireControl");
             if (!bf) { logLine("[日常任务] 煮酒答题：模块不可用，跳过"); dtNext(); return; }
             dtLearnBonfireAnswer(bf);
-            if (dtTaskDone(["煮酒", "答题"]))
-            {
-                // 成就标记有时先于正确答案回包；留一点时间取到 authoritative answer 再学习。
-                if (_dtData.quizSent && int(bf["answerIndex"]) <= 0
-                    && now - int(_dtData.quizSentAt) < 10000) return;
-                logLine("[日常任务] 煮酒答题：已达成");
-                dtNext();
-                return;
-            }
             var status:int = 0;
             try { status = int(bf["answerStatus"]); } catch (e:Error) { }
             if (_dtSub == 0)
@@ -390,17 +382,41 @@
                 _dtData.quizAgentReply = null;
                 _dtData.quizSent = false;
                 _dtData.quizLearned = false;
+                _dtData.quizNextRequestedId = 0;
                 _dtSub = 1; _dtSince = now;
             }
             else if (_dtSub == 1)
             {
                 dtLearnBonfireAnswer(bf);
-                if (status == 3) { logLine("[日常任务] 煮酒答题：已完成(15题)"); dtNext(); return; }
+                if (status == 3)
+                {
+                    logLine("[日常任务] 煮酒答题：服务端确认完成全部15题");
+                    dtNext();
+                    return;
+                }
+                if (status == 2 && _dtData.quizSent
+                    && now - int(_dtData.quizSentAt) >= 3000
+                    && int(_dtData.quizNextRequestedId) != int(_dtData.quizQuestionId))
+                {
+                    try
+                    {
+                        def("newFunc.bonFire.BonFireSend")["sendBonFireAnswerData"]();
+                        _dtData.quizNextRequestedId = int(_dtData.quizQuestionId);
+                        logLine("[日常任务] 煮酒答题：等待3秒后请求下一题，已完成 "
+                            + int(bf["questionIndex"]) + "/15");
+                    }
+                    catch (nextError:Error)
+                    {
+                        logLine("[日常任务] 煮酒答题：请求下一题失败 " + nextError.message);
+                    }
+                }
                 if (status == 1)
                 {
                     var qid:int = int(bf["questionId"]);
                     if (qid > 0 && qid != int(_dtData.quizQuestionId))
                     {
+                        // 上一题确认后，按答题器规则留满 3 秒再切到下一题。
+                        if (int(_dtData.quizCorrectAt) > 0 && now - int(_dtData.quizCorrectAt) < 3000) return;
                         var q:* = bf["getQuestionDataById"](qid);
                         if (!q)
                         {
@@ -418,9 +434,12 @@
                             _dtData.quizChoices = choices;
                             _dtData.quizRequestId = "quiz-" + qid + "-" + int(bf["questionIndex"]) + "-" + now;
                             _dtData.quizRequestedAt = now;
+                            _dtSince = now;
+                            _dtData.quizCorrectAt = 0;
                             _dtData.quizAgentReply = null;
                             _dtData.quizSent = false;
                             _dtData.quizLearned = false;
+                            _dtData.quizNextRequestedId = 0;
                             try { bf["answerIndex"] = 0; } catch (resetAnswer:Error) { }
                             dtRequestMainAgent("quiz", String(_dtData.quizRequestId), {
                                 action:"resolve", questionId:qid,
@@ -466,7 +485,7 @@
                         dtNext();
                         return;
                     }
-                    if (_dtData.quizSent && now - int(_dtData.quizSentAt) > 12000
+                    if (_dtData.quizSent && now - int(_dtData.quizSentAt) > 30000
                         && int(bf["answerIndex"]) <= 0 && int(bf["questionId"]) == int(_dtData.quizQuestionId))
                     {
                         logLine("[日常任务] 煮酒答题：服务端判题超时，跳过后续题目");
@@ -474,10 +493,9 @@
                         return;
                     }
                 }
-                dtLearnBonfireAnswer(bf);
-                // 参与成功（服务器判定）即过；最多等 90 秒。
-                if (dtTaskDone(["煮酒", "答题"]) || now - _dtSince > 90000)
-                { logLine("[日常任务] 煮酒答题：结束（参与/超时）"); dtNext(); }
+                // 不再以“日常成就已达成”提前退出；必须等 answerStatus=3 的 15 题完成信号。
+                if (now - _dtSince > 90000)
+                { logLine("[日常任务] 煮酒答题：当前题超时，未完成15题，继续后续功能"); dtNext(); }
             }
         }
 
