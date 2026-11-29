@@ -134,6 +134,7 @@ package
                 // 2026-11-29 卡顿优化：协议抓包默认关闭，可在需要时开关
                 ExternalInterface.addCallback("mytNetcapToggle", mytNetcapToggle);
                 ExternalInterface.call("mytHookReady");
+                ExternalInterface.call("mytDailyBridgeReady");
             }
             catch (e:Error)
             {

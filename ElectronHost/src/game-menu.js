@@ -123,7 +123,7 @@ function register(ipcMain, findByWcId, logDailyAgent) {
     const status = {
       kind: value && value.kind === 'quiz' ? 'quiz' : 'hide',
       requestId: String(value && value.requestId || '').slice(0, 100),
-      action: value && value.action === 'learn' ? 'learn' : 'resolve',
+      action: value && (value.action === 'learn' || value.action === 'bridge') ? value.action : 'resolve',
       ok: !!(value && value.ok),
       source: String(value && value.source || '').slice(0, 20),
       answerIndex: Number(value && value.answerIndex) || 0,

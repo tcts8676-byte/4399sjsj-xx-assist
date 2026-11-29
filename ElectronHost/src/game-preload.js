@@ -746,7 +746,9 @@ if (loc.indexOf('data:') === 0) {
   });
   ipcRenderer.on('game-menu-agent-status', function (e, value) {
     const kind = value && value.kind === 'quiz' ? '煮酒' : '躲猫猫';
-    if (value && value.action === 'learn') {
+    if (value && value.action === 'bridge') {
+      lastMainAgentStatus = value.ok ? '客户端主控桥接已就绪' : '客户端主控桥接缺失';
+    } else if (value && value.action === 'learn') {
       lastMainAgentStatus = value.ok
         ? kind + '答案已入库(' + (Number(value.recordCount) || 0) + '条)'
         : kind + '入库失败';
@@ -867,6 +869,18 @@ if (loc.indexOf('data:') === 0) {
         error: String(result && result.error || '').slice(0, 100)
       });
       callSwf('mytDailyAgentResult', [String(kind), String(requestId), JSON.stringify(result)]);
+    });
+  };
+  if (isMytGameFrame) window.mytDailyBridgeReady = function () {
+    const ready = typeof window.mytDailyAgentRequest === 'function';
+    diag('daily-agent-bridge=' + (ready ? 'ready' : 'missing'));
+    ipcRenderer.send('game-agent-status', {
+      kind: 'quiz',
+      requestId: 'bridge-ready',
+      action: 'bridge',
+      ok: ready,
+      source: 'client',
+      error: ready ? '' : 'mytDailyAgentRequest missing'
     });
   };
 

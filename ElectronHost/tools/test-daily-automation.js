@@ -72,13 +72,16 @@ app.whenReady().then(async function () {
       'return {all:!!document.getElementById("dungselectall"),checked:document.getElementById("dungselectall").checked,' +
       'items:document.querySelectorAll("#dungdrop input[data-item]:checked").length,' +
       'btnVisible:r.bottom<=innerHeight,btnText:b.textContent,' +
-      'controller:document.getElementById("controllerstatus").textContent};})())'
+      'controller:document.getElementById("controllerstatus").textContent,' +
+      'otherStatus:document.getElementById("otherstatus").textContent};})())'
     ));
     assert.strictEqual(initial.all, true);
     assert.strictEqual(initial.checked, true);
     assert.strictEqual(initial.items, 12);
     assert.strictEqual(initial.btnVisible, true);
     assert.ok(initial.controller.indexOf('已连接') >= 0, 'game frame should report launcher session online');
+    assert.ok(initial.otherStatus.indexOf('客户端主控桥接已就绪') >= 0,
+      'Flash Hook should confirm the JS agent bridge is callable');
 
     const toggles = JSON.parse(await wc.executeJavaScript(
       'JSON.stringify((function(){var all=document.getElementById("dungselectall");all.click();' +
