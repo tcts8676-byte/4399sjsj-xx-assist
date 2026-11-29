@@ -83,12 +83,11 @@ function btnHtml(cmd) {
 // 日常可刷副本（ID + 中文名）。源码中名称多来自运行时配置，这里按 DailyDungeonPlan
 // 的 PASSES / LAST_PASSES 固定下来；选中项通过 opts 传给 SWF 做 jobs() 过滤。
 const DAILY_DUNGEONS = [
-  // 122902(动动停)/217942(极速大作战)/217922(勇斗树妖) 属于同一组"神君营"，
-  // 合并为一个勾选项；value 里的逗号展开成三个 ID 传给 SWF。
+  // 同一类副本合并为一个勾选项；value 里的逗号在 SWF 侧展开为多个 ID。
   ['122902,217942,217922', '神君营副本'],
-  ['700003', '兵贵神速'], ['710003', '秣马厉兵'], ['730002', '剑冢'],
-  ['181082', '灵武秘境'], ['280032', '堕落树妖（简单）'], ['290092', '天命神鹿'],
-  ['290042', '天命鲮龙'], ['290094', '每日副本 290094'], ['290142', '天命巨蟒']
+  ['700003,710003,730002,181082,280032', '日常副本'],
+  ['290092,290042,290142', '天命兽3副本'],
+  ['activity', '活动副本']   // 日常脚本动态获取的活动渠道副本
 ];
 
 const DAILY_FEATS = [
@@ -97,18 +96,19 @@ const DAILY_FEATS = [
 ];
 
 function dailyPanelHtml() {
+  // 默认全部勾选；取消勾选的项目不执行，没有"全不选=全部"的逻辑。
   const dungs = DAILY_DUNGEONS.map(function (d) {
-    return '<label class="tmchk"><input type="checkbox" value="' + d[0] + '" />' + d[1] + '</label>';
+    return '<label class="tmchk"><input type="checkbox" value="' + d[0] + '" checked />' + d[1] + '</label>';
   }).join('');
   const feats = DAILY_FEATS.map(function (f) {
-    return '<label class="tmchk"><input type="checkbox" id="df_' + f[0] + '" value="' + f[0] + '" />' + f[1] + '</label>';
+    return '<label class="tmchk"><input type="checkbox" id="df_' + f[0] + '" value="' + f[0] + '" checked />' + f[1] + '</label>';
   }).join('');
   return '<div class="dailywrap">'
-    + '<div class="dailyrow"><span class="tmhint">副本</span>'
-    + '<div id="dailydungs" class="dailylist">' + dungs + '</div>'
-    + '<span class="tmhint">不选=全部</span></div>'
-    + '<div class="dailyrow dailyfeats" id="dailyfeats">' + feats + '</div>'
-    + '<div class="dailyrow"><div id="dailylog" class="tmlog">未运行</div>'
+    + '<div class="dailypanes">'
+    + '<div class="dailycol" id="dailydungs">' + dungs + '</div>'
+    + '<div class="dailycol" id="dailyfeats">' + feats + '</div>'
+    + '</div>'
+    + '<div class="dailybar"><div id="dailylog" class="tmlog">未运行</div>'
     + '<button type="button" class="tmbtn" id="dailystart">一键日常</button></div>'
     + '</div>';
 }
@@ -340,29 +340,6 @@ function populateTMDungeons() {
   });
 }
 
-// 日常副本多选列表（SWF 推送过来）：格式 id|名称~id|名称~…
-let dailyDungeonData = '';
-function populateDailyDungeons() {
-  const box = document.getElementById('dailydungs');
-  if (!box || !dailyDungeonData || box.childElementCount > 0) return;
-  const checked = {};
-  [].forEach.call(box.querySelectorAll('input:checked'), function (e) { checked[e.value] = true; });
-  box.innerHTML = '';
-  dailyDungeonData.split('~').forEach(function (pair) {
-    const kv = pair.split('|');
-    if (kv.length !== 2) return;
-    const label = document.createElement('label');
-    label.className = 'tmchk';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.value = kv[0];
-    cb.checked = !!checked[kv[0]];
-    label.appendChild(cb);
-    label.appendChild(document.createTextNode(kv[1]));
-    box.appendChild(label);
-  });
-}
-
 // 魂器捕捉武魂列表（SWF 推送过来），等下拉框出现后填入
 let catchSoulData = '';
 let catchReqCount = 0;
@@ -420,11 +397,7 @@ function applyMenuState(s) {
     b.textContent = text;
   }
 
-  // 日常面板：副本多选列表 + 功能勾选 + 一键日常按钮
-  if (typeof s.dailydungeons === 'string' && s.dailydungeons) {
-    dailyDungeonData = s.dailydungeons;
-    populateDailyDungeons();
-  }
+  // 日常面板：副本分组多选 + 功能勾选 + 一键日常按钮
   const dailyStart = document.getElementById('dailystart');
   if (dailyStart) {
     const running = !!s.dailyrunning;

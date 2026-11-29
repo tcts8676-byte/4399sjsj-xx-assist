@@ -33,20 +33,27 @@
 
         // 2026-11-29 UI 多选：null=全部；否则只刷选中的副本 ID。
         public static var userPassIds:Array = null;
+        // 活动副本开关：日常脚本动态获取的活动渠道（source=="activity"）副本。
+        public static var userIncludeActivity:Boolean = false;
+
         public static function setUserPasses(ids:Array):void
         {
+            // null = 未配置（兼容老调用）；空数组 = 一个都不刷。
+            if (!ids) { userPassIds = null; return; }
             // JS 传来的是字符串数组（逗号分隔拆分后），必须转成 int 才能
             // 与 jobs() 里的 int(job.id)/int(job.passId) 匹配。
             var out:Array = [];
-            if (ids)
+            for each (var v:* in ids)
             {
-                for each (var v:* in ids)
-                {
-                    var id:int = int(v);
-                    if (id > 0 && out.indexOf(id) < 0) out.push(id);
-                }
+                var id:int = int(v);
+                if (id > 0 && out.indexOf(id) < 0) out.push(id);
             }
-            userPassIds = out.length > 0 ? out : null;
+            userPassIds = out;
+        }
+
+        public static function setUserIncludeActivity(on:Boolean):void
+        {
+            userIncludeActivity = on;
         }
 
         // 每天只允许进一次的副本（2026-10-24 用户口径：700003 兵贵神速 只需打一次）。
@@ -192,14 +199,15 @@
                     source:"last"});
                 seen["id" + lastId] = true; seen["pass" + lastPassId] = true;
             }
-            // 用户在菜单勾选的副本：只保留选中的 job（含动态活动）。
-            if (userPassIds)
+            // 用户在菜单勾选的分组：只保留选中的 job。活动副本单独按开关放行。
+            if (userPassIds || userIncludeActivity)
             {
                 var picked:Array = [];
                 for each (var j:Object in result)
                 {
-                    if (userPassIds.indexOf(int(j.id)) >= 0 || userPassIds.indexOf(int(j.passId)) >= 0)
-                        picked.push(j);
+                    var idHit:Boolean = userPassIds && (userPassIds.indexOf(int(j.id)) >= 0 || userPassIds.indexOf(int(j.passId)) >= 0);
+                    var actHit:Boolean = userIncludeActivity && j.source == "activity";
+                    if (idHit || actHit) picked.push(j);
                 }
                 return picked;
             }

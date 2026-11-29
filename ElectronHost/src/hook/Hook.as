@@ -223,11 +223,12 @@ package
         }
 
         // ===== 一键日常（带副本多选 + 功能勾选）=====
-        // opts 格式：pass=122902,700003,...;feat=gift,1,2,3,4,5,6,7,8
-        // pass 为空表示全部副本；feat 未出现表示全部功能；feat 出现但为空表示一个都不做。
+        // opts 格式：pass=122902,700003,activity;feat=gift,1,2,3,4,5,6,7,8
+        // pass 里的 "activity" 表示动态活动副本；pass 出现但为空 = 不刷副本；
+        // feat 出现但为空 = 一个功能都不做（不再有"全不选=全做"）。
         public function mytDailyStart(opts:String):void
         {
-            var passArr:Array = [];
+            var passTokens:Array = [];
             var featArr:Array = [];
             var hasPass:Boolean = false, hasFeat:Boolean = false;
             var parts:Array = String(opts || "").split(";");
@@ -235,10 +236,18 @@ package
             {
                 var kv:Array = String(parts[i]).split("=");
                 if (kv.length != 2) continue;
-                if (kv[0] == "pass") { hasPass = true; passArr = kv[1] ? String(kv[1]).split(",") : []; }
+                if (kv[0] == "pass") { hasPass = true; passTokens = kv[1] ? String(kv[1]).split(",") : []; }
                 else if (kv[0] == "feat") { hasFeat = true; featArr = kv[1] ? String(kv[1]).split(",") : []; }
             }
-            DailyDungeonPlan.setUserPasses(hasPass ? passArr : null);
+            var passIds:Array = [];
+            var includeActivity:Boolean = false;
+            for (var k:int = 0; k < passTokens.length; k++)
+            {
+                if (passTokens[k] == "activity") includeActivity = true;
+                else if (int(passTokens[k]) > 0) passIds.push(int(passTokens[k]));
+            }
+            DailyDungeonPlan.setUserPasses(hasPass ? passIds : null);
+            DailyDungeonPlan.setUserIncludeActivity(includeActivity);
             if (hasFeat)
             {
                 var states:Array = [];
@@ -256,7 +265,7 @@ package
                 giftEnabled = true;
                 setEnabledStates(null);
             }
-            logLine("[一键日常] 副本=" + (hasPass ? passArr.join(",") : "全部")
+            logLine("[一键日常] 副本=" + (hasPass ? passIds.join(",") + (includeActivity ? ",活动" : "") : "全部")
                 + "；功能=" + (hasFeat ? featArr.join(",") : "全部"));
             runCommand("daily");
         }

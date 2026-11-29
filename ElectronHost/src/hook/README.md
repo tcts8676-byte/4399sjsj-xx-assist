@@ -18,7 +18,14 @@
 ## 日常 UI 重做（2026-11-29）
 
 - 底部菜单「刷材料 → 日常」由单按钮改为自定义面板：
-  - **副本列表（多选）**：`DAILY_DUNGEONS` 内置在 `src/game-preload.js`，名称取自本地 `loc-sj/tools/propAdventure.xml`（秣马厉兵/剑冢/灵武秘境/堕落树妖（简单）/天命神鹿/天命鲮龙/天命巨蟒等）；122902（动动停）、217942（极速大作战）、217922（勇斗树妖）合并为一项「神君营副本」，勾选后展开为三个 ID。选中项经 `daily_config` 的 `pass=` 传给 SWF，`DailyDungeonPlan.setUserPasses()` 把字符串 ID 转成 int 后过滤 `jobs()`；不选表示全部（含动态活动副本）。
+  - **副本列表（多选，左栏）**：`DAILY_DUNGEONS` 内置在 `src/game-preload.js`，名称为分组名，勾选后展开为多个 ID 传给 SWF：
+    - `神君营副本` = 122902 + 217942 + 217922
+    - `日常副本` = 700003(兵贵神速) + 710003(秣马厉兵) + 730002(剑冢) + 181082(灵武秘境) + 280032(堕落树妖（简单）)
+    - `天命兽3副本` = 290092(天命神鹿) + 290042(天命鲮龙) + 290142(天命巨蟒)
+    - `活动副本` = 日常脚本从活动渠道动态获取的副本（`source=="activity"`），经 `DailyDungeonPlan.userIncludeActivity` 开关放行
+    - 290094 已从列表删除（本地资源查不到名称）。
+  - 所有项**默认全勾选**；取消勾选的分组/功能不执行，`pass`/`feat` 全不选时表示什么都不做（不再是"全不选=全部"）。opts 里的 `activity` 是活动副本开关，`DailyDungeonPlan.setUserPasses()` 把其余字符串 ID 转成 int 后过滤 `jobs()`。
+  - 布局：副本分组在左栏、功能勾选在右栏，底部一行状态 + 一键日常按钮（不再有下方被裁掉的列表）。
   - **基础页**：新增「当前副本ID」，由 `mytState()` 的 `curpass=` 键读取 `RoomControl.stateData.roomType`，进副本后实时显示。
   - **功能（多选）**：城池赠心 + 日常任务 8 项（魂力品质/技能灵炼/煮酒答题/研习心法/卧龙塔/过关斩将/躲猫猫/领日常奖），经 `feat=` 传递；`gift` 控制 `DailyFarm.giftEnabled`，1-8 控制 `DailyTasks.enabledStates`（未勾选的 `dtTick()` 状态直接跳过）。
   - **一键日常**：`dailystart` → `daily_config` → `mytDailyStart(opts)` → `stopOtherScripts` + `toggleDaily()`，再点变「停止日常」。opts 格式 `pass=122902,700003;feat=gift,1,2`（分号键值、列表逗号）。
