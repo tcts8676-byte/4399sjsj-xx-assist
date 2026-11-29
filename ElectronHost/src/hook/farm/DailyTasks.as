@@ -560,6 +560,36 @@
                 + " 答案=" + int(_dtData.quizLearnRecord.answerIndex));
         }
 
+        // 提交答题选项（AI/本地命中与随机兜底共用）；source 仅用于日志诊断。
+        private function dtSubmitQuizAnswer(selected:int, qid:int, bf:*, now:int, source:String):void
+        {
+            try
+            {
+                def("newFunc.bonFire.BonFireSend")["sendBonFireAnswerSelect"](selected, 0);
+                _dtData.quizSent = true;
+                _dtData.quizSentAt = now;
+                _dtData.answers = int(_dtData.answers) + 1;
+                dtTrace("submit questionId=" + qid + " index=" + selected
+                    + " progress=" + int(bf["questionIndex"]) + "/15 source=" + source);
+                _dtDiagPhase = "答案已提交，等待判题";
+                _dtDiagLast = "第" + _dtDiagQuestion + "/15题 来源=" + source + " 选项=" + selected;
+                logLine("[日常任务] 煮酒答题：" + source + "选择答案" + selected
+                    + " 第" + int(_dtData.answers) + "题");
+            }
+            catch (answerError:Error)
+            {
+                logLine("[日常任务] 煮酒答题：提交答案失败 " + answerError.message);
+                _dtData.quizSent = false;
+            }
+        }
+
+        // 兜底：拿不到可用答案时随机选一项，保证流程继续；
+        // 正确答案仍由服务端回包写入向量库，所以随机选错也能完成学习闭环。
+        private function dtRandomQuizAnswer():int
+        {
+            return 1 + int(Math.random() * 4);
+        }
+
         // ===== 3. 参与【煮酒答题】 =====
         // 先查主控板本地向量库，未命中再调用选定模型；答案回包后用服务端正确答案学习。
         private function dtBonFire(now:int):void
@@ -696,45 +726,30 @@
                         var selected:int = int(agentReply["answerIndex"]);
                         if (Boolean(agentReply["ok"]) && selected >= 1 && selected <= 4)
                         {
-                            try
-                            {
-                                def("newFunc.bonFire.BonFireSend")["sendBonFireAnswerSelect"](selected, 0);
-                                _dtData.quizSent = true;
-                                _dtData.quizSentAt = now;
-                                _dtData.answers = int(_dtData.answers) + 1;
-                                dtTrace("submit questionId=" + qid + " index=" + selected
-                                    + " progress=" + int(bf["questionIndex"]) + "/15 source="
-                                    + String(agentReply["source"] || "-"));
-                                _dtDiagPhase = "答案已提交，等待判题";
-                                _dtDiagLast = "第" + _dtDiagQuestion + "/15题 来源="
-                                    + String(agentReply["source"] || "AI") + " 选项=" + selected;
-                                logLine("[日常任务] 煮酒答题：" + String(agentReply["source"] || "AI")
-                                    + "选择答案" + selected + " 第" + _dtData.answers + "题");
-                            }
-                            catch (answerError:Error)
-                            {
-                                logLine("[日常任务] 煮酒答题：提交答案失败 " + answerError.message);
-                                _dtData.quizSent = false;
-                            }
+                            dtSubmitQuizAnswer(selected, qid, bf, now,
+                                String(agentReply["source"] || "AI"));
                         }
                         else if (!Boolean(agentReply["pending"]))
                         {
-                            _dtDiagPhase = "答案请求失败";
-                            _dtDiagLast = String(agentReply["error"] || "未得到可用答案");
-                            logLine("[日常任务] 煮酒答题：主控板未能给出答案（" + String(agentReply["error"] || "未知原因")
-                                + "），不再随机作答");
-                            dtNext();
-                            return;
+                            // 兜底：主控板没给可用答案时随机选一个，不中断 15 题流程。
+                            var fallback:int = dtRandomQuizAnswer();
+                            _dtDiagPhase = "答案请求失败，随机兜底";
+                            _dtDiagLast = String(agentReply["error"] || "未得到可用答案")
+                                + "；随机选项=" + fallback;
+                            logLine("[日常任务] 煮酒答题：主控板未能给出答案（"
+                                + String(agentReply["error"] || "未知原因") + "），随机兜底选择" + fallback);
+                            dtSubmitQuizAnswer(fallback, qid, bf, now, "random-fallback");
                         }
                     }
-                    // AI/本地库查询和服务端判题都有超时上限，避免拖住后续功能。
-                    if (!_dtData.quizSent && qid > 0 && now - int(_dtData.quizRequestedAt) > 45000)
+                    // 游戏每题只给约30秒，兜底必须远小于该时限，否则来不及作答。
+                    if (!_dtData.quizSent && qid > 0 && now - int(_dtData.quizRequestedAt) > 8000)
                     {
-                        _dtDiagPhase = "答案查询超时";
-                        _dtDiagLast = "第" + _dtDiagQuestion + "题未收到本地/AI答案";
-                        logLine("[日常任务] 煮酒答题：等待主控板答案超时，不随机作答");
-                        dtNext();
-                        return;
+                        // 兜底：8秒仍未拿到答案就随机选一个，继续本题判题与学习闭环。
+                        var randomPick:int = dtRandomQuizAnswer();
+                        _dtDiagPhase = "答案查询超时，随机兜底";
+                        _dtDiagLast = "第" + _dtDiagQuestion + "题未收到本地/AI答案，随机选项=" + randomPick;
+                        logLine("[日常任务] 煮酒答题：等待主控板答案超时，随机兜底选择" + randomPick);
+                        dtSubmitQuizAnswer(randomPick, qid, bf, now, "random-timeout");
                     }
                     if (_dtData.quizSent && now - int(_dtData.quizSentAt) > 30000
                         && int(bf["answerIndex"]) <= 0 && int(bf["questionId"]) == int(_dtData.quizQuestionId))

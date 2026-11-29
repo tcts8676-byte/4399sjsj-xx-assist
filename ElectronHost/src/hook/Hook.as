@@ -66,6 +66,9 @@ package
         private var _heldKeys:Object = {};
         private var _mythk:mythkF5;
         private var _pk:mythkF9;
+        private var _pkCount:int = 1;
+        private var _pkAIEnabled:Boolean = false;
+        private var _pkTrackEnemy:Boolean = true;
         private var _farm:FarmFight;
         private var _frameRateControl:FrameRateControl;
         private var _jChain:JChainFilter;
@@ -131,6 +134,8 @@ package
                 ExternalInterface.addCallback("mytDailyStart", mytDailyStart);
                 // 日常答题/躲猫猫 → 主控板本机知识库与 AI 回传
                 ExternalInterface.addCallback("mytDailyAgentResult", mytDailyAgentResult);
+                ExternalInterface.addCallback("mytPKStart", mytPKStart);
+                ExternalInterface.addCallback("mytPKAIResult", mytPKAIResult);
                 // 2026-11-29 卡顿优化：协议抓包默认关闭，可在需要时开关
                 ExternalInterface.addCallback("mytNetcapToggle", mytNetcapToggle);
                 ExternalInterface.call("mytHookReady");
@@ -186,6 +191,13 @@ package
             catch (de:Error) { }
             a.push("capture=" + ((_mythk && _mythk.capturing) ? 1 : 0));
             a.push("pk=" + ((_pk && _pk.running) ? 1 : 0));
+            a.push("pkrunning=" + ((_pk && _pk.running) ? 1 : 0));
+            a.push("pkrounds=" + (_pk ? _pk.matchCount : 0));
+            a.push("pkmax=" + (_pk ? _pk.maxMatches : 1));
+            a.push("pkai=" + ((_pk && _pk.aiEnabled) ? 1 : 0));
+            a.push("pktrack=" + ((_pk && _pk.trackEnemy) ? 1 : 0));
+            a.push("pkstatus=" + (_pk ? _pk.statusText : "未运行"));
+            a.push("pkdecision=" + (_pk ? _pk.lastDecision : ""));
             a.push("jchain=" + ((_jChain && _jChain.isEnabled) ? 1 : 0));
             a.push("attackrate=" + ((_attackRate && _attackRate.on) ? 1 : 0));
             a.push("collect=" + (_demoOn ? 1 : 0));
@@ -279,6 +291,28 @@ package
         public function mytDailyAgentResult(kind:String, requestId:String, resultJson:String):void
         {
             dtAgentResult(kind, requestId, resultJson);
+        }
+
+        public function mytPKStart(opts:String):void
+        {
+            _pkCount = 1;
+            _pkAIEnabled = false;
+            _pkTrackEnemy = true;
+            var parts:Array = String(opts || "").split(";");
+            for each (var part:String in parts)
+            {
+                var kv:Array = part.split("=");
+                if (kv.length != 2) continue;
+                if (kv[0] == "count") _pkCount = Math.max(1, Math.min(999, int(kv[1])));
+                else if (kv[0] == "ai") _pkAIEnabled = String(kv[1]) == "1";
+                else if (kv[0] == "track") _pkTrackEnemy = String(kv[1]) == "1";
+            }
+            runCommand("pk_config");
+        }
+
+        public function mytPKAIResult(requestId:String, resultJson:String):void
+        {
+            if (_pk) _pk.acceptAIResult(requestId, resultJson);
         }
 
         // 日常副本列表（给菜单多选框）：id|名称~id|名称…
@@ -685,7 +719,10 @@ package
                 case "pk":
                     logLine("[菜单] 校场PK");
                     if (!_pk || !_pk.running) stopOtherScripts("pk");
-                    ensurePK().togglePK(); break;
+                    ensurePK().startConfigured(1, false, true); break;
+                case "pk_config":
+                    if (!_pk || !_pk.running) stopOtherScripts("pk");
+                    ensurePK().startConfigured(_pkCount, _pkAIEnabled, _pkTrackEnemy); break;
                 case "attackrate":
                     logLine("[菜单] 攻击频率调整（" + (ensureAttackRate().on ? "停止" : "启动") + "）");
                     ensureAttackRate().toggle(); break;

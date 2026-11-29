@@ -21,6 +21,7 @@ const ALLOWED = [
   'star',       // 星魂石
   'capture',    // 魂器捕捉
   'pk',         // 校场 PK
+  'pk_config',  // 校场PK局数/AI/追踪配置
   'jchain',     // J 连 / 普工连击
   'fps',        // 帧率
   'attackrate', // 攻击频率
@@ -121,11 +122,13 @@ function register(ipcMain, findByWcId, logDailyAgent) {
     const gw = findByWcId(e.sender.id);
     if (!gw || !gw.win || gw.win.isDestroyed()) return;
     const status = {
-      kind: value && value.kind === 'quiz' ? 'quiz' : 'hide',
+      kind: value && (value.kind === 'quiz' || value.kind === 'pk') ? value.kind : 'hide',
       requestId: String(value && value.requestId || '').slice(0, 100),
       action: value && (value.action === 'learn' || value.action === 'bridge') ? value.action : 'resolve',
       ok: !!(value && value.ok),
       source: String(value && value.source || '').slice(0, 20),
+      phase: String(value && value.phase || '').slice(0, 20),
+      attack: String(value && value.attack || '').slice(0, 10),
       answerIndex: Number(value && value.answerIndex) || 0,
       recordCount: Number(value && value.recordCount) || 0,
       error: String(value && value.error || '').slice(0, 100)

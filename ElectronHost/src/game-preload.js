@@ -34,6 +34,7 @@ const loc = String(location.href || '');
 const timers = [];
 let mainControllerConnected = false;
 let lastMainAgentStatus = '';
+let lastPKAIStatus = '';
 let lastMenuState = {};
 const isMytGameFrame = /^(sjsj-client\.wanwan4399\.com|sjsj\.4399\.com)$/i
   .test(String(location.hostname || ''));
@@ -47,7 +48,7 @@ function later(ms, fn) { timers.push(setTimeout(fn, ms)); }
 // mytState() 定时刷新（启动后显示"停止 X"，未启动显示"启动 X"）。
 // ---------------------------------------------------------------------------
 
-// 一级 sheet + 刷材料下的子 sheet
+// 一级 sheet + 刷材料/PK 下的子 sheet
 const SHEETS = [
   {
     id: 'basic', label: '基础'
@@ -66,7 +67,9 @@ const SHEETS = [
   },
   {
     id: 'pk', label: 'PK',
-    items: ['pk']
+    subs: [
+      { id: 'arena', label: '校场PK' }
+    ]
   },
   {
     id: 'other', label: '其他',
@@ -333,6 +336,18 @@ function catchPanelHtml() {
     + '</div>';
 }
 
+// 校场PK 子页设置：离线规则默认可用；勾选 AI 后按局势异步请求主控模型。
+function pkPanelHtml() {
+  return '<div class="tmrow">'
+    + '<span class="tmhint">PK局数</span>'
+    + '<input id="pkcount" class="tmctl" type="number" min="1" max="999" value="1" />'
+    + '<label class="tmchk"><input type="checkbox" id="pkai" />启用AI决策</label>'
+    + '<label class="tmchk"><input type="checkbox" id="pktrack" checked />追踪敌人</label>'
+    + '<div id="pklog" class="tmlog">未运行</div>'
+    + '<button type="button" class="tmbtn" id="pkstart">开始</button>'
+    + '</div>';
+}
+
 // 统一的发送：简单命令传字符串，带配置的传对象
 function sendMenuCmd(data) {
   const gf = document.getElementById('gf');
@@ -377,6 +392,15 @@ function buildMenuBar() {
     return '<div class="msubpane' + (i === 0 ? ' on' : '') + '" data-subpane="' + s.id + '">'
       + inner + '</div>';
   }).join('');
+  const pk = SHEETS[2];
+  const pkSubTabs = pk.subs.map(function (s, i) {
+    return '<button type="button" class="msub' + (i === 0 ? ' on' : '')
+      + '" data-sub="pk-' + s.id + '">' + s.label + '</button>';
+  }).join('');
+  const pkSubPanes = pk.subs.map(function (s, i) {
+    return '<div class="msubpane' + (i === 0 ? ' on' : '')
+      + '" data-subpane="pk-' + s.id + '">' + pkPanelHtml() + '</div>';
+  }).join('');
 
   bar.innerHTML =
     '<div id="mtabs">' + SHEETS.map(function (s, i) {
@@ -387,10 +411,20 @@ function buildMenuBar() {
     + '<div class="mpane" data-pane="farm">'
     + '<div id="msubs">' + subTabs + '</div><div id="msubpanes">' + subPanes + '</div>'
     + '</div>'
-    + '<div class="mpane" data-pane="pk">' + SHEETS[2].items.map(btnHtml).join('') + '</div>'
+    + '<div class="mpane" data-pane="pk">'
+    + '<div class="msubs">' + pkSubTabs + '</div><div class="msubpanes">' + pkSubPanes + '</div>'
+    + '</div>'
     + '<div class="mpane" data-pane="other">' + SHEETS[3].items.map(btnHtml).join('')
     + '<div class="other-status" id="otherstatus">答题：未运行 · 躲猫猫：未运行</div></div>'
     + '</div>';
+
+  // PK 面板必须与天命兽一致：子页签行在上、配置行在下。
+  // 运行时注入更具体的选择器，确保即使 game-window.js 注入的通用规则被覆盖也生效。
+  const pkPaneStyle = document.createElement('style');
+  pkPaneStyle.textContent = '.mpane[data-pane="pk"].on{flex-direction:column!important;flex-wrap:nowrap!important;gap:0!important;align-items:stretch!important;align-content:flex-start!important}'
+    + '.mpane[data-pane="pk"] .msubs{flex:0 0 26px!important;flex-basis:26px!important;width:100%!important;min-width:100%!important;height:26px!important;display:flex!important;background:#f5f5f5!important;border-bottom:1px solid #cccccc!important;gap:0!important}'
+    + '.mpane[data-pane="pk"] .msubpanes{flex:0 0 72px!important;flex-basis:72px!important;width:100%!important;height:72px!important;display:flex!important;overflow:hidden!important}';
+  document.head.appendChild(pkPaneStyle);
 
   buildDailyDrops();   // 「更多」浮层挂在 body 上（fixed 定位，避免被菜单条 overflow 裁掉）
 
@@ -407,9 +441,12 @@ function buildMenuBar() {
       return;
     }
     if (t.classList.contains('msub')) {
-      const subs = bar.querySelectorAll('.msub');
+      const subBar = t.parentNode;
+      const paneBar = subBar && subBar.nextElementSibling;
+      if (!subBar || !paneBar) return;
+      const subs = subBar.querySelectorAll('.msub');
       for (let i = 0; i < subs.length; i++) subs[i].classList.toggle('on', subs[i] === t);
-      const panes = bar.querySelectorAll('.msubpane');
+      const panes = paneBar.querySelectorAll('.msubpane');
       for (let i = 0; i < panes.length; i++) {
         panes[i].classList.toggle('on', panes[i].getAttribute('data-subpane') === t.getAttribute('data-sub'));
       }
@@ -432,6 +469,13 @@ function buildMenuBar() {
         add('f' + e.value, e.value, feats);
       });
       sendMenuCmd({ cmd: 'daily_config', opts: 'pass=' + pass.join(',') + ';feat=' + feats.join(',') });
+      return;
+    }
+    if (t.id === 'pkstart') {
+      const count = Math.max(1, Math.min(999, parseInt((document.getElementById('pkcount') || {}).value, 10) || 1));
+      const ai = !!(document.getElementById('pkai') && document.getElementById('pkai').checked);
+      const track = !!(document.getElementById('pktrack') && document.getElementById('pktrack').checked);
+      sendMenuCmd({ cmd: 'pk_config', opts: 'count=' + count + ';ai=' + (ai ? 1 : 0) + ';track=' + (track ? 1 : 0) });
       return;
     }
     if (t.id === 'tmstart') {
@@ -536,6 +580,16 @@ function parseMenuState(json) {
   return o;
 }
 
+function formatPKStatus(s) {
+  const rounds = Number(s.pkrounds) || 0;
+  const max = Number(s.pkmax) || 1;
+  return String(s.pkstatus || (s.pkrunning ? '运行中' : '未运行'))
+    + ' | 局数 ' + rounds + '/' + max + ' | ' + (s.pkai ? 'AI模式' : '离线规则')
+    + ' | ' + (s.pktrack ? '追踪开启' : '追踪关闭')
+    + (s.pkdecision ? ' | AI:' + String(s.pkdecision) : '')
+    + (lastPKAIStatus ? ' | ' + lastPKAIStatus : '');
+}
+
 function formatDailyDiagnostic(s) {
   const values = String(s.dtinfo || '').split('~');
   const mode = values[0] || 'idle';
@@ -585,6 +639,23 @@ function applyMenuState(s) {
   }
   const otherStatus = document.getElementById('otherstatus');
   if (otherStatus) otherStatus.textContent = formatDailyDiagnostic(s);
+  const pkStart = document.getElementById('pkstart');
+  if (pkStart) {
+    const running = !!s.pkrunning;
+    pkStart.textContent = running ? '停止PK' : '开始PK';
+    pkStart.classList.toggle('on', running);
+  }
+  const pkLog = document.getElementById('pklog');
+  if (pkLog) {
+    const rounds = Number(s.pkrounds) || 0;
+    const max = Number(s.pkmax) || 1;
+    const mode = s.pkai ? 'AI模式' : '离线规则';
+    const tracking = s.pktrack ? '追踪开启' : '追踪关闭';
+    pkLog.textContent = String(s.pkstatus || (s.pkrunning ? '运行中' : '未运行'))
+      + ' | 局数 ' + rounds + '/' + max + ' | ' + mode + ' | ' + tracking
+      + (s.pkdecision ? ' | AI:' + String(s.pkdecision) : '')
+      + (lastPKAIStatus ? ' | ' + lastPKAIStatus : '');
+  }
 
   // 天命兽面板：开始/关闭按钮 + 副本次数日志
   const start = document.getElementById('tmstart');
@@ -745,6 +816,16 @@ if (loc.indexOf('data:') === 0) {
     updateMainControllerStatus();
   });
   ipcRenderer.on('game-menu-agent-status', function (e, value) {
+    if (value && value.kind === 'pk') {
+      lastPKAIStatus = value.ok
+        ? (value.phase === 'plan'
+          ? '技能方案' + (value.source === 'local' ? '本地缓存' : 'AI生成') + '就绪'
+          : (value.phase === 'act' ? 'AI动作=' + String(value.attack || 'wait') : '经验已保存'))
+        : 'AI未就绪：' + String(value.error || '未知错误').slice(0, 45);
+      const pk = document.getElementById('pklog');
+      if (pk) pk.textContent = formatPKStatus(lastMenuState);
+      return;
+    }
     const kind = value && value.kind === 'quiz' ? '煮酒' : '躲猫猫';
     if (value && value.action === 'bridge') {
       lastMainAgentStatus = value.ok ? '客户端主控桥接已就绪' : '客户端主控桥接缺失';
@@ -802,12 +883,26 @@ if (loc.indexOf('data:') === 0) {
       return null;   // mytState 在 SWF 忙时会偶发失败，静默跳过即可
     }
   }
+  let lastPKConfigSignature = '';
+  let lastPKConfigAt = 0;
   function runCmd(data, from) {
     let cmd, opts;
     if (data && typeof data === 'object') { cmd = String(data.cmd || ''); opts = String(data.opts || ''); }
     else { cmd = String(data || ''); opts = ''; }
     diag('cmd=' + cmd + ' from=' + from);
     if (cmd === 'daily_config') callSwf('mytDailyStart', opts);
+    else if (cmd === 'pk_config') {
+      // sendMenuCmd uses postMessage and IPC as transport fallbacks; when both
+      // reach this frame, do not interpret the duplicate start as a stop toggle.
+      const now = Date.now();
+      if (opts === lastPKConfigSignature && now - lastPKConfigAt < 300) {
+        diag('duplicate pk_config ignored from=' + from);
+        return;
+      }
+      lastPKConfigSignature = opts;
+      lastPKConfigAt = now;
+      callSwf('mytPKStart', opts);
+    }
     else if (cmd === 'tm_config') callSwf('mytTMStart', opts);
     else if (cmd === 'star_config') callSwf('mytStarStart', opts);
     else if (cmd === 'catch_config') callSwf('mytCatchStart', opts);
@@ -838,23 +933,10 @@ if (loc.indexOf('data:') === 0) {
       ? '/www_sjsj/myt/launcher/knowledge/learn'
       : '/www_sjsj/myt/launcher/knowledge/resolve';
     diag('agent request kind=' + kind + ' action=' + action + ' id=' + requestId);
-    fetch(route, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      cache: 'no-store',
-      body: JSON.stringify(payload)
-    }).then(function (response) {
-      return response.json().then(function (value) {
-        if (!value || typeof value.ok !== 'boolean') throw new Error('非主控板响应');
-        return value;
-      });
-    }).catch(function () {
-      // A running launcher may have restarted its dynamic proxy after this
-      // game window cached the old port. Fall back to the authenticated app IPC.
-      return ipcRenderer.invoke('game-agent-request', payload).catch(function (error) {
-        return { ok: false, source: 'none', error: String(error && error.message || error) };
-      });
-    }).then(function (result) {
+    let settled = false;
+    const deliver = function (result) {
+      if (settled) return;
+      settled = true;
       diag('agent result kind=' + kind + ' id=' + requestId + ' ok=' + !!(result && result.ok)
         + ' source=' + String(result && result.source || '-')
         + ' error=' + String(result && result.error || '').slice(0, 100));
@@ -869,6 +951,33 @@ if (loc.indexOf('data:') === 0) {
         error: String(result && result.error || '').slice(0, 100)
       });
       callSwf('mytDailyAgentResult', [String(kind), String(requestId), JSON.stringify(result)]);
+    };
+    // 答题每题只有约30秒；6秒还没拿到主控板结果就回传失败，让客户端立即随机兜底。
+    later(6000, function () {
+      deliver({ ok: false, source: 'timeout', error: '主控板响应超时' });
+    });
+    // IPC 直达主进程，不经过本地 HTTP 代理，也不会因 origin/端口变化挂起。
+    // 原 HTTP fetch 作为兜底：实测相对路径 fetch 可能长期 pending，导致 IPC 兜底不触发，
+    // 所以这里反转优先级，IPC 为主、HTTP 为辅。
+    ipcRenderer.invoke('game-agent-request', payload).then(function (result) {
+      if (!result || typeof result.ok !== 'boolean') throw new Error('非主控板响应');
+      return result;
+    }).catch(function () {
+      return fetch(route, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify(payload)
+      }).then(function (response) {
+        return response.json().then(function (value) {
+          if (!value || typeof value.ok !== 'boolean') throw new Error('非主控板响应');
+          return value;
+        });
+      });
+    }).catch(function (error) {
+      return { ok: false, source: 'none', error: String(error && error.message || error) };
+    }).then(function (result) {
+      deliver(result);
     });
   };
   if (isMytGameFrame) window.mytDailyBridgeReady = function () {
@@ -881,6 +990,45 @@ if (loc.indexOf('data:') === 0) {
       ok: ready,
       source: 'client',
       error: ready ? '' : 'mytDailyAgentRequest missing'
+    });
+  };
+  if (isMytGameFrame) window.mytPKAIRequest = function (requestId, payloadText) {
+    let payload;
+    try { payload = JSON.parse(String(payloadText || '{}')); }
+    catch (_) { payload = {}; }
+    payload.kind = 'pk';
+    payload.requestId = String(requestId || '');
+    const route = '/www_sjsj/myt/launcher/pk/decision';
+    // 与答题一致：IPC 直达主进程为主，HTTP 代理兜底，避免相对路径 fetch 挂起。
+    ipcRenderer.invoke('game-agent-request', payload).then(function (result) {
+      if (!result || typeof result.ok !== 'boolean') throw new Error('非主控板 PK 响应');
+      return result;
+    }).catch(function () {
+      return fetch(route, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify(payload)
+      }).then(function (response) {
+        return response.json().then(function (value) {
+          if (!value || typeof value.ok !== 'boolean') throw new Error('非主控板 PK 响应');
+          return value;
+        });
+      });
+    }).catch(function (error) {
+      return { ok: false, error: String(error && error.message || error) };
+    }).then(function (result) {
+      ipcRenderer.send('game-agent-status', {
+        kind: 'pk',
+        requestId: String(requestId || ''),
+        action: String(payload.action || ''),
+        phase: String(result && result.phase || ''),
+        attack: String(result && result.action && result.action.attack || ''),
+        source: String(result && result.source || ''),
+        ok: !!(result && result.ok),
+        error: String(result && result.error || '').slice(0, 100)
+      });
+      callSwf('mytPKAIResult', [String(requestId), JSON.stringify(result)]);
     });
   };
 

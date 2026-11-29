@@ -9,15 +9,58 @@ const ROUTE = PREFIX + '/session';
 const CHAT_ROUTE = PREFIX + '/agent/chat';
 const KNOWLEDGE_RESOLVE_ROUTE = PREFIX + '/knowledge/resolve';
 const KNOWLEDGE_LEARN_ROUTE = PREFIX + '/knowledge/learn';
+const PK_DECISION_ROUTE = PREFIX + '/pk/decision';
 const BODY_LIMIT = 64 * 1024;
 const RESPONSE_LIMIT = 512 * 1024;
 const MAX_ACTIVE_MODEL_CALLS = 3;
 let activeModelCalls = 0;
 const AGENTS = {
   pk: '你是《神将世界》PK对战专家。根据玩家提供的角色、技能、对手和战况，给出简洁、可执行的策略建议；不确定时明确说明，不虚构游戏数据。',
-  quiz: '你是《神将世界》答题专家。优先根据题目和选项给出答案与简短理由；信息不足时说明不确定，不编造题库事实。',
+  quiz: '你是《神将世界》煮酒答题专家，熟悉游戏内设定与常见的历史、文学、百科常识，能从四个选项中选出唯一正确答案。',
   dungeon: '你是《神将世界》高难度副本专家。根据副本、队伍和战况给出安全、分步骤的通关建议；不确定的机制要标明需要验证。'
 };
+
+// 煮酒答题专用解题提示词：仅在本地向量库未命中、调用模型时作为 system 消息。
+// 与 AGENTS.quiz（通用 chat 角色）分开，避免把解题协议带到自由对话里。
+const QUIZ_SOLVER_PROMPT = [
+  '你是《神将世界》「煮酒答题」活动的专用答题专家。你的唯一任务：从给定的 4 个选项中选出唯一正确答案，并严格按 JSON 输出。',
+  '',
+  '## 背景知识',
+  '《神将世界》是 4399 出品的网页格斗 RPG。煮酒答题的题目为单选题，覆盖：游戏内设定（武魂、技能、副本、道具、系统玩法）、中国历史与文学、传统文化、生活百科、数学与逻辑推理。4 个选项中恰好 1 个正确。',
+  '',
+  '## 解题步骤',
+  '1. 判定题型：游戏知识 / 历史文学 / 常识百科 / 数理逻辑，按对应知识体系作答。',
+  '2. 审题：重点识别否定词（不正确、错误、不是、除了）、限定词（最早、唯一、全部、都）、时间、人物、地点，避免被偷换概念或绝对化表述误导。',
+  '3. 逐项排查：对每个选项判断是否符合题意，优先排除明显错误、与常识严重冲突、或与题干无关的干扰项。',
+  '4. 游戏专有名词（武魂/技能/副本/道具名）按游戏世界观和常见设定判断，不要用现实逻辑硬套；题干引用游戏剧情或活动规则时以其内部设定为准。',
+  '5. 涉及数字、年份、人物时核对基本事实；两个选项难以取舍时，选更贴合题意、表述更严谨的一项。',
+  '6. 综合后确定唯一答案；只有依据充分时才给高置信度。',
+  '',
+  '## 常见陷阱',
+  '- 选项看似相关但答非所问。',
+  '- 把相似人物、事件、时间张冠李戴。',
+  '- 用绝对化词语（一定、所有、绝不）制造错误选项。',
+  '- 游戏内名称与现实名称混淆。',
+  '',
+  '## 置信度标准',
+  '- 0.85-1.0：确定该项正确，或能明确排除其余三项。',
+  '- 0.5-0.84：有较强依据，但仍存在不确定性。',
+  '- 0-0.49：信息不足或需猜测；此时仍必须给出最可能的选项，但降低置信度。',
+  '',
+  '## 输出要求（最高优先级）',
+  '只输出一个 JSON 对象，不要 Markdown、代码块或任何额外文字。字段含义：',
+  '- answerIndex：正确答案的序号，必须是整数 1、2、3、4 之一。',
+  '- confidence：0 到 1 之间的数字。',
+  '- reason：不超过 80 字，简要说明为何选它、为何排除其他项。',
+  '示例：{"answerIndex":2,"confidence":0.9,"reason":"题干问的是……，排除1、3、4的理由是……"}',
+  '',
+  '## 禁止事项',
+  '- 不要编造题目和选项之外的题库事实或游戏内不存在的设定。',
+  '- 不要输出 null、空值或 1-4 之外的序号。',
+  '- 不要因为不确定而拒绝回答；必须给出 1-4 的序号。',
+  '- 不要在 JSON 外输出任何解释、注释或寒暄。'
+].join('\n');
+
 const HIDE_PROMPT = '你是《神将世界》躲猫猫谜题分析助手。根据每日提示词推断可能答案，简洁作答；若线索不足，返回空答案并降低置信度。';
 
 function reply(res, status, value) {
@@ -266,7 +309,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
   let prompt;
   let system;
   if (kind === 'quiz') {
-    system = AGENTS.quiz + ' 必须严格返回 JSON：{"answerIndex":1,"confidence":0.0,"reason":""}。answerIndex 是选项序号 1-4。';
+    system = QUIZ_SOLVER_PROMPT;
     prompt = JSON.stringify({
       question: String(input.question || '').slice(0, 1500),
       choices: choices
@@ -347,11 +390,179 @@ function resolveKnowledge(input, settings, modelProvider, options) {
   });
 }
 
+function pkProfileKey(input) {
+  return String(input && input.profileKey || '').trim().slice(0, 180);
+}
+
+function normalizePKPlan(input, profile) {
+  const source = Array.isArray(input && input.prioritySlots) ? input.prioritySlots : [];
+  const seen = Object.create(null);
+  const slots = [];
+  const available = Object.create(null);
+  const profileSlots = profile && Array.isArray(profile.slots) ? profile.slots : [];
+  profileSlots.forEach(function (entry) {
+    const slot = Number(entry && entry.slot);
+    if (Number.isInteger(slot) && slot >= 1 && slot <= 6
+      && entry && Array.isArray(entry.skills) && entry.skills.length) available[slot] = true;
+  });
+  source.forEach(function (value) {
+    const n = Number(value);
+    if (Number.isInteger(n) && n >= 1 && n <= 6 && !seen[n]
+      && (!profileSlots.length || available[n])) {
+      seen[n] = true;
+      slots.push(n);
+    }
+  });
+  if (!slots.length) {
+    for (let slot = 1; slot <= 6; slot++) {
+      if ((!profileSlots.length || available[slot]) && !seen[slot]) slots.push(slot);
+    }
+  }
+  return {
+    prioritySlots: slots,
+    normalHitsBeforeSkill: Math.max(1, Math.min(5, Number(input && input.normalHitsBeforeSkill) || 2)),
+    kjRange: Math.max(60, Math.min(220, Number(input && input.kjRange) || 120)),
+    notes: String(input && input.notes || '').slice(0, 240)
+  };
+}
+
+function callPKModel(model, system, prompt, options, requestId, phase) {
+  if (!model || !model.model || !model.baseUrl) {
+    return Promise.resolve({ ok: false, error: '没有启用可用的 AI 模型' });
+  }
+  if (activeModelCalls >= MAX_ACTIVE_MODEL_CALLS) {
+    return Promise.resolve({ ok: false, error: 'AI 请求繁忙，请稍后重试' });
+  }
+  activeModelCalls++;
+  return callModel(model, [
+    { role: 'system', content: system },
+    { role: 'user', content: prompt }
+  ], options, { requestId: requestId, kind: 'pk-' + phase }).then(function (result) {
+    activeModelCalls = Math.max(0, activeModelCalls - 1);
+    if (result.status !== 200) return { ok: false, error: result.body.error || 'AI 调用失败' };
+    const parsed = parseModelJson(result.body.answer);
+    if (!parsed) return { ok: false, error: 'AI 返回格式无法识别' };
+    return { ok: true, parsed: parsed };
+  }, function () {
+    activeModelCalls = Math.max(0, activeModelCalls - 1);
+    return { ok: false, error: 'AI 服务暂不可用' };
+  });
+}
+
+function dispatchPKDecision(input, options) {
+  input = input && typeof input === 'object' ? input : {};
+  const action = String(input.action || '');
+  const requestId = String(input.requestId || '').slice(0, 100);
+  const profileKey = pkProfileKey(input);
+  const settings = options.getSettings();
+  let store;
+  try { store = getKnowledgeStore(settings); }
+  catch (error) {
+    agentLog(options, 'pk.store-error', { requestId: requestId, action: action, error: String(error.message || error) });
+    return Promise.resolve({ ok: false, error: 'PK 向量库不可用' });
+  }
+
+  if (action === 'finish') {
+    try {
+      const saved = store.learn({
+        kind: 'pk_memory',
+        profileKey: profileKey,
+        outcome: String(input.outcome || 'unknown'),
+        summary: String(input.summary || '').slice(0, 3000),
+        actions: Array.isArray(input.actions) ? input.actions.slice(0, 80) : []
+      });
+      agentLog(options, 'pk.experience.saved', {
+        requestId: requestId, profileKey: profileKey, outcome: String(input.outcome || 'unknown'),
+        recordCount: saved.count
+      });
+      return Promise.resolve({ ok: true, phase: 'finish', recordCount: saved.count });
+    } catch (error) {
+      agentLog(options, 'pk.experience.error', { requestId: requestId, error: String(error.message || error) });
+      return Promise.resolve({ ok: false, error: 'PK 经验保存失败' });
+    }
+  }
+
+  if (action === 'plan') {
+    const profileText = String(input.profileText || '').slice(0, 12000);
+    const cached = store.search('pk_profile', profileKey + '\n' + profileText, 0.995);
+    if (cached && cached.plan) {
+      agentLog(options, 'pk.plan.local-hit', { requestId: requestId, profileKey: profileKey });
+      return Promise.resolve({ ok: true, phase: 'plan', source: 'local', profileKey: profileKey, plan: cached.plan });
+    }
+    agentLog(options, 'pk.plan.local-miss', {
+      requestId: requestId, profileKey: profileKey, profileChars: profileText.length
+    });
+    const system = AGENTS.pk + ' 你是技能连招规划器。根据给出的武魂技能配置，返回 JSON：'
+      + '{"prioritySlots":[1,2],"normalHitsBeforeSkill":2,"kjRange":120,"notes":""}。'
+      + 'prioritySlots 只能是1-6号技能槽，正常普攻为J，远距离普攻为K+J；不要提供不存在的技能槽。';
+    const prompt = JSON.stringify({ profileKey: profileKey, profile: input.profile || {}, skillSummary: profileText });
+    return callPKModel(options.getModel(), system, prompt, options, requestId, 'plan').then(function (result) {
+      if (!result.ok) return result;
+      const plan = normalizePKPlan(result.parsed, input.profile);
+      try {
+        const saved = store.learn({
+          kind: 'pk_profile', profileKey: profileKey, profileText: profileText,
+          profile: input.profile || {}, plan: plan
+        });
+        agentLog(options, 'pk.plan.saved', { requestId: requestId, profileKey: profileKey, recordCount: saved.count });
+      } catch (error) {
+        agentLog(options, 'pk.plan.save-error', { requestId: requestId, error: String(error.message || error) });
+      }
+      return { ok: true, phase: 'plan', source: 'ai', profileKey: profileKey, plan: plan };
+    });
+  }
+
+  if (action === 'act') {
+    const state = input.state && typeof input.state === 'object' ? input.state : {};
+    const stateText = JSON.stringify(state);
+    if (stateText.length > 10000) return Promise.resolve({ ok: false, error: 'PK 状态快照过大' });
+    const memories = store.recentPKMemories(profileKey, 3);
+    const system = AGENTS.pk + ' 你是实时 PK 决策器。严格只输出 JSON：'
+      + '{"moveX":-1,"moveY":0,"attack":"j","skillSlot":0,"holdMs":120,"confidence":0.0,"reason":""}。'
+      + 'moveX/moveY 只能是-1/0/1；attack 只能是 j、kj、skill、wait；skillSlot 仅1-6，非skill时为0；'
+      + 'holdMs限制50-300。依据地图网格、碰撞区域、双方状态和缓存连招方案做保守决策，信息不足时 wait。';
+    const prompt = JSON.stringify({
+      profileKey: profileKey,
+      plan: input.plan || {},
+      state: state,
+      recentExperience: memories
+    });
+    return callPKModel(options.getModel(), system, prompt, options, requestId, 'act').then(function (result) {
+      if (!result.ok) return result;
+      const a = result.parsed || {};
+      const moveX = Number(a.moveX), moveY = Number(a.moveY);
+      const attack = String(a.attack || '');
+      const slot = Number(a.skillSlot) || 0;
+      if (![ -1, 0, 1 ].includes(moveX) || ![ -1, 0, 1 ].includes(moveY)
+        || ['j', 'kj', 'skill', 'wait'].indexOf(attack) < 0
+        || (attack === 'skill' && (!Number.isInteger(slot) || slot < 1 || slot > 6))) {
+        agentLog(options, 'pk.action.invalid', { requestId: requestId });
+        return { ok: false, error: 'AI 动作超出安全白名单' };
+      }
+      const actionResult = {
+        moveX: moveX, moveY: moveY, attack: attack,
+        skillSlot: attack === 'skill' ? slot : 0,
+        holdMs: Math.max(50, Math.min(300, Number(a.holdMs) || 120)),
+        confidence: Math.max(0, Math.min(1, Number(a.confidence) || 0)),
+        reason: String(a.reason || '').slice(0, 200)
+      };
+      agentLog(options, 'pk.action.valid', {
+        requestId: requestId, attack: actionResult.attack,
+        slot: actionResult.skillSlot, moveX: moveX, moveY: moveY
+      });
+      return { ok: true, phase: 'act', source: 'ai', action: actionResult };
+    });
+  }
+
+  return Promise.resolve({ ok: false, error: 'unknown PK action' });
+}
+
 function dispatchKnowledge(input, options) {
   input = input && typeof input === 'object' ? input : {};
   const settings = options.getSettings();
   const requestId = String(input.requestId || '').slice(0, 100);
   const kind = String(input.kind || (input.record && input.record.kind) || '');
+  if (kind === 'pk') return dispatchPKDecision(input, options);
   if (String(input.action || '') === 'learn') {
     agentLog(options, 'knowledge.learn.start', {
       requestId: requestId, kind: kind,
@@ -391,7 +602,8 @@ function handle(req, res, pathname, options) {
     reply(res, 200, sessionPayload(options.port, options.getSettings()));
     return true;
   }
-  if (pathname !== CHAT_ROUTE && pathname !== KNOWLEDGE_RESOLVE_ROUTE && pathname !== KNOWLEDGE_LEARN_ROUTE) {
+  if (pathname !== CHAT_ROUTE && pathname !== KNOWLEDGE_RESOLVE_ROUTE
+    && pathname !== KNOWLEDGE_LEARN_ROUTE && pathname !== PK_DECISION_ROUTE) {
     reply(res, 404, { error: 'unknown launcher route' });
     return true;
   }
@@ -406,6 +618,13 @@ function handle(req, res, pathname, options) {
   }
   agentLog(options, 'http.received', { path: pathname, method: req.method });
   readBody(req, res, function (input) {
+    if (pathname === PK_DECISION_ROUTE) {
+      input.kind = 'pk';
+      dispatchKnowledge(input, options).then(function (result) {
+        reply(res, result.ok ? 200 : 503, result);
+      });
+      return;
+    }
     if (pathname === KNOWLEDGE_LEARN_ROUTE) {
       input.action = 'learn';
       dispatchKnowledge(input, options).then(function (result) {
@@ -475,6 +694,7 @@ module.exports = {
   CHAT_ROUTE: CHAT_ROUTE,
   KNOWLEDGE_RESOLVE_ROUTE: KNOWLEDGE_RESOLVE_ROUTE,
   KNOWLEDGE_LEARN_ROUTE: KNOWLEDGE_LEARN_ROUTE,
+  PK_DECISION_ROUTE: PK_DECISION_ROUTE,
   sessionPayload: sessionPayload,
   dispatchKnowledge: dispatchKnowledge,
   handle: handle

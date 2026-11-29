@@ -20,6 +20,12 @@ function textOf(record) {
   if (record.kind === 'quiz') {
     return String(record.question || '') + '\n' + (Array.isArray(record.choices) ? record.choices.join('\n') : '');
   }
+  if (record.kind === 'pk_profile') {
+    return String(record.profileKey || '') + '\n' + String(record.profileText || '');
+  }
+  if (record.kind === 'pk_memory') {
+    return String(record.profileKey || '') + '\n' + String(record.summary || '');
+  }
   return String(record.clue || record.hint || '');
 }
 
@@ -67,7 +73,7 @@ function cosine(a, b) {
 }
 
 function safeRecord(record) {
-  if (!record || (record.kind !== 'quiz' && record.kind !== 'hide')) return null;
+  if (!record || !['quiz', 'hide', 'pk_profile', 'pk_memory'].includes(record.kind)) return null;
   const text = textOf(record).trim();
   if (!text) return null;
   if (record.kind === 'quiz') {
@@ -85,6 +91,62 @@ function safeRecord(record) {
       answerText: String(record.answerText || choices[answerIndex - 1] || '').slice(0, 500),
       learnedAt: Number(record.learnedAt) || Date.now(),
       vector: vectorize(String(record.question || '') + '\n' + choices.join('\n'))
+    };
+  }
+  if (record.kind === 'pk_profile') {
+    const profileText = String(record.profileText || '').slice(0, 12000);
+    const profile = record.profile && typeof record.profile === 'object' ? record.profile : {};
+    const rawPlan = record.plan && typeof record.plan === 'object' ? record.plan : {};
+    const available = Object.create(null);
+    const profileSlots = Array.isArray(profile.slots) ? profile.slots : [];
+    profileSlots.forEach(function (entry) {
+      const slot = Number(entry && entry.slot);
+      if (Number.isInteger(slot) && slot >= 1 && slot <= 6
+        && entry && Array.isArray(entry.skills) && entry.skills.length) available[slot] = true;
+    });
+    const prioritySlots = [];
+    (Array.isArray(rawPlan.prioritySlots) ? rawPlan.prioritySlots : []).forEach(function (value) {
+      const slot = Number(value);
+      if (Number.isInteger(slot) && slot >= 1 && slot <= 6
+        && (!profileSlots.length || available[slot]) && prioritySlots.indexOf(slot) < 0) {
+        prioritySlots.push(slot);
+      }
+    });
+    const plan = {
+      prioritySlots: prioritySlots,
+      normalHitsBeforeSkill: Math.max(1, Math.min(5, Number(rawPlan.normalHitsBeforeSkill) || 2)),
+      kjRange: Math.max(60, Math.min(220, Number(rawPlan.kjRange) || 120)),
+      notes: String(rawPlan.notes || '').slice(0, 240)
+    };
+    return {
+      kind: 'pk_profile',
+      profileKey: String(record.profileKey || '').slice(0, 180),
+      profileText: profileText,
+      profile: profile,
+      plan: plan,
+      learnedAt: Number(record.learnedAt) || Date.now(),
+      vector: vectorize(String(record.profileKey || '') + '\n' + profileText)
+    };
+  }
+  if (record.kind === 'pk_memory') {
+    const summary = String(record.summary || '').slice(0, 3000);
+    return {
+      kind: 'pk_memory',
+      profileKey: String(record.profileKey || '').slice(0, 180),
+      outcome: String(record.outcome || 'unknown').slice(0, 20),
+      summary: summary,
+      actions: Array.isArray(record.actions) ? record.actions.slice(0, 80).map(function (action) {
+        action = action && typeof action === 'object' ? action : {};
+        return {
+          attack: ['j', 'kj', 'skill', 'wait'].indexOf(String(action.attack)) >= 0
+            ? String(action.attack) : 'wait',
+          slot: Math.max(0, Math.min(6, Number(action.slot) || 0)),
+          dx: Math.max(-1, Math.min(1, Number(action.dx) || 0)),
+          dy: Math.max(-1, Math.min(1, Number(action.dy) || 0))
+        };
+      }) : [],
+      learnedAt: Number(record.learnedAt) || Date.now(),
+      vector: vectorize(String(record.profileKey || '') + '\n' + summary)
     };
   }
   return {
@@ -110,7 +172,7 @@ function createLocalKnowledgeStore(directory) {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!data || data.version !== 1 || !Array.isArray(data.records)) return [];
       return data.records.filter(function (r) {
-        return r && (r.kind === 'quiz' || r.kind === 'hide')
+        return r && ['quiz', 'hide', 'pk_profile', 'pk_memory'].includes(r.kind)
           && Array.isArray(r.vector) && r.vector.length === DIMENSIONS;
       });
     } catch (_) {
@@ -136,7 +198,8 @@ function writeRecords(records) {
 
   function search(kind, query, minimumScore) {
     const needle = vectorize(query);
-    const threshold = Number(minimumScore) || (kind === 'quiz' ? 0.90 : 0.78);
+    const threshold = Number(minimumScore) || (kind === 'quiz' ? 0.90
+      : (kind === 'pk_profile' ? 0.995 : 0.78));
     let best = null;
     let bestScore = -1;
     const records = readRecords();
@@ -158,12 +221,22 @@ function writeRecords(records) {
       result.answerText = best.answerText;
       result.question = best.question;
       result.choices = best.choices;
-    } else {
+    } else if (kind === 'hide') {
       result.type = best.type;
       result.info = best.info;
       result.answerText = best.answerText;
       result.suggestion = best.suggestion || '';
       result.clue = best.clue;
+    } else if (kind === 'pk_profile') {
+      result.profileKey = best.profileKey;
+      result.profile = best.profile;
+      result.plan = best.plan;
+      result.profileText = best.profileText;
+    } else if (kind === 'pk_memory') {
+      result.profileKey = best.profileKey;
+      result.outcome = best.outcome;
+      result.summary = best.summary;
+      result.actions = best.actions;
     }
     return result;
   }
@@ -191,11 +264,25 @@ function writeRecords(records) {
       count: records.length,
       quizCount: records.filter(function (r) { return r.kind === 'quiz'; }).length,
       hideCount: records.filter(function (r) { return r.kind === 'hide'; }).length,
+      pkProfileCount: records.filter(function (r) { return r.kind === 'pk_profile'; }).length,
+      pkMemoryCount: records.filter(function (r) { return r.kind === 'pk_memory'; }).length,
       file: file
     };
   }
 
-  return { search: search, learn: learn, status: status };
+  function recentPKMemories(profileKey, limit) {
+    const wanted = String(profileKey || '');
+    const max = Math.max(0, Math.min(20, Number(limit) || 5));
+    return readRecords().filter(function (r) {
+      return r.kind === 'pk_memory' && r.profileKey === wanted;
+    }).sort(function (a, b) {
+      return Number(b.learnedAt) - Number(a.learnedAt);
+    }).slice(0, max).map(function (r) {
+      return { outcome: r.outcome, summary: r.summary, actions: r.actions, learnedAt: r.learnedAt };
+    });
+  }
+
+  return { search: search, learn: learn, status: status, recentPKMemories: recentPKMemories };
 }
 
 module.exports = {
