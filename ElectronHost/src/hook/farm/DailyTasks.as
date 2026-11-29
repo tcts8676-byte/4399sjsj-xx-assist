@@ -35,6 +35,7 @@
         private var _dtData:Object = {};
         private var _dtAgentReply:Object = {};
         private var _dtStandalone:String = "";
+        private var _dtStandaloneSuccess:Boolean = false;
         private var _dtDiagMode:String = "idle";
         private var _dtDiagPhase:String = "未运行";
         private var _dtDiagQuestion:int = 0;
@@ -147,6 +148,7 @@
             if (_dtOn) return;
             _dtOn = true;
             _dtStandalone = "";
+            _dtStandaloneSuccess = false;
             _dtDiagMode = "daily";
             _dtDiagPhase = "开始日常功能";
             _dtDiagQuestion = 0;
@@ -183,6 +185,7 @@
             { logLine("[日常测试] 请进入游戏后再启动"); return; }
             _dailyAccount = int(gd["me"]["id"]);
             _dtStandalone = kind;
+            _dtStandaloneSuccess = false;
             _dtDiagMode = kind;
             _dtDiagPhase = "启动";
             _dtDiagQuestion = 0;
@@ -238,14 +241,25 @@
         // ===== 全部完成：收尾并交还 F3 结束流程 =====
         private function dtFinish():void
         {
-            var done:Boolean = _dtState >= 9;
             var standalone:String = _dtStandalone;
+            var standaloneSuccess:Boolean = standalone != "" && _dtStandaloneSuccess;
+            var previousPhase:String = _dtDiagPhase;
+            var previousLast:String = _dtDiagLast;
+            var done:Boolean = standalone != "" ? standaloneSuccess : _dtState >= 9;
             dtStop(done ? "所有日常任务处理完毕" : "日常任务提前结束（状态" + _dtState + "）");
             if (standalone != "")
             {
                 _dtStandalone = "";
+                _dtStandaloneSuccess = false;
+                _dtDiagMode = standalone;
+                _dtDiagPhase = standaloneSuccess
+                    ? (standalone == "quiz" ? "15题全部完成" : "躲猫猫任务完成")
+                    : "测试未完成";
+                if (previousPhase && previousPhase != "启动" && previousPhase != "已完成" && previousPhase != "已停止")
+                    _dtDiagLast = previousPhase + (previousLast ? "：" + previousLast : "");
                 hudUpdate();
-                logLine("[日常测试] " + (standalone == "quiz" ? "煮酒答题" : "躲猫猫") + " 独立测试结束");
+                logLine("[日常测试] " + (standalone == "quiz" ? "煮酒答题" : "躲猫猫")
+                    + (standaloneSuccess ? " 测试完成" : " 测试未完成") + "；" + _dtDiagLast);
                 return;
             }
             dailyTasksFinished(done ? "所有功能已完成" : "功能阶段已结束");
@@ -569,6 +583,7 @@
                     _dtDiagQuestion = 15;
                     _dtDiagPhase = "15题全部完成";
                     _dtDiagLast = "服务端 answerStatus=3";
+                    if (_dtStandalone == "quiz") _dtStandaloneSuccess = true;
                     logLine("[日常任务] 煮酒答题：服务端确认完成全部15题");
                     dtNext();
                     return;
@@ -1458,6 +1473,8 @@
             try
             {
                 if (!_dtData.today || int(_dtData.today["state"]) < 3) return;
+                if (_dtStandalone == "catchcat" && int(_dtData.today["state"]) == 4)
+                    _dtStandaloneSuccess = true;
                 clue = String(_dtData.today["describe"] || "");
             }
             catch (e:Error) { return; }
