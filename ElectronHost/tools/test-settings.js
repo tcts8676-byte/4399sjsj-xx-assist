@@ -21,10 +21,13 @@ async function run() {
   let proxyStarted = false;
 
   try {
-    const store = createSettingsStore(root, safeStorage);
+    const defaultPath = path.join(root, 'program', 'data', 'vector-db');
+    const store = createSettingsStore(root, safeStorage, { defaultVectorStorePath: defaultPath });
+    assert.strictEqual(store.getPublic().answerer.vectorStorePath, defaultPath,
+      'vector store should default under program data directory');
     const result = store.save({
       theme: 'fresh',
-      answerer: { aiAssist: true, vectorStorePath: 'E:\\vector-db' },
+      answerer: { aiAssist: true, vectorStorePath: '' },
       agents: { pk: true, quiz: true, dungeon: false },
       activeModelId: 'deepseek-1',
       models: [
@@ -35,6 +38,7 @@ async function run() {
     });
     assert.strictEqual(result.theme, 'fresh');
     assert.strictEqual(result.answerer.aiAssist, true);
+    assert.strictEqual(result.answerer.vectorStorePath, defaultPath);
     assert.strictEqual(result.models.length, 1, 'invalid model URL should be rejected');
     assert.strictEqual(result.models[0].hasApiKey, true);
     assert.strictEqual(Object.prototype.hasOwnProperty.call(result.models[0], 'apiKey'), false,

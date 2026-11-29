@@ -53,7 +53,9 @@ function dpapi(value, unprotect) {
   return unprotect ? output.toString('utf8') : output.toString('base64');
 }
 
-function createSettingsStore(userDataPath, safeStorage) {
+function createSettingsStore(userDataPath, safeStorage, options) {
+  options = options || {};
+  const defaultVectorStorePath = cleanText(options.defaultVectorStorePath, 1024);
   const file = path.join(userDataPath, 'settings.json');
   let cache = null;
 
@@ -91,6 +93,8 @@ function createSettingsStore(userDataPath, safeStorage) {
     const value = Object.assign(clone(DEFAULTS), raw || {});
     value.answerer = Object.assign({}, DEFAULTS.answerer, value.answerer || {});
     value.agents = Object.assign({}, DEFAULTS.agents, value.agents || {});
+    value.answerer.vectorStorePath = cleanText(value.answerer.vectorStorePath, 1024)
+      || defaultVectorStorePath;
     value.models = Array.isArray(value.models) ? value.models.slice(0, 20) : [];
     value.theme = value.theme === 'fresh' ? 'fresh' : 'current';
     cache = value;
@@ -138,7 +142,8 @@ function createSettingsStore(userDataPath, safeStorage) {
     const next = clone(DEFAULTS);
     next.theme = input.theme === 'fresh' ? 'fresh' : 'current';
     next.answerer.aiAssist = !!(input.answerer && input.answerer.aiAssist);
-    next.answerer.vectorStorePath = cleanText(input.answerer && input.answerer.vectorStorePath, 1024);
+    next.answerer.vectorStorePath = cleanText(input.answerer && input.answerer.vectorStorePath, 1024)
+      || defaultVectorStorePath;
     next.agents = {
       pk: !!(input.agents && input.agents.pk),
       quiz: !!(input.agents && input.agents.quiz),

@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, safeStorage } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const flash = require('./flash');
@@ -69,9 +70,25 @@ let tray = null;
 const trayBusyUsers = new Set();
 let settingsStore = null;
 
+function resolveDefaultVectorStorePath() {
+  const programDir = app.isPackaged ? path.dirname(process.execPath) : app.getAppPath();
+  const preferred = path.join(programDir, 'data', 'vector-db');
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    fs.accessSync(preferred, fs.constants.W_OK);
+    return preferred;
+  } catch (_) {
+    const fallback = path.join(app.getPath('userData'), 'vector-db');
+    try { fs.mkdirSync(fallback, { recursive: true }); } catch (_) { /* report configured path anyway */ }
+    return fallback;
+  }
+}
+
 function getSettingsStore() {
   if (!settingsStore) {
-    settingsStore = settingsStoreModule.createSettingsStore(app.getPath('userData'), safeStorage);
+    settingsStore = settingsStoreModule.createSettingsStore(app.getPath('userData'), safeStorage, {
+      defaultVectorStorePath: resolveDefaultVectorStorePath()
+    });
   }
   return settingsStore;
 }
@@ -678,7 +695,9 @@ async function runDebug() {
 // --- Lifecycle --------------------------------------------------------------
 
 app.whenReady().then(async function () {
-  settingsStore = settingsStoreModule.createSettingsStore(app.getPath('userData'), safeStorage);
+  settingsStore = settingsStoreModule.createSettingsStore(app.getPath('userData'), safeStorage, {
+    defaultVectorStorePath: resolveDefaultVectorStorePath()
+  });
   swfProxy.setSessionProviders(
     function () { return settingsStore.getPublic(); },
     function () { return settingsStore.getRuntimeModel(); }
