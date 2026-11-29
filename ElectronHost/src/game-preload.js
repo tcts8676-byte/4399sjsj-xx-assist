@@ -33,6 +33,8 @@ function evalJS(js) {
 const loc = String(location.href || '');
 const timers = [];
 let mainControllerConnected = false;
+let lastMainAgentStatus = '';
+let lastMenuState = {};
 const isMytGameFrame = /^(sjsj-client\.wanwan4399\.com|sjsj\.4399\.com)$/i
   .test(String(location.hostname || ''));
 
@@ -386,7 +388,8 @@ function buildMenuBar() {
     + '<div id="msubs">' + subTabs + '</div><div id="msubpanes">' + subPanes + '</div>'
     + '</div>'
     + '<div class="mpane" data-pane="pk">' + SHEETS[2].items.map(btnHtml).join('') + '</div>'
-    + '<div class="mpane" data-pane="other">' + SHEETS[3].items.map(btnHtml).join('') + '</div>'
+    + '<div class="mpane" data-pane="other">' + SHEETS[3].items.map(btnHtml).join('')
+    + '<div class="other-status" id="otherstatus">答题：未运行 · 躲猫猫：未运行</div></div>'
     + '</div>';
 
   buildDailyDrops();   // 「更多」浮层挂在 body 上（fixed 定位，避免被菜单条 overflow 裁掉）
@@ -533,7 +536,25 @@ function parseMenuState(json) {
   return o;
 }
 
+function formatDailyDiagnostic(s) {
+  const values = String(s.dtinfo || '').split('~');
+  const mode = values[0] || 'idle';
+  const phase = values[1] || '未运行';
+  const question = Number(values[2]) || 0;
+  const correct = Number(values[3]) || 0;
+  const total = Number(values[4]) || 15;
+  const last = values[5] || '';
+  let line;
+  if (mode === 'quiz') line = '煮酒单测：' + phase + ' · ' + question + '/' + total + '题 · 正确' + correct + (last ? ' · ' + last : '');
+  else if (mode === 'catchcat') line = '躲猫猫单测：' + phase + (last ? ' · ' + last : '');
+  else if (mode === 'daily') line = '一键日常：' + phase + (question > 0 ? ' · 煮酒' + question + '/' + total + '题' : '')
+    + (last ? ' · ' + last : '');
+  else line = '答题：未运行 · 躲猫猫：未运行' + (last ? ' · 上次：' + last : '');
+  return line + (lastMainAgentStatus ? ' · 主控板：' + lastMainAgentStatus : '');
+}
+
 function applyMenuState(s) {
+  lastMenuState = s || {};
   const buttons = document.querySelectorAll('#menubar .mbtn');
   for (let i = 0; i < buttons.length; i++) {
     const b = buttons[i];
@@ -559,8 +580,11 @@ function applyMenuState(s) {
   const dailyLog = document.getElementById('dailylog');
   if (dailyLog) {
     dailyLog.textContent = (s.dailyrunning ? '运行中' : '未运行')
-      + (s.dailystage ? ' | 阶段 ' + s.dailystage : '');
+      + (s.dailystage ? ' | 阶段 ' + s.dailystage : '')
+      + (s.dailystage === 'ACT' ? ' | ' + formatDailyDiagnostic(s) : '');
   }
+  const otherStatus = document.getElementById('otherstatus');
+  if (otherStatus) otherStatus.textContent = formatDailyDiagnostic(s);
 
   // 天命兽面板：开始/关闭按钮 + 副本次数日志
   const start = document.getElementById('tmstart');
@@ -720,6 +744,20 @@ if (loc.indexOf('data:') === 0) {
     mainControllerConnected = !!(value && value.connected);
     updateMainControllerStatus();
   });
+  ipcRenderer.on('game-menu-agent-status', function (e, value) {
+    const kind = value && value.kind === 'quiz' ? '煮酒' : '躲猫猫';
+    if (value && value.action === 'learn') {
+      lastMainAgentStatus = value.ok ? kind + '答案已入库' : kind + '入库失败';
+    } else if (value && value.ok) {
+      const source = value.source === 'local' ? '本地命中' : 'AI已返回';
+      const answer = Number(value.answerIndex) > 0 ? '，选项' + value.answerIndex : '';
+      lastMainAgentStatus = kind + source + answer;
+    } else {
+      lastMainAgentStatus = kind + '未完成：' + String(value && value.error || '无返回').slice(0, 50);
+    }
+    const el = document.getElementById('otherstatus');
+    if (el) el.textContent = formatDailyDiagnostic(lastMenuState) + ' · ' + lastMainAgentStatus;
+  });
   // SWF 提示（"请先进入游戏"等）显示在菜单条上方，3 秒后自动消失
   ipcRenderer.on('game-menu-notify', function (e, msg) {
     notify(msg);
@@ -782,6 +820,9 @@ if (loc.indexOf('data:') === 0) {
     let payload;
     try { payload = JSON.parse(String(payloadText || '{}')); }
     catch (_) { payload = {}; }
+    // The native hook passes agent kind separately from the payload; the HTTP
+    // and IPC contracts both require it on the request object.
+    payload.kind = String(kind || '');
     const action = String(payload.action || 'resolve');
     const route = action === 'learn'
       ? '/www_sjsj/myt/launcher/knowledge/learn'
@@ -793,12 +834,25 @@ if (loc.indexOf('data:') === 0) {
       body: JSON.stringify(payload)
     }).then(function (response) {
       return response.json().then(function (value) {
-        if (!response.ok && !value.error) value.error = '主控板 HTTP ' + response.status;
+        if (!value || typeof value.ok !== 'boolean') throw new Error('非主控板响应');
         return value;
       });
-    }).catch(function (error) {
-      return { ok: false, source: 'none', error: String(error && error.message || error) };
+    }).catch(function () {
+      // A running launcher may have restarted its dynamic proxy after this
+      // game window cached the old port. Fall back to the authenticated app IPC.
+      return ipcRenderer.invoke('game-agent-request', payload).catch(function (error) {
+        return { ok: false, source: 'none', error: String(error && error.message || error) };
+      });
     }).then(function (result) {
+      ipcRenderer.send('game-agent-status', {
+        kind: String(kind),
+        requestId: String(requestId),
+        action: action,
+        ok: !!(result && result.ok),
+        source: String(result && result.source || ''),
+        answerIndex: Number(result && result.answerIndex) || 0,
+        error: String(result && result.error || '').slice(0, 100)
+      });
       if (action === 'learn') return;
       callSwf('mytDailyAgentResult', [String(kind), String(requestId), JSON.stringify(result)]);
     });
@@ -848,15 +902,23 @@ if (loc.indexOf('data:') === 0) {
   // 登录器状态由游戏 frame 通过资源代理同源查询；主控板不可达时菜单显示未连接。
   function probeMainController() {
     if (!isMytGameFrame) return;
+    function report(value) {
+      ipcRenderer.send('game-menu-controller-status', {
+        connected: !!(value && value.ok && value.service === 'maiyatang-game-session'),
+        port: Number(value && value.port) || 0,
+        transport: value && value.port ? 'proxy' : 'ipc'
+      });
+    }
     fetch('/www_sjsj/myt/launcher/session', { method: 'GET', cache: 'no-store' })
       .then(function (response) { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); })
       .then(function (value) {
-        ipcRenderer.send('game-menu-controller-status', {
-          connected: !!(value && value.ok && value.service === 'maiyatang-game-session'),
-          port: Number(value && value.port) || 0
-        });
+        if (!value || value.service !== 'maiyatang-game-session') throw new Error('unexpected session response');
+        report(value);
       })
-      .catch(function () { ipcRenderer.send('game-menu-controller-status', { connected: false }); });
+      .catch(function () {
+        ipcRenderer.invoke('game-session-status').then(report)
+          .catch(function () { ipcRenderer.send('game-menu-controller-status', { connected: false }); });
+      });
   }
   probeMainController();
   const controllerTimer = setInterval(probeMainController, 5000);

@@ -127,6 +127,22 @@ function getKnowledgeStore(settings) {
   return createLocalKnowledgeStore(dir);
 }
 
+function sessionPayload(port, settings) {
+  const selected = settings && Array.isArray(settings.models)
+    ? settings.models.find(function (item) { return item.id === settings.activeModelId; })
+    : null;
+  return {
+    ok: true,
+    service: 'maiyatang-game-session',
+    port: Number(port) || 0,
+    agents: { pk: true, quiz: true, dungeon: true },
+    answerer: { aiAssist: !!(settings.answerer && settings.answerer.aiAssist) },
+    model: selected ? {
+      id: selected.id, name: selected.name, provider: selected.provider, model: selected.model
+    } : null
+  };
+}
+
 function parseModelJson(answer) {
   const text = String(answer || '').trim();
   const start = text.indexOf('{');
@@ -135,7 +151,7 @@ function parseModelJson(answer) {
   try { return JSON.parse(text.slice(start, end + 1)); } catch (_) { return null; }
 }
 
-function resolveKnowledge(input, settings, model) {
+function resolveKnowledge(input, settings, modelProvider) {
   const kind = String(input && input.kind || '');
   if (kind !== 'quiz' && kind !== 'hide') {
     return Promise.resolve({ status: 400, body: { ok: false, error: 'kind must be quiz or hide' } });
@@ -158,6 +174,8 @@ function resolveKnowledge(input, settings, model) {
   if (kind === 'quiz' && !(settings.answerer && settings.answerer.aiAssist)) {
     return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: 'AI 辅助答题已关闭' } });
   }
+  // Resolve credentials only after local search misses and an AI call is needed.
+  const model = typeof modelProvider === 'function' ? modelProvider() : modelProvider;
   if (!model || !model.model || !model.baseUrl) {
     return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: '尚未配置启用模型' } });
   }
@@ -229,6 +247,25 @@ function resolveKnowledge(input, settings, model) {
   });
 }
 
+function dispatchKnowledge(input, options) {
+  input = input && typeof input === 'object' ? input : {};
+  const settings = options.getSettings();
+  if (String(input.action || '') === 'learn') {
+    try {
+      const store = getKnowledgeStore(settings);
+      const record = input.record && typeof input.record === 'object' ? input.record : input;
+      return Promise.resolve(Object.assign({ ok: true }, store.learn(record)));
+    } catch (error) {
+      return Promise.resolve({ ok: false, error: error.message || 'knowledge record rejected' });
+    }
+  }
+  return resolveKnowledge(input, settings, options.getModel).then(function (result) {
+    return result.body;
+  }).catch(function () {
+    return { ok: false, error: '知识检索服务失败' };
+  });
+}
+
 function handle(req, res, pathname, options) {
   if (pathname.indexOf(PREFIX + '/') !== 0) return false;
   if (pathname === ROUTE) {
@@ -236,16 +273,7 @@ function handle(req, res, pathname, options) {
       reply(res, 405, { error: 'GET only' });
       return true;
     }
-    const settings = options.getSettings();
-    const model = options.getModel();
-    reply(res, 200, {
-      ok: true,
-      service: 'maiyatang-game-session',
-      port: options.port,
-      agents: { pk: true, quiz: true, dungeon: true },
-      answerer: { aiAssist: !!settings.answerer.aiAssist },
-      model: model ? { id: model.id, name: model.name, provider: model.provider, model: model.model } : null
-    });
+    reply(res, 200, sessionPayload(options.port, options.getSettings()));
     return true;
   }
   if (pathname !== CHAT_ROUTE && pathname !== KNOWLEDGE_RESOLVE_ROUTE && pathname !== KNOWLEDGE_LEARN_ROUTE) {
@@ -261,23 +289,16 @@ function handle(req, res, pathname, options) {
     return true;
   }
   readBody(req, res, function (input) {
-    const settings = options.getSettings();
     if (pathname === KNOWLEDGE_LEARN_ROUTE) {
-      try {
-        const store = getKnowledgeStore(settings);
-        const record = input && input.record && typeof input.record === 'object' ? input.record : input;
-        reply(res, 200, Object.assign({ ok: true }, store.learn(record)));
-      } catch (error) {
-        reply(res, 400, { ok: false, error: error.message || 'knowledge record rejected' });
-      }
+      input.action = 'learn';
+      dispatchKnowledge(input, options).then(function (result) {
+        reply(res, result.ok ? 200 : 400, result);
+      });
       return;
     }
     if (pathname === KNOWLEDGE_RESOLVE_ROUTE) {
-      const model = options.getModel();
-      resolveKnowledge(input, settings, model).then(function (result) {
-        reply(res, result.status, result.body);
-      }).catch(function () {
-        reply(res, 502, { ok: false, error: '知识检索服务失败' });
+      dispatchKnowledge(input, options).then(function (result) {
+        reply(res, result.ok ? 200 : 503, result);
       });
       return;
     }
@@ -337,5 +358,7 @@ module.exports = {
   CHAT_ROUTE: CHAT_ROUTE,
   KNOWLEDGE_RESOLVE_ROUTE: KNOWLEDGE_RESOLVE_ROUTE,
   KNOWLEDGE_LEARN_ROUTE: KNOWLEDGE_LEARN_ROUTE,
+  sessionPayload: sessionPayload,
+  dispatchKnowledge: dispatchKnowledge,
   handle: handle
 };

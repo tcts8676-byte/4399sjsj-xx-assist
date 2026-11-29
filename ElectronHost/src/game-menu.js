@@ -109,6 +109,22 @@ function register(ipcMain, findByWcId) {
     const status = { connected: !!(value && value.connected), port: Number(value && value.port) || 0 };
     try { gw.win.webContents.send('game-menu-controller-status', status); } catch (err) { /* ignore */ }
   });
+
+  // 仅转发检索/模型的摘要状态，不回传题目正文或 API Key。
+  ipcMain.on('game-agent-status', function (e, value) {
+    const gw = findByWcId(e.sender.id);
+    if (!gw || !gw.win || gw.win.isDestroyed()) return;
+    const status = {
+      kind: value && value.kind === 'quiz' ? 'quiz' : 'hide',
+      requestId: String(value && value.requestId || '').slice(0, 100),
+      action: value && value.action === 'learn' ? 'learn' : 'resolve',
+      ok: !!(value && value.ok),
+      source: String(value && value.source || '').slice(0, 20),
+      answerIndex: Number(value && value.answerIndex) || 0,
+      error: String(value && value.error || '').slice(0, 100)
+    };
+    try { gw.win.webContents.send('game-menu-agent-status', status); } catch (err) { /* ignore */ }
+  });
 }
 
 module.exports = { register: register, ALLOWED: ALLOWED };

@@ -165,6 +165,7 @@ package
             a.push("daily=" + (_dailyOn ? 1 : 0));
             a.push("bonfiretest=" + ((_dtOn && _dtStandalone == "quiz") ? 1 : 0));
             a.push("catchcattest=" + ((_dtOn && _dtStandalone == "catchcat") ? 1 : 0));
+            a.push("dtinfo=" + dtDiagnostic());
             // 基础页：当前所在副本 ID（RoomControl.stateData.roomType）
             var curPassId:int = 0;
             try

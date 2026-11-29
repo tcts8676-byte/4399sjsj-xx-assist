@@ -11,6 +11,7 @@ const { GameWindowManager, GAME_URL, findByWcId } = require('./game-window');
 const logger = require('./logger');
 const resourceManager = require('./resource-manager');
 const swfProxy = require('./swf-proxy');
+const gameSessionBridge = require('./game-session-bridge');
 const localLearning = require('./local-learning');
 const trayModule = require('./tray');
 const settingsStoreModule = require('./settings-store');
@@ -498,6 +499,23 @@ ipcMain.handle('settings:runtime', function () {
     gameWindows: manager.windows.length,
     route: '/www_sjsj/myt/launcher/session'
   };
+});
+
+// Preload also has an IPC fallback for a game window whose cached proxy port
+// went stale while the login controller remained alive.
+ipcMain.handle('game-session-status', function (e) {
+  if (!findByWcId(e.sender.id)) return { ok: false, service: '' };
+  const store = getSettingsStore();
+  return gameSessionBridge.sessionPayload(swfProxy.getPort(), store.getPublic());
+});
+
+ipcMain.handle('game-agent-request', async function (e, input) {
+  if (!findByWcId(e.sender.id)) return { ok: false, error: 'game window required' };
+  const store = getSettingsStore();
+  return gameSessionBridge.dispatchKnowledge(input, {
+    getSettings: function () { return store.getPublic(); },
+    getModel: function () { return store.getRuntimeModel(); }
+  });
 });
 
 ipcMain.handle('settings:pick-vector-dir', async function () {

@@ -35,6 +35,12 @@
         private var _dtData:Object = {};
         private var _dtAgentReply:Object = {};
         private var _dtStandalone:String = "";
+        private var _dtDiagMode:String = "idle";
+        private var _dtDiagPhase:String = "未运行";
+        private var _dtDiagQuestion:int = 0;
+        private var _dtDiagCorrect:int = 0;
+        private var _dtDiagTotal:int = 15;
+        private var _dtDiagLast:String = "";
         private var _dtPassId:int = 0;          // 当前战斗副本（过关斩将/猎魂）
         private var _dtCombat:FarmFight;        // 战斗引用（复用 farm() 共享核心）
         private var _dtHookRewardInfo:Object = null;   // 5434 奖励回包钩子 {original, wrapper}
@@ -141,6 +147,12 @@
             if (_dtOn) return;
             _dtOn = true;
             _dtStandalone = "";
+            _dtDiagMode = "daily";
+            _dtDiagPhase = "开始日常功能";
+            _dtDiagQuestion = 0;
+            _dtDiagCorrect = 0;
+            _dtDiagTotal = 15;
+            _dtDiagLast = "准备依次执行勾选功能";
             _dtState = 1; _dtSub = 0; _dtData = {};
             _dtSince = getTimer(); _dtStartAt = _dtSince;
             _dtPassId = 0;
@@ -171,6 +183,12 @@
             { logLine("[日常测试] 请进入游戏后再启动"); return; }
             _dailyAccount = int(gd["me"]["id"]);
             _dtStandalone = kind;
+            _dtDiagMode = kind;
+            _dtDiagPhase = "启动";
+            _dtDiagQuestion = 0;
+            _dtDiagCorrect = 0;
+            _dtDiagTotal = 15;
+            _dtDiagLast = kind == "quiz" ? "煮酒答题单项测试" : "躲猫猫单项测试";
             _dtOn = true;
             _dtState = kind == "quiz" ? 3 : 7;
             _dtSub = 0;
@@ -203,9 +221,18 @@
             dtUnhookReward();                          // 还原 5434 回包
             dtUnhookKillOne();                         // 还原 5430 回包
             _dtState = 0; _dtSub = 0;
+            _dtDiagPhase = reason.indexOf("所有") >= 0 ? "已完成" : "已停止";
+            _dtDiagLast = reason;
             _dtStandalone = "";
             logLine("[日常任务] " + reason);
             hudUpdate();
+        }
+
+        public function dtDiagnostic():String
+        {
+            function safe(v:String):String { return String(v || "").replace(/~/g, " ").replace(/\|/g, "/"); }
+            return safe(_dtDiagMode) + "~" + safe(_dtDiagPhase) + "~" + _dtDiagQuestion
+                + "~" + _dtDiagCorrect + "~" + _dtDiagTotal + "~" + safe(_dtDiagLast);
         }
 
         // ===== 全部完成：收尾并交还 F3 结束流程 =====
@@ -232,9 +259,25 @@
                 if (!_dtOn || !requestId) return;
                 var value:Object = JSON.parse(String(resultJson || "{}"));
                 if (kind == "quiz" && String(_dtData.quizRequestId || "") == requestId)
+                {
                     _dtData.quizAgentReply = value;
+                    _dtDiagPhase = Boolean(value["ok"])
+                        ? (String(value["source"] || "") == "local" ? "本地题库命中" : "AI已返回答案")
+                        : "主控板未返回答案";
+                    _dtDiagLast = Boolean(value["ok"])
+                        ? "来源=" + String(value["source"] || "AI") + " 选项=" + int(value["answerIndex"])
+                        : String(value["error"] || "未知错误");
+                }
                 else if (kind == "hide" && String(_dtData.hideRequestId || "") == requestId)
+                {
                     _dtData.hideAgentReply = value;
+                    _dtDiagPhase = Boolean(value["ok"])
+                        ? (String(value["source"] || "") == "local" ? "躲猫猫本地命中" : "躲猫猫AI已分析")
+                        : "躲猫猫分析失败";
+                    _dtDiagLast = Boolean(value["ok"])
+                        ? String(value["answerText"] || "已获得目标")
+                        : String(value["error"] || "未知错误");
+                }
             }
             catch (e:Error) { logLine("[主控板] Agent结果解析失败: " + e.message); }
         }
@@ -373,12 +416,24 @@
         {
             try
             {
+                // kind 单独作为 ExternalInterface 参数，也复制到 JSON body，
+                // 这样 HTTP/IPC 两条传输路径都能正确分流 quiz/hide。
+                payload["kind"] = kind;
                 if (ExternalInterface.available)
                     ExternalInterface.call("mytDailyAgentRequest", kind, requestId, JSON.stringify(payload));
                 else
+                {
+                    _dtDiagPhase = "主控板不可达";
+                    _dtDiagLast = "ExternalInterface 不可用";
                     logLine("[主控板] ExternalInterface 不可用，无法请求" + kind + "Agent");
+                }
             }
-            catch (e:Error) { logLine("[主控板] 请求" + kind + "Agent失败: " + e.message); }
+            catch (e:Error)
+            {
+                _dtDiagPhase = "主控板请求失败";
+                _dtDiagLast = e.message;
+                logLine("[主控板] 请求" + kind + "Agent失败: " + e.message);
+            }
         }
 
         private function dtLearnBonfireAnswer(bf:*):void
@@ -403,6 +458,11 @@
             dtRequestMainAgent("quiz", reqId, record);
             _dtData.quizLearned = true;
             _dtData.quizCorrectAt = getTimer();
+            var selectedIndex:int = int(bf["selectAnswerIndex"]);
+            if (selectedIndex == answerIndex) _dtDiagCorrect++;
+            _dtDiagPhase = "服务器已判题";
+            _dtDiagLast = "第" + _dtDiagQuestion + "题正确答案 " + answerIndex
+                + "，所选" + selectedIndex + (selectedIndex == answerIndex ? "（正确）" : "（错误）");
             logLine("[煮酒答题] 服务端正确答案已回传主控板并写入本地题库，题目=" + _dtData.quizQuestionId
                 + " 答案=" + answerIndex);
         }
@@ -418,6 +478,8 @@
             try { status = int(bf["answerStatus"]); } catch (e:Error) { }
             if (_dtSub == 0)
             {
+                _dtDiagPhase = "启动煮酒答题";
+                _dtDiagLast = "请求开启答题";
                 try
                 {
                     var send:* = def("newFunc.bonFire.BonFireSend");
@@ -443,6 +505,9 @@
                 dtLearnBonfireAnswer(bf);
                 if (status == 3)
                 {
+                    _dtDiagQuestion = 15;
+                    _dtDiagPhase = "15题全部完成";
+                    _dtDiagLast = "服务端 answerStatus=3";
                     logLine("[日常任务] 煮酒答题：服务端确认完成全部15题");
                     dtNext();
                     return;
@@ -455,6 +520,8 @@
                     {
                         def("newFunc.bonFire.BonFireSend")["sendBonFireAnswerData"]();
                         _dtData.quizNextRequestedId = int(_dtData.quizQuestionId);
+                        _dtDiagPhase = "等待下一题";
+                        _dtDiagLast = "第" + _dtDiagQuestion + "题后等待3秒，已请求下一题";
                         logLine("[日常任务] 煮酒答题：等待3秒后请求下一题，已完成 "
                             + int(bf["questionIndex"]) + "/15");
                     }
@@ -470,9 +537,14 @@
                     {
                         // 上一题确认后，按答题器规则留满 3 秒再切到下一题。
                         if (int(_dtData.quizCorrectAt) > 0 && now - int(_dtData.quizCorrectAt) < 3000) return;
+                        _dtDiagQuestion = int(bf["questionIndex"]);
+                        _dtDiagPhase = "本地题库检索";
+                        _dtDiagLast = "收到第" + _dtDiagQuestion + "/15题 id=" + qid;
                         var q:* = bf["getQuestionDataById"](qid);
                         if (!q)
                         {
+                            _dtDiagPhase = "题目数据缺失";
+                            _dtDiagLast = "本地题目资源缺失 id=" + qid;
                             logLine("[日常任务] 煮酒答题：本地题目资源缺失 id=" + qid + "，跳过此题");
                             _dtData.quizQuestionId = qid;
                             _dtData.quizSent = false;
@@ -493,11 +565,14 @@
                             _dtData.quizSent = false;
                             _dtData.quizLearned = false;
                             _dtData.quizNextRequestedId = 0;
+                            _dtSince = now;
                             try { bf["answerIndex"] = 0; } catch (resetAnswer:Error) { }
                             dtRequestMainAgent("quiz", String(_dtData.quizRequestId), {
                                 action:"resolve", questionId:qid,
                                 question:String(_dtData.quizQuestion), choices:choices
                             });
+                            _dtDiagPhase = "等待本地/AI答案";
+                            _dtDiagLast = "第" + _dtDiagQuestion + "题已发送主控板查询";
                             logLine("[日常任务] 煮酒答题：正在查询本地题库/主控板 AI，题目=" + qid);
                         }
                     }
@@ -514,6 +589,9 @@
                                 _dtData.quizSent = true;
                                 _dtData.quizSentAt = now;
                                 _dtData.answers = int(_dtData.answers) + 1;
+                                _dtDiagPhase = "答案已提交，等待判题";
+                                _dtDiagLast = "第" + _dtDiagQuestion + "/15题 来源="
+                                    + String(agentReply["source"] || "AI") + " 选项=" + selected;
                                 logLine("[日常任务] 煮酒答题：" + String(agentReply["source"] || "AI")
                                     + "选择答案" + selected + " 第" + _dtData.answers + "题");
                             }
@@ -525,6 +603,8 @@
                         }
                         else if (!Boolean(agentReply["pending"]))
                         {
+                            _dtDiagPhase = "答案请求失败";
+                            _dtDiagLast = String(agentReply["error"] || "未得到可用答案");
                             logLine("[日常任务] 煮酒答题：主控板未能给出答案（" + String(agentReply["error"] || "未知原因")
                                 + "），不再随机作答");
                             dtNext();
@@ -534,6 +614,8 @@
                     // AI/本地库查询和服务端判题都有超时上限，避免拖住后续功能。
                     if (!_dtData.quizSent && qid > 0 && now - int(_dtData.quizRequestedAt) > 45000)
                     {
+                        _dtDiagPhase = "答案查询超时";
+                        _dtDiagLast = "第" + _dtDiagQuestion + "题未收到本地/AI答案";
                         logLine("[日常任务] 煮酒答题：等待主控板答案超时，不随机作答");
                         dtNext();
                         return;
@@ -541,6 +623,8 @@
                     if (_dtData.quizSent && now - int(_dtData.quizSentAt) > 30000
                         && int(bf["answerIndex"]) <= 0 && int(bf["questionId"]) == int(_dtData.quizQuestionId))
                     {
+                        _dtDiagPhase = "服务端判题超时";
+                        _dtDiagLast = "第" + _dtDiagQuestion + "题等待正确答案回包超时";
                         logLine("[日常任务] 煮酒答题：服务端判题超时，跳过后续题目");
                         dtNext();
                         return;

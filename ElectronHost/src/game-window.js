@@ -403,6 +403,7 @@ class GameWindow {
         + '.basicwrap{display:flex!important;flex:0 0 100%!important;align-items:stretch!important;gap:8px!important;min-height:64px!important}'
         + '.basicleft{flex:1!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:3px!important;padding:6px 10px!important;background:#e0eedd!important;border:1px solid #66a366!important;border-radius:4px!important;overflow-y:auto!important;overflow-x:hidden!important}'
         + '.basicright{flex:0 0 auto!important;display:flex!important;flex-direction:column!important;justify-content:center!important;gap:6px!important;padding:6px 12px!important;background:#ffe8e8!important;border:1px solid #cc6666!important;border-radius:4px!important}'
+        + '.other-status{flex:0 0 100%!important;max-height:26px!important;overflow:hidden!important;white-space:nowrap!important;text-overflow:ellipsis!important;padding:3px 8px!important;font:11px/18px "Microsoft YaHei",sans-serif!important;color:#275b3a!important;background:#f1f8f3!important;border:1px solid #c8ddce!important;border-radius:4px!important}'
         + '.soultitle{font:bold 13px/20px "Microsoft YaHei",sans-serif!important;color:#1a4d1a!important;white-space:nowrap!important;overflow:hidden!important;text-overflow:ellipsis!important}'
         + '#controllerstatus{font-size:11px!important;color:#246b45!important}'
         + '#controllerstatus.controller-offline{color:#a85b4b!important}'

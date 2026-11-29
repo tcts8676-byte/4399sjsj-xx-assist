@@ -15,7 +15,11 @@ async function run() {
   const safeStorage = {
     isEncryptionAvailable: function () { return true; },
     encryptString: function (value) { return Buffer.from('test:' + value); },
-    decryptString: function (value) { return value.toString('utf8').slice(5); }
+    decryptCalls: 0,
+    decryptString: function (value) {
+      this.decryptCalls++;
+      return value.toString('utf8').slice(5);
+    }
   };
   let modelServer = null;
   let proxyStarted = false;
@@ -49,6 +53,9 @@ async function run() {
     assert.ok(disk.indexOf('apiKeyEncrypted') >= 0);
     assert.strictEqual(disk.indexOf('secret-test-key'), -1, 'API key must be encrypted when encryption is available');
     assert.strictEqual(store.getRuntimeModel().model, 'deepseek-chat');
+    assert.strictEqual(safeStorage.decryptCalls, 1);
+    store.getRuntimeModel();
+    assert.strictEqual(safeStorage.decryptCalls, 1, 'runtime key decryption should be cached');
 
     if (process.platform === 'win32') {
       const dpapiStore = createSettingsStore(path.join(root, 'dpapi'), null);
@@ -71,10 +78,11 @@ async function run() {
       writeHead: function (code) { sessionCode = code; },
       end: function (body) { sessionBody = body.toString(); this.writableEnded = true; }
     };
+    const decryptsBeforeStatus = safeStorage.decryptCalls;
     assert.strictEqual(sessionBridge.handle({ method: 'GET' }, sessionRes, sessionBridge.ROUTE, {
       port: 43821,
       getSettings: store.getPublic,
-      getModel: store.getRuntimeModel
+      getModel: function () { throw new Error('status poll must not decrypt or read private model credentials'); }
     }), true);
     const session = JSON.parse(sessionBody);
     assert.strictEqual(sessionCode, 200);
@@ -82,7 +90,10 @@ async function run() {
     assert.strictEqual(session.agents.pk, true);
     assert.strictEqual(session.agents.quiz, true);
     assert.strictEqual(session.agents.dungeon, true);
+    assert.strictEqual(session.model.id, 'deepseek-1');
     assert.strictEqual(JSON.stringify(session).indexOf('secret-test-key'), -1);
+    assert.strictEqual(safeStorage.decryptCalls, decryptsBeforeStatus,
+      'status polling must not decrypt API keys');
 
     let receivedAuthorization = '';
     modelServer = http.createServer(function (req, res) {
@@ -220,6 +231,14 @@ async function run() {
     });
     assert.strictEqual(aiHide.body.source, 'ai');
     assert.ok(aiHide.body.answerText.indexOf('桃源村') >= 0);
+
+    const ipcFallback = await sessionBridge.dispatchKnowledge({
+      kind: 'quiz',
+      question: '题库命中测试题：赤壁之战的主将是谁？',
+      choices: ['周瑜', '吕布', '关羽', '赵云']
+    }, { getSettings: modelStore.getPublic, getModel: modelStore.getRuntimeModel });
+    assert.strictEqual(ipcFallback.source, 'local');
+    assert.strictEqual(ipcFallback.answerIndex, 1);
 
     swfProxy.setSessionProviders(modelStore.getPublic, modelStore.getRuntimeModel);
     await swfProxy.start({ log: function () {} });

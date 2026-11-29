@@ -58,6 +58,7 @@ function createSettingsStore(userDataPath, safeStorage, options) {
   const defaultVectorStorePath = cleanText(options.defaultVectorStorePath, 1024);
   const file = path.join(userDataPath, 'settings.json');
   let cache = null;
+  let decryptedKeys = Object.create(null);
 
   function decryptKey(model) {
     if (!model) return '';
@@ -76,6 +77,15 @@ function createSettingsStore(userDataPath, safeStorage, options) {
       try { return safeStorage.decryptString(Buffer.from(model.apiKeyEncrypted, 'base64')); } catch (_) { return ''; }
     }
     return '';
+  }
+
+  function getCachedKey(model) {
+    if (!model) return '';
+    const id = cleanText(model.id, 80);
+    if (id && Object.prototype.hasOwnProperty.call(decryptedKeys, id)) return decryptedKeys[id];
+    const key = decryptKey(model);
+    if (id) decryptedKeys[id] = key;
+    return key;
   }
 
   function encodeKey(key) {
@@ -107,6 +117,7 @@ function createSettingsStore(userDataPath, safeStorage, options) {
     fs.writeFileSync(temp, JSON.stringify(value, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(temp, file);
     cache = value;
+    decryptedKeys = Object.create(null);
   }
 
   function getPublic() {
@@ -130,7 +141,9 @@ function createSettingsStore(userDataPath, safeStorage, options) {
           provider: cleanText(m.provider, 30),
           baseUrl: cleanText(m.baseUrl, 300),
           model: cleanText(m.model, 120),
-          hasApiKey: !!decryptKey(m)
+          // Do not launch DPAPI/PowerShell just to paint the UI or service a
+          // five-second game status poll. Presence of the encrypted blob is enough.
+          hasApiKey: !!m.apiKeyEncrypted
         };
       })
     };
@@ -159,7 +172,7 @@ function createSettingsStore(userDataPath, safeStorage, options) {
       if (!validBaseUrl(baseUrl)) return;
       seen[id] = true;
       const oldModel = oldById[id];
-      const key = cleanText(m.apiKey, 2048) || decryptKey(oldModel);
+      const key = cleanText(m.apiKey, 2048);
       const record = {
         id: id,
         name: cleanText(m.name, 80) || '自定义模型',
@@ -168,6 +181,7 @@ function createSettingsStore(userDataPath, safeStorage, options) {
         model: cleanText(m.model, 120)
       };
       if (key) Object.assign(record, encodeKey(key));
+      else if (oldModel && oldModel.apiKeyEncrypted) record.apiKeyEncrypted = oldModel.apiKeyEncrypted;
       models.push(record);
     });
     next.models = models;
@@ -187,7 +201,7 @@ function createSettingsStore(userDataPath, safeStorage, options) {
       provider: model.provider,
       baseUrl: model.baseUrl,
       model: model.model,
-      apiKey: decryptKey(model)
+      apiKey: getCachedKey(model)
     };
   }
 

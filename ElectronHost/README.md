@@ -13,13 +13,13 @@
 
 ## 游戏会话与 Agent 接口
 
-登录器复用游戏窗口已有的本地资源代理端口：启动时由系统分配空闲端口，监听地址固定为 `127.0.0.1`，不对局域网开放。所有游戏窗口通过各自 Electron session 的代理设置访问它。
+登录器复用游戏窗口已有的本地资源代理端口：启动时由系统分配空闲端口，监听地址固定为 `127.0.0.1`，不对局域网开放。所有游戏窗口通过各自 Electron session 的代理设置访问它；若旧游戏窗口仍缓存失效端口，Agent 请求和连接状态会回退到受控的 Electron IPC。
 
-- `GET /www_sjsj/myt/launcher/session`：读取当前会话的 Agent 开关、启用模型基本信息和动态端口；不返回 API Key。
+- `GET /www_sjsj/myt/launcher/session`：读取当前会话的 Agent 能力、启用模型基本信息和动态端口；不返回 API Key。
 - `POST /www_sjsj/myt/launcher/agent/chat`：OpenAI 兼容模型调用入口。JSON 支持 `{"agent":"pk|quiz|dungeon","prompt":"..."}` 或 `messages` 数组。仅接受游戏站点 Origin；答题 Agent 还要求「AI 辅助答题」开启。服务端限制请求体、消息量、模型响应大小及并发数。
 - `POST /www_sjsj/myt/launcher/knowledge/resolve` / `knowledge/learn`：游戏端按题目/提示先检索本地向量库；未命中时用当前模型分析；服务端正确答案回传后写入本地库。
 
-Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高难副本专家），默认常开。煮酒答题在提交后用服务端下发的正确选项学习；躲猫猫在服务端状态确认完成后保存提示词与服务器任务答案。
+Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高难副本专家），默认常开。「其他」Sheet 可单独测试煮酒和躲猫猫；诊断行显示本地命中/AI 回答/提交/判题/写库状态与题数进度。煮酒答题在提交后用服务端下发的正确选项学习；躲猫猫在服务端状态确认完成后保存提示词与服务器任务答案。
 
 ## 验证
 
