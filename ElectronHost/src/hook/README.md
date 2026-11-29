@@ -18,14 +18,16 @@
 ## 日常 UI 重做（2026-11-29）
 
 - 底部菜单「刷材料 → 日常」由单按钮改为自定义面板：
-  - **副本列表（多选，左栏）**：`DAILY_DUNGEONS` 内置在 `src/game-preload.js`，名称为分组名，勾选后展开为多个 ID 传给 SWF：
-    - `神君营副本` = 122902 + 217942 + 217922
+  - **副本（左栏平铺 + 「更多」浮层）**：`DAILY_GROUPS` 内置在 `src/game-preload.js`，平铺只显示 4 个分组主勾选，点右侧「更多▾」弹出 `position:fixed` 浮层（挂在 `body` 上、弹在菜单条上方，不占面板高度也不被 `#menubar` 的 `overflow:hidden` 裁掉），里面是组内具体副本的细勾选：
+    - `神君营副本` = 122902(动动停) + 217942(极速大作战) + 217922(勇斗树妖)
     - `日常副本` = 700003(兵贵神速) + 710003(秣马厉兵) + 730002(剑冢) + 181082(灵武秘境) + 280032(堕落树妖（简单）)
     - `天命兽3副本` = 290092(天命神鹿) + 290042(天命鲮龙) + 290142(天命巨蟒)
-    - `活动副本` = 日常脚本从活动渠道动态获取的副本（`source=="activity"`），经 `DailyDungeonPlan.userIncludeActivity` 开关放行
+    - `活动副本` = 日常脚本从活动渠道动态获取的副本（token `activity`），经 `DailyDungeonPlan.userIncludeActivity` 开关放行
+    - 联动：点分组主勾选 → 组内细项全选/全不选；点细项 → 回写主勾选（部分选中显示半选）。执行时只收集**勾上的细项**，同值去重。
     - 290094 已从列表删除（本地资源查不到名称）。
+  - **功能（右栏平铺 + 「更多」浮层）**：平铺前 5 个（城池赠心/魂力品质/技能灵炼/煮酒答题/研习心法），其余 4 个在「更多▾」浮层里，勾选状态两侧共用收集。
   - 所有项**默认全勾选**；取消勾选的分组/功能不执行，`pass`/`feat` 全不选时表示什么都不做（不再是"全不选=全部"）。opts 里的 `activity` 是活动副本开关，`DailyDungeonPlan.setUserPasses()` 把其余字符串 ID 转成 int 后过滤 `jobs()`。
-  - 布局：副本分组在左栏、功能勾选在右栏，底部一行状态 + 一键日常按钮（不再有下方被裁掉的列表）。
+  - 布局（`game-window.js` CSS）：`.dailywrap` 固定 72px = 上面左右两栏 `.dailycol`（平铺 `.dailyflat` + `.dropbtn`）+ 底部 `.dailybar`（左执行日志 `#dailylog` + 右「一键日常」按钮）。注意 `#mpane` 是横向 flex 且 wrap，`#msubpanes` 必须是 `flex-basis:100%`（占满一行宽度）+ `height:72px`，写成 `flex:0 0 72px` 会把宽度压成 72px。
   - **基础页**：新增「当前副本ID」，由 `mytState()` 的 `curpass=` 键读取 `RoomControl.stateData.roomType`，进副本后实时显示。
   - **功能（多选）**：城池赠心 + 日常任务 8 项（魂力品质/技能灵炼/煮酒答题/研习心法/卧龙塔/过关斩将/躲猫猫/领日常奖），经 `feat=` 传递；`gift` 控制 `DailyFarm.giftEnabled`，1-8 控制 `DailyTasks.enabledStates`（未勾选的 `dtTick()` 状态直接跳过）。
   - **一键日常**：`dailystart` → `daily_config` → `mytDailyStart(opts)` → `stopOtherScripts` + `toggleDaily()`，再点变「停止日常」。opts 格式 `pass=122902,700003;feat=gift,1,2`（分号键值、列表逗号）。

@@ -82,12 +82,14 @@ function btnHtml(cmd) {
 // 副本列表由 SWF 经 mytState 的 dailydungeons 键推送（id|名称~…）动态填充。
 // 日常可刷副本（ID + 中文名）。源码中名称多来自运行时配置，这里按 DailyDungeonPlan
 // 的 PASSES / LAST_PASSES 固定下来；选中项通过 opts 传给 SWF 做 jobs() 过滤。
-const DAILY_DUNGEONS = [
-  // 同一类副本合并为一个勾选项；value 里的逗号在 SWF 侧展开为多个 ID。
-  ['122902,217942,217922', '神君营副本'],
-  ['700003,710003,730002,181082,280032', '日常副本'],
-  ['290092,290042,290142', '天命兽3副本'],
-  ['activity', '活动副本']   // 日常脚本动态获取的活动渠道副本
+// 日常副本分组：平铺只显示分组（主勾选），"更多"浮层里是组内具体副本（细勾选）。
+// items 里的 value 直接就是传给 SWF 的 token（activity = 动态活动渠道副本）。
+const DAILY_GROUPS = [
+  { name: '神君营副本', items: [['122902', '动动停'], ['217942', '极速大作战'], ['217922', '勇斗树妖']] },
+  { name: '日常副本', items: [['700003', '兵贵神速'], ['710003', '秣马厉兵'], ['730002', '剑冢'],
+    ['181082', '灵武秘境'], ['280032', '堕落树妖（简单）']] },
+  { name: '天命兽3副本', items: [['290092', '天命神鹿'], ['290042', '天命鲮龙'], ['290142', '天命巨蟒']] },
+  { name: '活动副本', items: [['activity', '活动渠道副本']] }
 ];
 
 const DAILY_FEATS = [
@@ -97,20 +99,124 @@ const DAILY_FEATS = [
 
 function dailyPanelHtml() {
   // 默认全部勾选；取消勾选的项目不执行，没有"全不选=全部"的逻辑。
-  const dungs = DAILY_DUNGEONS.map(function (d) {
-    return '<label class="tmchk"><input type="checkbox" value="' + d[0] + '" checked />' + d[1] + '</label>';
+  // 平铺：左栏副本分组、右栏前 5 个功能；其余收进各自的「更多」浮层。
+  const masters = DAILY_GROUPS.map(function (g, i) {
+    return '<label class="tmchk"><input type="checkbox" data-group="' + i + '" checked />' + g.name + '</label>';
   }).join('');
-  const feats = DAILY_FEATS.map(function (f) {
-    return '<label class="tmchk"><input type="checkbox" id="df_' + f[0] + '" value="' + f[0] + '" checked />' + f[1] + '</label>';
+  const flatFeats = DAILY_FEATS.slice(0, 5).map(function (f) {
+    return '<label class="tmchk"><input type="checkbox" value="' + f[0] + '" data-feat="' + f[0] + '" checked />' + f[1] + '</label>';
   }).join('');
   return '<div class="dailywrap">'
     + '<div class="dailypanes">'
-    + '<div class="dailycol" id="dailydungs">' + dungs + '</div>'
-    + '<div class="dailycol" id="dailyfeats">' + feats + '</div>'
+    + '<div class="dailycol">'
+    + '<div class="dailyflat" id="dailydgflat"><span class="tmhint">副本</span>' + masters + '</div>'
+    + '<button type="button" class="dropbtn" data-drop="dung">更多▾</button>'
+    + '</div>'
+    + '<div class="dailycol">'
+    + '<div class="dailyflat" id="dailyfeatflat"><span class="tmhint">功能</span>' + flatFeats + '</div>'
+    + '<button type="button" class="dropbtn" data-drop="feat">更多▾</button>'
+    + '</div>'
     + '</div>'
     + '<div class="dailybar"><div id="dailylog" class="tmlog">未运行</div>'
     + '<button type="button" class="tmbtn" id="dailystart">一键日常</button></div>'
     + '</div>';
+}
+
+// 「更多」浮层：fixed 定位，弹在菜单条上方（不占面板高度，也不会被 overflow:hidden 裁掉）。
+let __mytDrop = null;
+
+function hideDailyDrop() {
+  if (!__mytDrop) return;
+  __mytDrop.dung.classList.remove('on');
+  __mytDrop.feat.classList.remove('on');
+}
+
+// 组主勾选 = 组内细项全选；细项勾选回写主勾选（部分选中显示半选）。
+function syncDungGroup(gi) {
+  const g = DAILY_GROUPS[gi];
+  const master = document.querySelector('#dailydgflat input[data-group="' + gi + '"]');
+  if (!g || !master) return;
+  let all = true, some = false;
+  for (let i = 0; i < g.items.length; i++) {
+    const cb = document.querySelector('#dungdrop input[data-item="' + g.items[i][0] + '"]');
+    if (cb && cb.checked) some = true; else all = false;
+  }
+  master.checked = all;
+  master.indeterminate = !all && some;
+}
+
+function buildDailyDrops() {
+  if (__mytDrop) return;
+  let dung = '';
+  DAILY_GROUPS.forEach(function (g, gi) {
+    dung += '<div class="dgrp">' + g.name + '</div><div class="mydtiles">';
+    g.items.forEach(function (it) {
+      dung += '<label class="tmchk"><input type="checkbox" value="' + it[0] + '" data-item="' + it[0]
+        + '" data-group="' + gi + '" checked />' + it[1] + '</label>';
+    });
+    dung += '</div>';
+  });
+  let feat = '<div class="dgrp">其余功能</div><div class="mydtiles">';
+  DAILY_FEATS.slice(5).forEach(function (f) {
+    feat += '<label class="tmchk"><input type="checkbox" value="' + f[0] + '" data-feat="' + f[0] + '" checked />' + f[1] + '</label>';
+  });
+  feat += '</div>';
+
+  const mk = function (id, html) {
+    const el = document.createElement('div');
+    el.id = id;
+    el.className = 'mytdrop';
+    el.innerHTML = html;
+    document.body.appendChild(el);
+    return el;
+  };
+  __mytDrop = { dung: mk('dungdrop', dung), feat: mk('featdrop', feat) };
+
+  // 勾选联动（change 冒泡，平铺主勾选与浮层细项都走这里）
+  document.addEventListener('change', function (ev) {
+    const t = ev.target;
+    if (!t || !t.getAttribute || !__mytDrop) return;
+    const gi = t.getAttribute('data-group');
+    if (gi === null || gi === '') return;
+    const idx = Number(gi);
+    if (t.hasAttribute('data-item')) {
+      syncDungGroup(idx);          // 浮层里细项变化 → 回写平铺主勾选
+    } else if (t.hasAttribute('data-group') && document.getElementById('dailydgflat')
+      && document.getElementById('dailydgflat').contains(t)) {
+      const g = DAILY_GROUPS[idx];  // 平铺主勾选变化 → 同步整组细项
+      if (g) {
+        g.items.forEach(function (it) {
+          const cb = document.querySelector('#dungdrop input[data-item="' + it[0] + '"]');
+          if (cb) cb.checked = t.checked;
+        });
+        syncDungGroup(idx);
+      }
+    }
+  }, false);
+
+  // 点浮层外面 / 点另一个「更多」时收起
+  document.addEventListener('mousedown', function (ev) {
+    if (!__mytDrop) return;
+    if (!__mytDrop.dung.classList.contains('on') && !__mytDrop.feat.classList.contains('on')) return;
+    const t = ev.target;
+    if (t && t.closest && (t.closest('.mytdrop') || t.closest('.dropbtn'))) return;
+    hideDailyDrop();
+  }, true);
+}
+
+function toggleDailyDrop(btn) {
+  buildDailyDrops();
+  const side = btn.getAttribute('data-drop') === 'feat' ? 'feat' : 'dung';
+  const el = __mytDrop[side];
+  const wasOn = el.classList.contains('on');
+  hideDailyDrop();
+  if (wasOn) return;
+  const col = btn.parentNode;
+  const r = col.getBoundingClientRect();
+  el.style.left = Math.round(r.left) + 'px';
+  el.style.width = Math.round(r.width) + 'px';
+  el.style.bottom = Math.round(window.innerHeight - r.top + 4) + 'px';
+  el.classList.add('on');
 }
 
 // 天命兽子页：左→右依次是 多选组 / 指定副本 / 次数 / 日志 / 开始关闭。
@@ -250,6 +356,8 @@ function buildMenuBar() {
     + '<div class="mpane" data-pane="pk">' + SHEETS[2].items.map(btnHtml).join('') + '</div>'
     + '</div>';
 
+  buildDailyDrops();   // 「更多」浮层挂在 body 上（fixed 定位，避免被菜单条 overflow 裁掉）
+
   bar.addEventListener('click', function (ev) {
     const t = ev.target;
     if (!t || !t.classList) return;
@@ -273,10 +381,21 @@ function buildMenuBar() {
       if (t.getAttribute('data-sub') === 'capture') requestCatchSouls();
       return;
     }
+    if (t.classList && t.classList.contains('dropbtn')) {
+      toggleDailyDrop(t);
+      return;
+    }
     if (t.id === 'dailystart') {
-      const ids = [].map.call(document.querySelectorAll('#dailydungs input:checked'), function (e) { return e.value; });
-      const feats = [].map.call(document.querySelectorAll('#dailyfeats input:checked'), function (e) { return e.value; });
-      sendMenuCmd({ cmd: 'daily_config', opts: 'pass=' + ids.join(',') + ';feat=' + feats.join(',') });
+      // 只收集"勾上"的项：浮层细项（副本）+ 平铺/浮层（功能），同值去重。
+      const pass = [], feats = [], seen = {};
+      const add = function (k, v, arr) { if (!seen[k]) { seen[k] = 1; arr.push(v); } };
+      [].forEach.call(document.querySelectorAll('#dungdrop input[data-item]:checked'), function (e) {
+        add('p' + e.value, e.value, pass);
+      });
+      [].forEach.call(document.querySelectorAll('#dailyfeatflat input:checked, #featdrop input:checked'), function (e) {
+        add('f' + e.value, e.value, feats);
+      });
+      sendMenuCmd({ cmd: 'daily_config', opts: 'pass=' + pass.join(',') + ';feat=' + feats.join(',') });
       return;
     }
     if (t.id === 'tmstart') {
