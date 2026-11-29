@@ -816,6 +816,11 @@ if (loc.indexOf('data:') === 0) {
   window.mytNotify = function (msg) {
     ipcRenderer.send('game-menu-notify', String(msg));
   };
+  if (isMytGameFrame) {
+    window.mytDailyLog = function (message) {
+      ipcRenderer.send('game-daily-log', String(message || '').slice(0, 400));
+    };
+  }
 
   // Hook 侧的题目/提示请求由本机动态代理处理，API Key 不会进入游戏 frame。
   if (isMytGameFrame) window.mytDailyAgentRequest = function (kind, requestId, payloadText) {

@@ -285,6 +285,10 @@
                         + " source=" + String(value["source"] || "-")
                         + (value["answerIndex"] ? " option=" + int(value["answerIndex"]) : "")
                         + (value["error"] ? " error=" + String(value["error"]) : ""));
+                    dtTrace("resolve-result kind=quiz id=" + requestId + " ok=" + Boolean(value["ok"])
+                        + " source=" + String(value["source"] || "-")
+                        + " option=" + int(value["answerIndex"])
+                        + " error=" + String(value["error"] || ""));
                 }
                 else if (kind == "quiz" && String(_dtData.quizLearnRequestId || "") == requestId)
                 {
@@ -303,6 +307,8 @@
                     logLine("[主控板] 煮酒答案写库 request=" + requestId + " ok=" + Boolean(value["ok"])
                         + (value["count"] ? " count=" + int(value["count"]) : "")
                         + (value["error"] ? " error=" + String(value["error"]) : ""));
+                    dtTrace("learn-result kind=quiz id=" + requestId + " ok=" + Boolean(value["ok"])
+                        + " count=" + int(value["count"]) + " error=" + String(value["error"] || ""));
                 }
                 else if (kind == "hide" && String(_dtData.hideRequestId || "") == requestId)
                 {
@@ -316,6 +322,9 @@
                     logLine("[主控板] 躲猫猫请求返回 request=" + requestId + " ok=" + Boolean(value["ok"])
                         + " source=" + String(value["source"] || "-")
                         + (value["error"] ? " error=" + String(value["error"]) : ""));
+                    dtTrace("resolve-result kind=hide id=" + requestId + " ok=" + Boolean(value["ok"])
+                        + " source=" + String(value["source"] || "-")
+                        + " error=" + String(value["error"] || ""));
                 }
                 else if (kind == "hide" && String(_dtData.hideLearnRequestId || "") == requestId)
                 {
@@ -334,6 +343,8 @@
                     logLine("[主控板] 躲猫猫答案写库 request=" + requestId + " ok=" + Boolean(value["ok"])
                         + (value["count"] ? " count=" + int(value["count"]) : "")
                         + (value["error"] ? " error=" + String(value["error"]) : ""));
+                    dtTrace("learn-result kind=hide id=" + requestId + " ok=" + Boolean(value["ok"])
+                        + " count=" + int(value["count"]) + " error=" + String(value["error"] || ""));
                 }
             }
             catch (e:Error) { logLine("[主控板] Agent结果解析失败: " + e.message); }
@@ -478,6 +489,9 @@
                 payload["kind"] = kind;
                 if (ExternalInterface.available)
                 {
+                    dtTrace("request kind=" + kind + " action=" + String(payload.action || "resolve")
+                        + " id=" + requestId + " questionId=" + int(payload.questionId)
+                        + " hideId=" + int(payload.hideId));
                     ExternalInterface.call("mytDailyAgentRequest", kind, requestId, JSON.stringify(payload));
                     logLine("[主控板] 已发送" + kind + "请求 request=" + requestId
                         + " action=" + String(payload.action || "resolve"));
@@ -495,6 +509,17 @@
                 _dtDiagLast = e.message;
                 logLine("[主控板] 请求" + kind + "Agent失败: " + e.message);
             }
+        }
+
+        // 仅记录排错所需的阶段与 ID，不输出题目正文、模型答案或 API Key。
+        private function dtTrace(message:String):void
+        {
+            try
+            {
+                if (ExternalInterface.available)
+                    ExternalInterface.call("mytDailyLog", String(message || "").slice(0, 400));
+            }
+            catch (e:Error) { }
         }
 
         private function dtLearnBonfireAnswer(bf:*):void
@@ -523,6 +548,8 @@
                 _dtDiagPhase = "服务器已判题，等待本地写入";
                 _dtDiagLast = "第" + _dtDiagQuestion + "题正确答案 " + answerIndex
                     + "，所选" + selectedIndex + (selectedIndex == answerIndex ? "（正确）" : "（错误）");
+                dtTrace("server-answer questionId=" + int(_dtData.quizQuestionId)
+                    + " correctIndex=" + answerIndex + " selectedIndex=" + selectedIndex);
             }
             if (_dtData.quizLearned || getTimer() - int(_dtData.quizLearnSentAt || 0) < 2500) return;
             _dtData.quizLearnRequestId = "quiz-learn-" + _dtData.quizRequestId;
@@ -675,6 +702,9 @@
                                 _dtData.quizSent = true;
                                 _dtData.quizSentAt = now;
                                 _dtData.answers = int(_dtData.answers) + 1;
+                                dtTrace("submit questionId=" + qid + " index=" + selected
+                                    + " progress=" + int(bf["questionIndex"]) + "/15 source="
+                                    + String(agentReply["source"] || "-"));
                                 _dtDiagPhase = "答案已提交，等待判题";
                                 _dtDiagLast = "第" + _dtDiagQuestion + "/15题 来源="
                                     + String(agentReply["source"] || "AI") + " 选项=" + selected;

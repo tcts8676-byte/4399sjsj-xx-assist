@@ -133,6 +133,14 @@ function register(ipcMain, findByWcId, logDailyAgent) {
     if (typeof logDailyAgent === 'function') logDailyAgent('client.agent-status', status);
     try { gw.win.webContents.send('game-menu-agent-status', status); } catch (err) { /* ignore */ }
   });
+
+  ipcMain.on('game-daily-log', function (e, message) {
+    const gw = findByWcId(e.sender.id);
+    if (!gw || !gw.win || gw.win.isDestroyed()) return;
+    const text = String(message || '').slice(0, 400);
+    gw.log('[daily-trace] ' + text);
+    if (typeof logDailyAgent === 'function') logDailyAgent('client.hook-trace', { message: text });
+  });
 }
 
 module.exports = { register: register, ALLOWED: ALLOWED };
