@@ -83,10 +83,12 @@ function btnHtml(cmd) {
 // 日常可刷副本（ID + 中文名）。源码中名称多来自运行时配置，这里按 DailyDungeonPlan
 // 的 PASSES / LAST_PASSES 固定下来；选中项通过 opts 传给 SWF 做 jobs() 过滤。
 const DAILY_DUNGEONS = [
-  ['122902', '定身陷阱副本'], ['217942', '神君营副本（上层）'], ['217922', '神君营副本'],
-  ['700003', '兵贵神速'], ['710003', '每日副本 710003'], ['730002', '每日副本 730002'],
-  ['181082', '每日副本 181082'], ['280032', '每日副本 280032'], ['290092', '每日副本 290092'],
-  ['290042', '天命鲮龙'], ['290094', '每日副本 290094'], ['290142', '每日副本 290142']
+  // 122902(动动停)/217942(极速大作战)/217922(勇斗树妖) 属于同一组"神君营"，
+  // 合并为一个勾选项；value 里的逗号展开成三个 ID 传给 SWF。
+  ['122902,217942,217922', '神君营副本'],
+  ['700003', '兵贵神速'], ['710003', '秣马厉兵'], ['730002', '剑冢'],
+  ['181082', '灵武秘境'], ['280032', '堕落树妖（简单）'], ['290092', '天命神鹿'],
+  ['290042', '天命鲮龙'], ['290094', '每日副本 290094'], ['290142', '天命巨蟒']
 ];
 
 const DAILY_FEATS = [
@@ -172,6 +174,7 @@ function basicPanelHtml() {
     + '<div class="basicleft">'
     + '<div class="soultitle" id="soultitle">出战武魂：-</div>'
     + '<div class="soulinfo" id="soulinfo">未进入游戏</div>'
+    + '<div class="soultitle" id="curpass">当前副本ID：-</div>'
     + '</div>'
     + '<div class="basicright">'
     + '<label class="tmchk"><input type="checkbox" id="jchainchk" />普工连击</label>'
@@ -505,6 +508,11 @@ function applyMenuState(s) {
   if (soulTitle) soulTitle.textContent = '出战武魂：' + String(s.soulname || '-');
   const soulInfo = document.getElementById('soulinfo');
   if (soulInfo) soulInfo.textContent = String(s.soulinfo || '未进入游戏');
+  const curPass = document.getElementById('curpass');
+  if (curPass) {
+    const pid = Number(s.curpass) || 0;
+    curPass.textContent = '当前副本ID：' + (pid > 0 ? pid : '-');
+  }
 
   // 魂器捕捉面板：开始/关闭按钮 + 捕获日志
   const catchStart = document.getElementById('catchstart');

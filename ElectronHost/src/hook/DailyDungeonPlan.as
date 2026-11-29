@@ -35,7 +35,18 @@
         public static var userPassIds:Array = null;
         public static function setUserPasses(ids:Array):void
         {
-            userPassIds = (ids && ids.length > 0) ? ids.slice() : null;
+            // JS 传来的是字符串数组（逗号分隔拆分后），必须转成 int 才能
+            // 与 jobs() 里的 int(job.id)/int(job.passId) 匹配。
+            var out:Array = [];
+            if (ids)
+            {
+                for each (var v:* in ids)
+                {
+                    var id:int = int(v);
+                    if (id > 0 && out.indexOf(id) < 0) out.push(id);
+                }
+            }
+            userPassIds = out.length > 0 ? out : null;
         }
 
         // 每天只允许进一次的副本（2026-10-24 用户口径：700003 兵贵神速 只需打一次）。

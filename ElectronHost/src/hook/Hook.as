@@ -161,6 +161,16 @@ package
             a.push("starrounds=" + (_starOn ? _tmRounds : 0));
             a.push("starmax=" + (_starOn ? _tmMaxRounds : 0));
             a.push("daily=" + (_dailyOn ? 1 : 0));
+            // 基础页：当前所在副本 ID（RoomControl.stateData.roomType）
+            var curPassId:int = 0;
+            try
+            {
+                var rc0:* = def("control.room.RoomControl");
+                var st0:* = rc0 ? rc0["getInstance"]()["stateData"] : null;
+                if (st0) curPassId = int(st0["roomType"]);
+            }
+            catch (e0:Error) { }
+            a.push("curpass=" + curPassId);
             try
             {
                 a.push("dailyrunning=" + (_dailyOn ? 1 : 0));
@@ -256,34 +266,19 @@ package
         private function dailyDungeonList():String
         {
             var fallback:Object = {
-                "122902": "定身陷阱副本", "217942": "神君营副本（上层）", "217922": "神君营副本",
-                "700003": "兵贵神速", "710003": "每日副本 710003", "730002": "每日副本 730002",
-                "181082": "每日副本 181082", "280032": "每日副本 280032", "290092": "每日副本 290092",
-                "290042": "天命鲮龙", "290094": "每日副本 290094", "290142": "每日副本 290142"
+                "122902": "神君营副本", "217942": "神君营副本", "217922": "神君营副本",
+                "700003": "兵贵神速", "710003": "秣马厉兵", "730002": "剑冢",
+                "181082": "灵武秘境", "280032": "堕落树妖（简单）", "290092": "天命神鹿",
+                "290042": "天命鲮龙", "290094": "每日副本 290094", "290142": "天命巨蟒"
             };
-            var model:* = null;
-            try
-            {
-                var cls:* = def("data.Adventure.AdventureModel");
-                if (cls) model = cls["getInstance"] ? cls["getInstance"]() : null;
-            }
-            catch (e:Error) { }
+            // 不再读游戏运行时模型：菜单副本名已内置在 game-preload.js，
+            // 这里只给其它消费者一个稳定的静态列表，避免 mytState 依赖游戏类。
             var out:Array = [];
             var ids:Array = DailyDungeonPlan.PASSES.concat(DailyDungeonPlan.LAST_PASSES);
             for (var i:int = 0; i < ids.length; i++)
             {
                 var id:int = int(ids[i]);
-                var name:String = fallback[String(id)] || String(id);
-                try
-                {
-                    if (model)
-                    {
-                        var ad:* = model["getDataById"](id);
-                        if (ad) name = String(ad["title"]) + " " + String(ad["passName"]);
-                    }
-                }
-                catch (e2:Error) { }
-                out.push(String(id) + "|" + name);
+                out.push(String(id) + "|" + (fallback[String(id)] || String(id)));
             }
             return out.join("~");
         }

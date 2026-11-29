@@ -18,7 +18,8 @@
 ## 日常 UI 重做（2026-11-29）
 
 - 底部菜单「刷材料 → 日常」由单按钮改为自定义面板：
-  - **副本列表（多选）**：12 个固定/最后刷副本（ID + 中文名）内置在 `src/game-preload.js` 的 `DAILY_DUNGEONS`，选中项经 `daily_config` 的 `pass=` 传给 SWF，写入 `DailyDungeonPlan.userPassIds`，在 `jobs()` 结果上过滤；不选表示全部（含动态活动副本）。
+  - **副本列表（多选）**：`DAILY_DUNGEONS` 内置在 `src/game-preload.js`，名称取自本地 `loc-sj/tools/propAdventure.xml`（秣马厉兵/剑冢/灵武秘境/堕落树妖（简单）/天命神鹿/天命鲮龙/天命巨蟒等）；122902（动动停）、217942（极速大作战）、217922（勇斗树妖）合并为一项「神君营副本」，勾选后展开为三个 ID。选中项经 `daily_config` 的 `pass=` 传给 SWF，`DailyDungeonPlan.setUserPasses()` 把字符串 ID 转成 int 后过滤 `jobs()`；不选表示全部（含动态活动副本）。
+  - **基础页**：新增「当前副本ID」，由 `mytState()` 的 `curpass=` 键读取 `RoomControl.stateData.roomType`，进副本后实时显示。
   - **功能（多选）**：城池赠心 + 日常任务 8 项（魂力品质/技能灵炼/煮酒答题/研习心法/卧龙塔/过关斩将/躲猫猫/领日常奖），经 `feat=` 传递；`gift` 控制 `DailyFarm.giftEnabled`，1-8 控制 `DailyTasks.enabledStates`（未勾选的 `dtTick()` 状态直接跳过）。
   - **一键日常**：`dailystart` → `daily_config` → `mytDailyStart(opts)` → `stopOtherScripts` + `toggleDaily()`，再点变「停止日常」。opts 格式 `pass=122902,700003;feat=gift,1,2`（分号键值、列表逗号）。
 - 改动文件：`game-preload.js`、`game-menu.js`（白名单 `daily_config`）、`game-window.js`（CSS）、`Hook.as`、`DailyDungeonPlan.as`、`farm/DailyFarm.as`、`farm/DailyTasks.as`、`tools/test-menu-bar.js`、`tools/diag-menu.js`；hook.swf 已重编译。

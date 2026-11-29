@@ -5,7 +5,7 @@
 
 
         // ===== 功能菜单帮助 =====
-        private static const BUILD_TIME:String = "2026-11-29 04:38:07";
+        private static const BUILD_TIME:String = "2026-11-29 11:52:30";
         private static const HELP_LINES:Array = [
             "请使用窗口底部功能菜单点击启动/关闭；Hook 功能快捷键已全部解绑。",
             "【基础】J连、攻频、采集、帧率、AI托管、魂器捕捉、帮助",
