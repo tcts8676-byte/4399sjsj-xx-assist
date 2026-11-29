@@ -267,6 +267,10 @@
                     _dtDiagLast = Boolean(value["ok"])
                         ? "来源=" + String(value["source"] || "AI") + " 选项=" + int(value["answerIndex"])
                         : String(value["error"] || "未知错误");
+                    logLine("[主控板] 煮酒请求返回 request=" + requestId + " ok=" + Boolean(value["ok"])
+                        + " source=" + String(value["source"] || "-")
+                        + (value["answerIndex"] ? " option=" + int(value["answerIndex"]) : "")
+                        + (value["error"] ? " error=" + String(value["error"]) : ""));
                 }
                 else if (kind == "hide" && String(_dtData.hideRequestId || "") == requestId)
                 {
@@ -277,6 +281,9 @@
                     _dtDiagLast = Boolean(value["ok"])
                         ? String(value["answerText"] || "已获得目标")
                         : String(value["error"] || "未知错误");
+                    logLine("[主控板] 躲猫猫请求返回 request=" + requestId + " ok=" + Boolean(value["ok"])
+                        + " source=" + String(value["source"] || "-")
+                        + (value["error"] ? " error=" + String(value["error"]) : ""));
                 }
             }
             catch (e:Error) { logLine("[主控板] Agent结果解析失败: " + e.message); }
@@ -420,7 +427,11 @@
                 // 这样 HTTP/IPC 两条传输路径都能正确分流 quiz/hide。
                 payload["kind"] = kind;
                 if (ExternalInterface.available)
+                {
                     ExternalInterface.call("mytDailyAgentRequest", kind, requestId, JSON.stringify(payload));
+                    logLine("[主控板] 已发送" + kind + "请求 request=" + requestId
+                        + " action=" + String(payload.action || "resolve"));
+                }
                 else
                 {
                     _dtDiagPhase = "主控板不可达";

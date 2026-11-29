@@ -827,6 +827,7 @@ if (loc.indexOf('data:') === 0) {
     const route = action === 'learn'
       ? '/www_sjsj/myt/launcher/knowledge/learn'
       : '/www_sjsj/myt/launcher/knowledge/resolve';
+    diag('agent request kind=' + kind + ' action=' + action + ' id=' + requestId);
     fetch(route, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -844,6 +845,9 @@ if (loc.indexOf('data:') === 0) {
         return { ok: false, source: 'none', error: String(error && error.message || error) };
       });
     }).then(function (result) {
+      diag('agent result kind=' + kind + ' id=' + requestId + ' ok=' + !!(result && result.ok)
+        + ' source=' + String(result && result.source || '-')
+        + ' error=' + String(result && result.error || '').slice(0, 100));
       ipcRenderer.send('game-agent-status', {
         kind: String(kind),
         requestId: String(requestId),
@@ -866,7 +870,8 @@ if (loc.indexOf('data:') === 0) {
       + ' cb: cmd=' + (el && typeof el.mytCommand)
       + ' state=' + (el && typeof el.mytState)
       + ' tmstart=' + (el && typeof el.mytTMStart)
-      + ' tmdung=' + (el && typeof el.mytTMDungeons));
+      + ' tmdung=' + (el && typeof el.mytTMDungeons)
+      + ' dailyAgent=' + (el && typeof el.mytDailyAgentResult));
     // 副本列表推给 wrapper 填"指定副本"下拉框
     const dlist = callSwf('mytTMDungeons');
     diag('mytTMDungeons len=' + String(dlist || '').length + ' head=' + String(dlist || '').slice(0, 40));
