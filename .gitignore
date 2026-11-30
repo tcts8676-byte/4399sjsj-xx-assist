@@ -16,3 +16,6 @@ ElectronHost/flashsource/
 # 账号密码（明文，不入库；已迁移到 %APPDATA%\小熊酱登录器\accounts.json，下面两条为旧位置防回归）
 output/accounts.json
 ElectronHost/resources/accounts.json
+
+# 本地验证脚本与测试（不入库）
+/test/

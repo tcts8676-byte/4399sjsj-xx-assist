@@ -110,11 +110,13 @@
 
   function addPreset(provider) {
     const presets = {
+      // 2026-11-30 实测（test/live-check.js）：flash 26/26 成功且全对、P50≈1.5s、最大 2.3s，
+      // flash-lite 偶发整请求挂起（约 6%，每次十几秒才超时），答题链路会因此退回随机兜底。
       sensenova: {
-        name: '日日新 SenseNova 6.8 Flash Lite',
+        name: '日日新 SenseNova 6.8 Flash',
         provider: 'sensenova',
         baseUrl: 'https://token.sensenova.cn/v1',
-        model: 'sensenova-6.8-flash-lite'
+        model: 'sensenova-6.8-flash'
       },
       openai: { name: 'OpenAI', provider: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
       deepseek: { name: 'DeepSeek', provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },

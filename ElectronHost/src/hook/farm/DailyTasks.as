@@ -540,6 +540,8 @@
                 if (answerIndex < 1 || answerIndex > 4) return;
                 var choices:Array = _dtData.quizChoices as Array;
                 if (!choices || choices.length < answerIndex) return;
+                // 题干或选项全空时不写库：这种记录写进去也检索不到，只会污染题库。
+                if (String(_dtData.quizQuestion || "").replace(/\s/g, "") == "") return;
                 var selectedIndex:int = int(bf["selectAnswerIndex"]);
                 _dtData.quizLearnRecord = {
                     action: "learn",
@@ -772,7 +774,8 @@
                             dtSubmitQuizAnswer(selected, qid, bf, now,
                                 String(agentReply["source"] || "AI"));
                         }
-                        else if (!Boolean(agentReply["pending"]))
+                        // lateReply 分支已经丢弃过一次，这里不要再把它当成"失败答案"去随机兜底。
+                        else if (!lateReply && !Boolean(agentReply["pending"]))
                         {
                             // 兜底：主控板没给可用答案时随机选一个，不中断 15 题流程。
                             var fallback:int = dtRandomQuizAnswer();
@@ -787,7 +790,7 @@
                     // 游戏每题只给约30秒，兜底必须早于该时限，否则来不及作答。
                     // 2026-11-30：原来 8s 就随机兜底，而模型实测 P90 可达 20s+，
                     // 导致大量本来能拿到正确答案的题被随机化。现改为 20s：
-                    // 客户端等待预算 24s、模型单次尝试 7s×3 次重试，正常路径都会先返回；
+                    // 客户端等待预算 24s、模型单次尝试 6s×3 次重试（最坏 19.3s），正常路径都会先返回；
                     // 只有真的拿不到时才随机兜底，保证 15 题流程不中断。
                     if (!_dtData.quizSent && qid > 0 && now - int(_dtData.quizRequestedAt) > 20000)
                     {

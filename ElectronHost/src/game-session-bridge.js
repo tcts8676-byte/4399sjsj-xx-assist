@@ -12,14 +12,27 @@ const KNOWLEDGE_LEARN_ROUTE = PREFIX + '/knowledge/learn';
 const PK_DECISION_ROUTE = PREFIX + '/pk/decision';
 const BODY_LIMIT = 64 * 1024;
 const RESPONSE_LIMIT = 512 * 1024;
-// 单次模型尝试上限。整条链路（含重试）必须落在客户端等待预算内：
-// 客户端答题预算 24s（game-preload.js），3 次尝试 × 7s + 退避 ≈ 23s。
-const MODEL_ATTEMPT_TIMEOUT_MS = 7000;
+// 单次模型尝试上限。整条链路（含重试）必须严格落在客户端等待预算之内，
+// 否则最坏情况会在客户端已经放弃之后才出结果，那一次重试就白花钱。
+//   客户端答题预算 24s（game-preload.js）
+//   服务端最坏 = 3 × 6s + 退避 0.4 + 0.9 = 19.3s，留 ≈4.7s 给 IPC/TLS 开销
+const MODEL_ATTEMPT_TIMEOUT_MS = 6000;
 // 答题只需要一段约 60~100 字的 JSON；700 会让模型倾向多写思考过程，
 // 实测输出 token 从 ~60 降到写出更短回复 → 更快返回。
 const JSON_MAX_TOKENS = 400;
 // 多开时每个窗口都可能同时答题，串行化太慢、并发过高会触发 429。
 const MAX_ACTIVE_MODEL_CALLS = 8;
+// 429 是"额度/速率"限制，并发重试只会继续撞限。命中 429 后，
+// 后续模型调用先排队等待这段时间，再放行（多开时尤其重要）。
+const RATE_LIMIT_COOLDOWN_MS = 1500;
+let rateLimitedUntil = 0;
+let rateLimitQueue = Promise.resolve();
+
+function waitForRateLimit() {
+  const wait = rateLimitedUntil - Date.now();
+  if (wait <= 0) return Promise.resolve();
+  return new Promise(function (resolve) { setTimeout(resolve, Math.min(wait, 8000)); });
+}
 let activeModelCalls = 0;
 const AGENTS = {
   pk: '你是《神将世界》PK对战专家。根据玩家提供的角色、技能、对手和战况，给出简洁、可执行的策略建议；不确定时明确说明，不虚构游戏数据。',
@@ -89,12 +102,14 @@ function callModel(model, messages, options, trace) {
   const RETRYABLE_STATUS = [429, 502, 503, 504];
   const RETRYABLE_CODES = ['ECONNRESET', 'EPIPE', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN',
     'ENOTFOUND', 'EPROTO', 'ERR_SSL_WRONG_VERSION_NUMBER'];
-  const RETRY_DELAYS_MS = [400, 900, 1500];
+  const RETRY_DELAYS_MS = [400, 900];
 
   function delay(ms, done) { setTimeout(done, ms); }
 
   function attempt(tryIndex) {
-    return new Promise(function (resolve) {
+    // 所有模型调用串过 429 冷却闸门；正常情况立即返回。
+    rateLimitQueue = rateLimitQueue.then(waitForRateLimit, waitForRateLimit);
+    return rateLimitQueue.then(function () { return new Promise(function (resolve) {
       const startedAt = Date.now();
       agentLog(options, 'model.start', {
         requestId: trace && trace.requestId || '',
@@ -178,6 +193,7 @@ function callModel(model, messages, options, trace) {
               httpStatus: httpStatus,
               elapsedMs: Date.now() - startedAt
             });
+            if (httpStatus === 429) rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
             fail(502, { error: '模型服务返回 HTTP ' + httpStatus }, 'http-' + httpStatus,
               RETRYABLE_STATUS.indexOf(httpStatus) >= 0);
             return;
@@ -227,7 +243,7 @@ function callModel(model, messages, options, trace) {
         fail(502, { error: '模型连接失败：' + (error.message || '网络错误') }, code, retryable);
       });
       request.end(body);
-    });
+    }); });
   }
 
   return attempt(0);
@@ -275,6 +291,20 @@ function sessionPayload(port, settings) {
       id: selected.id, name: selected.name, provider: selected.provider, model: selected.model
     } : null
   };
+}
+
+// 把底层错误翻成能直接指导操作的中文，避免日志里只有 "timeout"/"HTTP 429"。
+function describeModelError(raw) {
+  const text = String(raw || '');
+  if (/timeout|ETIMEDOUT|ESOCKETTIMEDOUT/i.test(text)) return '模型响应超时（已自动重试仍失败），可用更快的模型或稍后再试';
+  if (/HTTP 429/.test(text)) return '模型服务限流（429），已自动重试仍失败，请降低并发或稍后再试';
+  if (/HTTP 401|HTTP 403/.test(text)) return '模型鉴权失败（401/403），请检查设置里的 API Key';
+  if (/HTTP 404/.test(text)) return '模型不存在（404），请检查模型 ID 是否填写正确';
+  if (/HTTP 5\d\d/.test(text)) return '模型服务端故障（' + text.replace(/[^0-9]/g, '') + '），请稍后再试';
+  if (/ECONNRESET|EPIPE|socket disconnected|SSL/i.test(text)) return '模型服务连接被中断，请检查网络或代理';
+  if (/ENOTFOUND|EAI_AGAIN/.test(text)) return '无法解析模型地址，请检查网络 DNS';
+  if (!text) return 'AI 暂不可用';
+  return text;
 }
 
 function parseModelJson(answer) {
@@ -368,7 +398,13 @@ function resolveKnowledge(input, settings, modelProvider, options) {
       agentLog(options, 'knowledge.ai-error', {
         requestId: requestId, kind: kind, error: String(result.body.error || 'AI error').slice(0, 120)
       });
-      return { status: 200, body: { ok: false, requestId: requestId, source: 'ai', error: result.body.error || 'AI 暂不可用' } };
+      return {
+        status: 200,
+        body: {
+          ok: false, requestId: requestId, source: 'ai',
+          error: describeModelError(result.body && result.body.error)
+        }
+      };
     }
     const parsed = parseModelJson(result.body.answer);
     if (!parsed) {
