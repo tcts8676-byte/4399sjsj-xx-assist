@@ -518,9 +518,17 @@ ipcMain.handle('game-session-status', function (e) {
 });
 
 ipcMain.handle('game-agent-request', async function (e, input) {
+  const request = input && typeof input === 'object' ? input : {};
+  // 在任何门禁之前记录：用于确认请求是否真正到达主进程。
+  logDailyAgent('ipc-request.received', {
+    senderId: e.sender.id,
+    knownWindow: !!findByWcId(e.sender.id),
+    requestId: request.requestId || '',
+    action: request.action || 'resolve',
+    kind: request.kind || ''
+  });
   if (!findByWcId(e.sender.id)) return { ok: false, error: 'game window required' };
   const store = getSettingsStore();
-  const request = input && typeof input === 'object' ? input : {};
   logDailyAgent('ipc-request', {
     requestId: request.requestId || '',
     action: request.action || 'resolve',

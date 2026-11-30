@@ -932,11 +932,16 @@ if (loc.indexOf('data:') === 0) {
     const route = action === 'learn'
       ? '/www_sjsj/myt/launcher/knowledge/learn'
       : '/www_sjsj/myt/launcher/knowledge/resolve';
-    diag('agent request kind=' + kind + ' action=' + action + ' id=' + requestId);
+    const agentDiag = function (msg) {
+      diag(msg);
+      try { ipcRenderer.send('game-daily-log', '[agent-diag] ' + msg); } catch (_) { /* ignore */ }
+    };
+    agentDiag('request enter kind=' + kind + ' action=' + action + ' id=' + requestId);
     let settled = false;
     const deliver = function (result) {
       if (settled) return;
       settled = true;
+      agentDiag('deliver ok=' + !!(result && result.ok) + ' source=' + String(result && result.source || '-'));
       diag('agent result kind=' + kind + ' id=' + requestId + ' ok=' + !!(result && result.ok)
         + ' source=' + String(result && result.source || '-')
         + ' error=' + String(result && result.error || '').slice(0, 100));
@@ -960,9 +965,11 @@ if (loc.indexOf('data:') === 0) {
     // 原 HTTP fetch 作为兜底：实测相对路径 fetch 可能长期 pending，导致 IPC 兜底不触发，
     // 所以这里反转优先级，IPC 为主、HTTP 为辅。
     ipcRenderer.invoke('game-agent-request', payload).then(function (result) {
+      agentDiag('ipc resolved ok=' + !!(result && result.ok) + ' err=' + String(result && result.error || ''));
       if (!result || typeof result.ok !== 'boolean') throw new Error('非主控板响应');
       return result;
-    }).catch(function () {
+    }).catch(function (error) {
+      agentDiag('ipc rejected -> http fallback: ' + String(error && error.message || error));
       return fetch(route, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
