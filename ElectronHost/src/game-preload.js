@@ -921,9 +921,17 @@ if (loc.indexOf('data:') === 0) {
 
   // Hook 侧的题目/提示请求由本机动态代理处理，API Key 不会进入游戏 frame。
   if (isMytGameFrame) window.mytDailyAgentRequest = function (kind, requestId, payloadText) {
+    // 新版：单参数 JSON（kind/requestId 已在 payload 内）；旧版：kind, requestId, payloadText 三参数。
     let payload;
-    try { payload = JSON.parse(String(payloadText || '{}')); }
-    catch (_) { payload = {}; }
+    if (arguments.length <= 1) {
+      try { payload = JSON.parse(String(kind || '{}')); }
+      catch (_) { payload = {}; }
+      kind = payload.kind || '';
+      requestId = payload.requestId || '';
+    } else {
+      try { payload = JSON.parse(String(payloadText || '{}')); }
+      catch (_) { payload = {}; }
+    }
     // The native hook passes agent kind separately from the payload; the HTTP
     // and IPC contracts both require it on the request object.
     payload.kind = String(kind || '');

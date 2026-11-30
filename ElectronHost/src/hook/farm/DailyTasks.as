@@ -493,12 +493,21 @@
                 // kind 单独作为 ExternalInterface 参数，也复制到 JSON body，
                 // 这样 HTTP/IPC 两条传输路径都能正确分流 quiz/hide。
                 payload["kind"] = kind;
+                payload["requestId"] = requestId;
                 if (ExternalInterface.available)
                 {
                     dtTrace("request kind=" + kind + " action=" + String(payload.action || "resolve")
                         + " id=" + requestId + " questionId=" + int(payload.questionId)
                         + " hideId=" + int(payload.hideId));
-                    ExternalInterface.call("mytDailyAgentRequest", kind, requestId, JSON.stringify(payload));
+                    // 单参数传 JSON：规避 ExternalInterface 多参数 + 独立序列化失败。
+                    var payloadText:String = "";
+                    try { payloadText = JSON.stringify(payload); }
+                    catch (jsonError:Error)
+                    {
+                        logLine("[主控板] JSON序列化失败: " + jsonError.toString());
+                        payloadText = as3Json(payload);
+                    }
+                    ExternalInterface.call("mytDailyAgentRequest", payloadText);
                     logLine("[主控板] 已发送" + kind + "请求 request=" + requestId
                         + " action=" + String(payload.action || "resolve"));
                 }
@@ -513,8 +522,35 @@
             {
                 _dtDiagPhase = "主控板请求失败";
                 _dtDiagLast = e.message;
-                logLine("[主控板] 请求" + kind + "Agent失败: " + e.message);
+                logLine("[主控板] 请求" + kind + "Agent失败: " + e.toString()
+                    + " stack=" + e.getStackTrace());
             }
+        }
+
+        // 不依赖 flash JSON 类的极简序列化兜底：支持 Object/Array/String/Number/Boolean/null。
+        private function as3Json(value:*):String
+        {
+            if (value === null || value === undefined) return "null";
+            if (value is String) return "\"" + escapeJson(String(value)) + "\"";
+            if (value is Number || value is int || value is uint || value is Boolean) return String(value);
+            if (value is Array)
+            {
+                var arr:Array = value as Array;
+                var parts:Array = [];
+                for (var i:int = 0; i < arr.length; i++) parts.push(as3Json(arr[i]));
+                return "[" + parts.join(",") + "]";
+            }
+            var obj:Object = value as Object;
+            if (!obj) return "null";
+            var fields:Array = [];
+            for (var key:String in obj) fields.push("\"" + escapeJson(key) + "\":" + as3Json(obj[key]));
+            return "{" + fields.join(",") + "}";
+        }
+
+        private function escapeJson(text:String):String
+        {
+            return text.replace(/\\/g, "\\\\").replace(/\"/g, "\\\"")
+                .replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
         }
 
         // 仅记录排错所需的阶段与 ID，不输出题目正文、模型答案或 API Key。
