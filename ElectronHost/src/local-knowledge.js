@@ -26,8 +26,15 @@ function textOf(record) {
   if (record.kind === 'pk_memory') {
     return String(record.profileKey || '') + '\n' + String(record.summary || '');
   }
+  if (record.kind === 'soul' || record.kind === 'star_skill') {
+    return String(record.name || '') + '\n' + String(record.text || '');
+  }
   return String(record.clue || record.hint || '');
 }
+
+const KINDS = ['quiz', 'hide', 'pk_profile', 'pk_memory', 'soul', 'star_skill'];
+// Game-data kinds are re-imported from cfg.data; replace by stable key, not by text.
+const KEYED_KINDS = ['soul', 'star_skill'];
 
 function hashToken(token) {
   let h = 2166136261;
@@ -73,7 +80,7 @@ function cosine(a, b) {
 }
 
 function safeRecord(record) {
-  if (!record || !['quiz', 'hide', 'pk_profile', 'pk_memory'].includes(record.kind)) return null;
+  if (!record || !KINDS.includes(record.kind)) return null;
   const text = textOf(record).trim();
   if (!text) return null;
   if (record.kind === 'quiz') {
@@ -149,6 +156,37 @@ function safeRecord(record) {
       vector: vectorize(String(record.profileKey || '') + '\n' + summary)
     };
   }
+  if (record.kind === 'soul' || record.kind === 'star_skill') {
+    const key = String(record.key || '').slice(0, 60);
+    if (!key) return null;
+    const name = String(record.name || '').slice(0, 60);
+    const body = String(record.text || '').slice(0, 8000);
+    // Char n-gram vectors of an 1-2k char document drown short queries; index the
+    // name and skill names only (full text is still stored and returned).
+    const skillNames = Array.isArray(record.skills)
+      ? record.skills.map(function (s) { return String(s && s.name || ''); }).join(' ') : '';
+    const indexText = record.kind === 'soul' ? name + ' ' + name + ' ' + skillNames
+      : name + ' ' + name + ' ' + body.split('\n').slice(1, 2).join(' ');
+    const item = {
+      kind: record.kind,
+      key: key,
+      name: name,
+      text: body,
+      learnedAt: Number(record.learnedAt) || Date.now(),
+      vector: vectorize(indexText)
+    };
+    if (record.kind === 'soul') {
+      item.soulId = String(record.soulId || '').slice(0, 20);
+      item.aliasIds = Array.isArray(record.aliasIds)
+        ? record.aliasIds.slice(0, 100).map(function (v) { return String(v).slice(0, 20); }) : [];
+      item.nation = String(record.nation || '').slice(0, 10);
+      item.weapon = String(record.weapon || '').slice(0, 40);
+      item.skills = Array.isArray(record.skills) ? record.skills.slice(0, 40) : [];
+    } else {
+      item.group = String(record.group || '').slice(0, 20);
+    }
+    return item;
+  }
   return {
     kind: 'hide',
     clue: String(record.clue || record.hint || '').slice(0, 1500),
@@ -172,7 +210,7 @@ function createLocalKnowledgeStore(directory) {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (!data || data.version !== 1 || !Array.isArray(data.records)) return [];
       return data.records.filter(function (r) {
-        return r && ['quiz', 'hide', 'pk_profile', 'pk_memory'].includes(r.kind)
+        return r && KINDS.includes(r.kind)
           && Array.isArray(r.vector) && r.vector.length === DIMENSIONS;
       });
     } catch (_) {
@@ -237,8 +275,58 @@ function writeRecords(records) {
       result.outcome = best.outcome;
       result.summary = best.summary;
       result.actions = best.actions;
+    } else if (KEYED_KINDS.includes(kind)) {
+      Object.assign(result, gameRecord(best));
     }
     return result;
+  }
+
+  function gameRecord(row) {
+    const out = { kind: row.kind, key: row.key, name: row.name, text: row.text };
+    if (row.kind === 'soul') {
+      out.soulId = row.soulId;
+      out.aliasIds = row.aliasIds;
+      out.nation = row.nation;
+      out.weapon = row.weapon;
+      out.skills = row.skills;
+    } else {
+      out.group = row.group;
+    }
+    return out;
+  }
+
+  // Exact lookup by in-game soulID (variant/skin IDs resolve through aliasIds).
+  function getSoul(soulId) {
+    const wanted = String(soulId || '');
+    if (!wanted) return null;
+    const records = readRecords();
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (r.kind === 'soul' && (r.soulId === wanted || (r.aliasIds || []).indexOf(wanted) >= 0)) {
+        return gameRecord(r);
+      }
+    }
+    return null;
+  }
+
+  // Bulk upsert for re-imports: one read/write instead of one per record.
+  function learnMany(inputs) {
+    const records = readRecords();
+    const keyed = Object.create(null);
+    records.forEach(function (r, i) {
+      if (KEYED_KINDS.includes(r.kind)) keyed[r.kind + '|' + r.key] = i;
+    });
+    let added = 0;
+    let replaced = 0;
+    let rejected = 0;
+    (Array.isArray(inputs) ? inputs : []).forEach(function (input) {
+      const item = safeRecord(input);
+      if (!item || !KEYED_KINDS.includes(item.kind)) { rejected++; return; }
+      const id = item.kind + '|' + item.key;
+      if (keyed[id] !== undefined) { records[keyed[id]] = item; replaced++; }
+      else { keyed[id] = records.length; records.push(item); added++; }
+    });
+    return { count: writeRecords(records), added: added, replaced: replaced, rejected: rejected };
   }
 
   function learn(input) {
@@ -246,9 +334,11 @@ function writeRecords(records) {
     if (!item) throw new Error('无效的本地知识记录');
     const records = readRecords();
     const fingerprint = normalize(textOf(item));
+    const keyed = KEYED_KINDS.includes(item.kind);
     let found = -1;
     for (let i = records.length - 1; i >= 0; i--) {
-      if (records[i].kind === item.kind && normalize(textOf(records[i])) === fingerprint) {
+      if (records[i].kind === item.kind && (keyed ? records[i].key === item.key
+        : normalize(textOf(records[i])) === fingerprint)) {
         found = i;
         break;
       }
@@ -266,6 +356,8 @@ function writeRecords(records) {
       hideCount: records.filter(function (r) { return r.kind === 'hide'; }).length,
       pkProfileCount: records.filter(function (r) { return r.kind === 'pk_profile'; }).length,
       pkMemoryCount: records.filter(function (r) { return r.kind === 'pk_memory'; }).length,
+      soulCount: records.filter(function (r) { return r.kind === 'soul'; }).length,
+      starSkillCount: records.filter(function (r) { return r.kind === 'star_skill'; }).length,
       file: file
     };
   }
@@ -282,7 +374,8 @@ function writeRecords(records) {
     });
   }
 
-  return { search: search, learn: learn, status: status, recentPKMemories: recentPKMemories };
+  return { search: search, learn: learn, learnMany: learnMany, status: status,
+    recentPKMemories: recentPKMemories, getSoul: getSoul };
 }
 
 module.exports = {
