@@ -12,7 +12,14 @@ const KNOWLEDGE_LEARN_ROUTE = PREFIX + '/knowledge/learn';
 const PK_DECISION_ROUTE = PREFIX + '/pk/decision';
 const BODY_LIMIT = 64 * 1024;
 const RESPONSE_LIMIT = 512 * 1024;
-const MAX_ACTIVE_MODEL_CALLS = 3;
+// 单次模型尝试上限。整条链路（含重试）必须落在客户端等待预算内：
+// 客户端答题预算 24s（game-preload.js），3 次尝试 × 7s + 退避 ≈ 23s。
+const MODEL_ATTEMPT_TIMEOUT_MS = 7000;
+// 答题只需要一段约 60~100 字的 JSON；700 会让模型倾向多写思考过程，
+// 实测输出 token 从 ~60 降到写出更短回复 → 更快返回。
+const JSON_MAX_TOKENS = 400;
+// 多开时每个窗口都可能同时答题，串行化太慢、并发过高会触发 429。
+const MAX_ACTIVE_MODEL_CALLS = 8;
 let activeModelCalls = 0;
 const AGENTS = {
   pk: '你是《神将世界》PK对战专家。根据玩家提供的角色、技能、对手和战况，给出简洁、可执行的策略建议；不确定时明确说明，不虚构游戏数据。',
@@ -22,43 +29,27 @@ const AGENTS = {
 
 // 煮酒答题专用解题提示词：仅在本地向量库未命中、调用模型时作为 system 消息。
 // 与 AGENTS.quiz（通用 chat 角色）分开，避免把解题协议带到自由对话里。
+// 2026-11-30 由 1046 字精简到 530 字：实测（test/ab-prompt.js）输出从 ~84 字降到 ~69 字、
+// 正确率不变（10/10），延迟差异在噪声内；主要收益是更稳定地直接输出 JSON、少写思考过程。
 const QUIZ_SOLVER_PROMPT = [
-  '你是《神将世界》「煮酒答题」活动的专用答题专家。你的唯一任务：从给定的 4 个选项中选出唯一正确答案，并严格按 JSON 输出。',
+  '你是《神将世界》「煮酒答题」单选题答题器。从 4 个选项中选出唯一正确答案，只输出 JSON。',
   '',
-  '## 背景知识',
-  '《神将世界》是 4399 出品的网页格斗 RPG。煮酒答题的题目为单选题，覆盖：游戏内设定（武魂、技能、副本、道具、系统玩法）、中国历史与文学、传统文化、生活百科、数学与逻辑推理。4 个选项中恰好 1 个正确。',
+  '## 题目范围',
+  '游戏设定（武魂/技能/副本/道具/玩法）、三国及中国历史文学、传统文化、生活百科、简单数理逻辑。选项中恰有 1 个正确。',
   '',
-  '## 解题步骤',
-  '1. 判定题型：游戏知识 / 历史文学 / 常识百科 / 数理逻辑，按对应知识体系作答。',
-  '2. 审题：重点识别否定词（不正确、错误、不是、除了）、限定词（最早、唯一、全部、都）、时间、人物、地点，避免被偷换概念或绝对化表述误导。',
-  '3. 逐项排查：对每个选项判断是否符合题意，优先排除明显错误、与常识严重冲突、或与题干无关的干扰项。',
-  '4. 游戏专有名词（武魂/技能/副本/道具名）按游戏世界观和常见设定判断，不要用现实逻辑硬套；题干引用游戏剧情或活动规则时以其内部设定为准。',
-  '5. 涉及数字、年份、人物时核对基本事实；两个选项难以取舍时，选更贴合题意、表述更严谨的一项。',
-  '6. 综合后确定唯一答案；只有依据充分时才给高置信度。',
+  '## 判断要点',
+  '- 先看否定词（不正确/不是/除了）与限定词（最早/唯一/全部/都），题干问"错"的别选对的。',
+  '- 能用常识直接排除的先排除；年号、人物、名句作者易被张冠李戴。',
+  '- 游戏专有名词按游戏内设定判断，不与现实硬套；题外知识一律不编。',
+  '- 四个都拿不准时，选表述最严谨、与题干最贴合的一项。',
   '',
-  '## 常见陷阱',
-  '- 选项看似相关但答非所问。',
-  '- 把相似人物、事件、时间张冠李戴。',
-  '- 用绝对化词语（一定、所有、绝不）制造错误选项。',
-  '- 游戏内名称与现实名称混淆。',
-  '',
-  '## 置信度标准',
-  '- 0.85-1.0：确定该项正确，或能明确排除其余三项。',
-  '- 0.5-0.84：有较强依据，但仍存在不确定性。',
-  '- 0-0.49：信息不足或需猜测；此时仍必须给出最可能的选项，但降低置信度。',
-  '',
-  '## 输出要求（最高优先级）',
-  '只输出一个 JSON 对象，不要 Markdown、代码块或任何额外文字。字段含义：',
-  '- answerIndex：正确答案的序号，必须是整数 1、2、3、4 之一。',
-  '- confidence：0 到 1 之间的数字。',
-  '- reason：不超过 80 字，简要说明为何选它、为何排除其他项。',
-  '示例：{"answerIndex":2,"confidence":0.9,"reason":"题干问的是……，排除1、3、4的理由是……"}',
-  '',
-  '## 禁止事项',
-  '- 不要编造题目和选项之外的题库事实或游戏内不存在的设定。',
-  '- 不要输出 null、空值或 1-4 之外的序号。',
-  '- 不要因为不确定而拒绝回答；必须给出 1-4 的序号。',
-  '- 不要在 JSON 外输出任何解释、注释或寒暄。'
+  '## 输出（最高优先级）',
+  '只输出一个 JSON，不含 Markdown、代码块、解释或思考过程：',
+  '{"answerIndex":2,"confidence":0.9,"reason":"不超过40字的依据"}',
+  '- answerIndex：整数 1-4，必须落在给定选项范围内。',
+  '- confidence：0-1。依据充分 0.85+，有把握但有不确定性 0.5-0.84，靠猜 0.5 以下。',
+  '- reason：一句话说明依据即可，不要逐项分析。',
+  '- 不确定也必须给出 1-4 的序号，禁止 null、空值或拒绝作答。'
 ].join('\n');
 
 const HIDE_PROMPT = '你是《神将世界》躲猫猫谜题分析助手。根据每日提示词推断可能答案，简洁作答；若线索不足，返回空答案并降低置信度。';
@@ -90,110 +81,156 @@ function modelEndpoint(baseUrl) {
 }
 
 function callModel(model, messages, options, trace) {
-  return new Promise(function (resolve) {
-    const startedAt = Date.now();
-    agentLog(options, 'model.start', {
-      requestId: trace && trace.requestId || '',
-      kind: trace && trace.kind || '',
-      provider: model && model.provider || '',
-      model: model && model.model || '',
-      messageCount: messages.length,
-      promptChars: messages.reduce(function (sum, item) { return sum + String(item.content || '').length; }, 0)
-    });
-    let endpoint;
-    try { endpoint = modelEndpoint(model.baseUrl); }
-    catch (error) {
-      agentLog(options, 'model.endpoint-error', { requestId: trace && trace.requestId || '', error: error.message });
-      resolve({ status: 400, body: { error: error.message } });
-      return;
-    }
+  // 单次请求失败后是否值得重试。
+  // 实测（test/bench-quiz.js）：SenseNova 在并发/连续请求下会偶发
+  //   429 inference exceeds tpm/rpm limit  → 退避后重试即可成功
+  //   Client network socket disconnected before secure TLS connection → 瞬时抖动，重试即可
+  // 4xx（除 429）属于请求本身有问题，重试无意义。
+  const RETRYABLE_STATUS = [429, 502, 503, 504];
+  const RETRYABLE_CODES = ['ECONNRESET', 'EPIPE', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN',
+    'ENOTFOUND', 'EPROTO', 'ERR_SSL_WRONG_VERSION_NUMBER'];
+  const RETRY_DELAYS_MS = [400, 900, 1500];
 
-    const body = Buffer.from(JSON.stringify({
-      model: model.model,
-      messages: messages,
-      temperature: 0.2,
-      max_tokens: 700
-    }));
-    const transport = endpoint.protocol === 'https:' ? https : http;
-    const headers = {
-      'content-type': 'application/json',
-      'content-length': body.length,
-      'accept': 'application/json'
-    };
-    if (model.apiKey) headers.authorization = 'Bearer ' + model.apiKey;
+  function delay(ms, done) { setTimeout(done, ms); }
 
-    const request = transport.request(endpoint, { method: 'POST', headers: headers }, function (response) {
-      let size = 0;
-      const chunks = [];
-      response.on('data', function (chunk) {
-        size += chunk.length;
-        if (size > RESPONSE_LIMIT) {
-          request.destroy();
-          agentLog(options, 'model.response-too-large', { requestId: trace && trace.requestId || '' });
-          resolve({ status: 502, body: { error: '模型响应过大' } });
-        } else chunks.push(chunk);
-      });
-      response.on('end', function () {
-        if (size > RESPONSE_LIMIT) return;
-        let data;
-        try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
-        catch (_) {
-          agentLog(options, 'model.invalid-json', {
-            requestId: trace && trace.requestId || '',
-            httpStatus: response.statusCode,
-            elapsedMs: Date.now() - startedAt
-          });
-          resolve({ status: 502, body: { error: '模型返回了无效 JSON' } });
-          return;
-        }
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          agentLog(options, 'model.http-error', {
-            requestId: trace && trace.requestId || '',
-            httpStatus: response.statusCode,
-            elapsedMs: Date.now() - startedAt
-          });
-          resolve({ status: 502, body: { error: '模型服务返回 HTTP ' + response.statusCode } });
-          return;
-        }
-        const answer = data && data.choices && data.choices[0]
-          && data.choices[0].message && data.choices[0].message.content;
-        if (typeof answer !== 'string') {
-          agentLog(options, 'model.no-answer', {
-            requestId: trace && trace.requestId || '',
-            httpStatus: response.statusCode,
-            elapsedMs: Date.now() - startedAt
-          });
-          resolve({ status: 502, body: { error: '模型响应中没有答案内容' } });
-          return;
-        }
-        agentLog(options, 'model.complete', {
-          requestId: trace && trace.requestId || '',
-          httpStatus: response.statusCode,
-          elapsedMs: Date.now() - startedAt,
-          answerChars: answer.length,
-          usage: data.usage || null
-        });
-        resolve({ status: 200, body: { answer: answer.slice(0, 12000), usage: data.usage || null } });
-      });
-      response.on('error', function () {
-        agentLog(options, 'model.response-error', {
-          requestId: trace && trace.requestId || '',
-          elapsedMs: Date.now() - startedAt
-        });
-        resolve({ status: 502, body: { error: '读取模型响应失败' } });
-      });
-    });
-    request.setTimeout(25000, function () { request.destroy(new Error('timeout')); });
-    request.on('error', function (error) {
-      agentLog(options, 'model.connection-error', {
+  function attempt(tryIndex) {
+    return new Promise(function (resolve) {
+      const startedAt = Date.now();
+      agentLog(options, 'model.start', {
         requestId: trace && trace.requestId || '',
-        elapsedMs: Date.now() - startedAt,
-        error: String(error && (error.code || error.message) || 'network error').slice(0, 120)
+        kind: trace && trace.kind || '',
+        provider: model && model.provider || '',
+        model: model && model.model || '',
+        tryIndex: tryIndex,
+        messageCount: messages.length,
+        promptChars: messages.reduce(function (sum, item) { return sum + String(item.content || '').length; }, 0)
       });
-      resolve({ status: 502, body: { error: '模型连接失败：' + (error.message || '网络错误') } });
+      let endpoint;
+      try { endpoint = modelEndpoint(model.baseUrl); }
+      catch (error) {
+        agentLog(options, 'model.endpoint-error', { requestId: trace && trace.requestId || '', error: error.message });
+        resolve({ status: 400, body: { error: error.message } });
+        return;
+      }
+
+      function retryOrFail(status, body, reason) {
+        if (tryIndex < RETRY_DELAYS_MS.length) {
+          agentLog(options, 'model.retry', {
+            requestId: trace && trace.requestId || '', tryIndex: tryIndex, reason: reason,
+            waitMs: RETRY_DELAYS_MS[tryIndex], elapsedMs: Date.now() - startedAt
+          });
+          delay(RETRY_DELAYS_MS[tryIndex], function () { attempt(tryIndex + 1).then(resolve); });
+          return;
+        }
+        resolve({ status: status, body: body });
+      }
+
+      const body = Buffer.from(JSON.stringify({
+        model: model.model,
+        messages: messages,
+        temperature: 0.2,
+        max_tokens: JSON_MAX_TOKENS
+      }));
+      const transport = endpoint.protocol === 'https:' ? https : http;
+      const headers = {
+        'content-type': 'application/json',
+        'content-length': body.length,
+        'accept': 'application/json'
+      };
+      if (model.apiKey) headers.authorization = 'Bearer ' + model.apiKey;
+
+      let settled = false;
+      function fail(status, payload, reason, retryable) {
+        if (settled) return;
+        settled = true;
+        if (retryable) retryOrFail(status, payload, reason);
+        else resolve({ status: status, body: payload });
+      }
+
+      const request = transport.request(endpoint, { method: 'POST', headers: headers }, function (response) {
+        let size = 0;
+        const chunks = [];
+        response.on('data', function (chunk) {
+          size += chunk.length;
+          if (size > RESPONSE_LIMIT) {
+            request.destroy();
+            agentLog(options, 'model.response-too-large', { requestId: trace && trace.requestId || '' });
+            fail(502, { error: '模型响应过大' }, 'response-too-large', false);
+          } else chunks.push(chunk);
+        });
+        response.on('end', function () {
+          if (settled || size > RESPONSE_LIMIT) return;
+          const httpStatus = response.statusCode;
+          let data;
+          try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+          catch (_) {
+            agentLog(options, 'model.invalid-json', {
+              requestId: trace && trace.requestId || '',
+              httpStatus: httpStatus,
+              elapsedMs: Date.now() - startedAt
+            });
+            fail(502, { error: '模型返回了无效 JSON' }, 'invalid-json', httpStatus >= 500);
+            return;
+          }
+          if (httpStatus < 200 || httpStatus >= 300) {
+            agentLog(options, 'model.http-error', {
+              requestId: trace && trace.requestId || '',
+              httpStatus: httpStatus,
+              elapsedMs: Date.now() - startedAt
+            });
+            fail(502, { error: '模型服务返回 HTTP ' + httpStatus }, 'http-' + httpStatus,
+              RETRYABLE_STATUS.indexOf(httpStatus) >= 0);
+            return;
+          }
+          const answer = data && data.choices && data.choices[0]
+            && data.choices[0].message && data.choices[0].message.content;
+          if (typeof answer !== 'string') {
+            agentLog(options, 'model.no-answer', {
+              requestId: trace && trace.requestId || '',
+              httpStatus: httpStatus,
+              elapsedMs: Date.now() - startedAt
+            });
+            fail(502, { error: '模型响应中没有答案内容' }, 'no-answer', false);
+            return;
+          }
+          if (settled) return;
+          settled = true;
+          agentLog(options, 'model.complete', {
+            requestId: trace && trace.requestId || '',
+            httpStatus: httpStatus,
+            elapsedMs: Date.now() - startedAt,
+            answerChars: answer.length,
+            usage: data.usage || null
+          });
+          resolve({ status: 200, body: { answer: answer.slice(0, 12000), usage: data.usage || null } });
+        });
+        response.on('error', function () {
+          agentLog(options, 'model.response-error', {
+            requestId: trace && trace.requestId || '',
+            elapsedMs: Date.now() - startedAt
+          });
+          fail(502, { error: '读取模型响应失败' }, 'response-error', true);
+        });
+      });
+      // 单次尝试上限。整条链路（含重试）必须留在客户端的等待预算之内，
+      // 所以单次不要给太大：超时就重试比死等一次更容易拿到结果。
+      request.setTimeout(MODEL_ATTEMPT_TIMEOUT_MS, function () { request.destroy(new Error('timeout')); });
+      request.on('error', function (error) {
+        const code = String(error && (error.code || error.message) || 'network error');
+        agentLog(options, 'model.connection-error', {
+          requestId: trace && trace.requestId || '',
+          elapsedMs: Date.now() - startedAt,
+          error: code.slice(0, 120)
+        });
+        const retryable = code === 'timeout' || RETRYABLE_CODES.indexOf(code) >= 0
+          || /socket disconnected|ECONNRESET|SSL/i.test(code);
+        fail(502, { error: '模型连接失败：' + (error.message || '网络错误') }, code, retryable);
+      });
+      request.end(body);
     });
-    request.end(body);
-  });
+  }
+
+  return attempt(0);
 }
 
 function readBody(req, res, callback) {
@@ -252,7 +289,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
   const kind = String(input && input.kind || '');
   const requestId = String(input && input.requestId || '').slice(0, 100);
   if (kind !== 'quiz' && kind !== 'hide') {
-    return Promise.resolve({ status: 400, body: { ok: false, error: 'kind must be quiz or hide' } });
+    return Promise.resolve({ status: 400, body: { ok: false, requestId: requestId, error: 'kind must be quiz or hide' } });
   }
   const choices = Array.isArray(input.choices)
     ? input.choices.slice(0, 4).map(function (v) { return String(v || '').slice(0, 500); })
@@ -260,7 +297,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
   const query = kind === 'quiz'
     ? String(input.question || '') + '\n' + choices.join('\n')
     : String(input.clue || input.hint || '');
-  if (!query.trim()) return Promise.resolve({ status: 400, body: { ok: false, error: 'question/clue required' } });
+  if (!query.trim()) return Promise.resolve({ status: 400, body: { ok: false, requestId: requestId, error: 'question/clue required' } });
 
   agentLog(options, 'knowledge.resolve.start', {
     requestId: requestId,
@@ -278,7 +315,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
     agentLog(options, 'knowledge.store-error', {
       requestId: requestId, kind: kind, error: String(error.message || error).slice(0, 120)
     });
-    return Promise.resolve({ status: 500, body: { ok: false, error: error.message } });
+    return Promise.resolve({ status: 500, body: { ok: false, requestId: requestId, error: error.message } });
   }
   const local = store.search(kind, query);
   if (local) {
@@ -293,17 +330,17 @@ function resolveKnowledge(input, settings, modelProvider, options) {
   });
   if (kind === 'quiz' && !(settings.answerer && settings.answerer.aiAssist)) {
     agentLog(options, 'knowledge.ai-disabled', { requestId: requestId, kind: kind });
-    return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: 'AI 辅助答题已关闭' } });
+    return Promise.resolve({ status: 200, body: { ok: false, requestId: requestId, source: 'none', error: 'AI 辅助答题已关闭' } });
   }
   // Resolve credentials only after local search misses and an AI call is needed.
   const model = typeof modelProvider === 'function' ? modelProvider() : modelProvider;
   if (!model || !model.model || !model.baseUrl) {
     agentLog(options, 'knowledge.no-model', { requestId: requestId, kind: kind });
-    return Promise.resolve({ status: 200, body: { ok: false, source: 'none', error: '尚未配置启用模型' } });
+    return Promise.resolve({ status: 200, body: { ok: false, requestId: requestId, source: 'none', error: '尚未配置启用模型' } });
   }
   if (activeModelCalls >= MAX_ACTIVE_MODEL_CALLS) {
     agentLog(options, 'knowledge.model-busy', { requestId: requestId, kind: kind });
-    return Promise.resolve({ status: 429, body: { ok: false, source: 'ai', error: 'AI 请求繁忙，请稍后重试' } });
+    return Promise.resolve({ status: 429, body: { ok: false, requestId: requestId, source: 'ai', error: 'AI 请求繁忙，请稍后重试' } });
   }
 
   let prompt;
@@ -331,12 +368,12 @@ function resolveKnowledge(input, settings, modelProvider, options) {
       agentLog(options, 'knowledge.ai-error', {
         requestId: requestId, kind: kind, error: String(result.body.error || 'AI error').slice(0, 120)
       });
-      return { status: 200, body: { ok: false, source: 'ai', error: result.body.error || 'AI 暂不可用' } };
+      return { status: 200, body: { ok: false, requestId: requestId, source: 'ai', error: result.body.error || 'AI 暂不可用' } };
     }
     const parsed = parseModelJson(result.body.answer);
     if (!parsed) {
       agentLog(options, 'knowledge.ai-unparseable', { requestId: requestId, kind: kind });
-      return { status: 200, body: { ok: false, source: 'ai', error: 'AI 返回格式无法识别' } };
+      return { status: 200, body: { ok: false, requestId: requestId, source: 'ai', error: 'AI 返回格式无法识别' } };
     }
     if (kind === 'quiz') {
       const answerIndex = Number(parsed.answerIndex);
@@ -344,7 +381,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
         agentLog(options, 'knowledge.ai-invalid-choice', {
           requestId: requestId, kind: kind, answerIndex: answerIndex, choiceCount: choices.length
         });
-        return { status: 200, body: { ok: false, source: 'ai', error: 'AI 未给出有效选项' } };
+        return { status: 200, body: { ok: false, requestId: requestId, source: 'ai', error: 'AI 未给出有效选项' } };
       }
       agentLog(options, 'knowledge.ai-answer', {
         requestId: requestId, kind: kind, answerIndex: answerIndex,
@@ -365,7 +402,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
     const answerText = String(parsed.answerText || '').trim().slice(0, 1000);
     if (!answerText) {
       agentLog(options, 'knowledge.ai-empty-hide-answer', { requestId: requestId, kind: kind });
-      return { status: 200, body: { ok: false, source: 'ai', error: 'AI 未能推断躲猫猫答案' } };
+      return { status: 200, body: { ok: false, requestId: requestId, source: 'ai', error: 'AI 未能推断躲猫猫答案' } };
     }
     agentLog(options, 'knowledge.ai-hide-answer', {
       requestId: requestId, kind: kind,
@@ -386,7 +423,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
     return result;
   }, function () {
     activeModelCalls = Math.max(0, activeModelCalls - 1);
-    return { status: 502, body: { ok: false, source: 'ai', error: 'AI 服务暂不可用' } };
+    return { status: 502, body: { ok: false, requestId: requestId, source: 'ai', error: 'AI 服务暂不可用' } };
   });
 }
 
@@ -576,19 +613,29 @@ function dispatchKnowledge(input, options) {
       agentLog(options, 'knowledge.learn.saved', {
         requestId: requestId, kind: saved.kind, recordCount: saved.count
       });
-      return Promise.resolve(Object.assign({ ok: true }, saved));
+      // requestId 必须原样回传：Flash 用它把结果匹配到具体某道题。
+      // 之前这里只有 {ok,count,kind}，Flash 匹配不到就会一直重发（见 DailyTasks.as dtLearnBonfireAnswer）。
+      return Promise.resolve(Object.assign({ ok: true, requestId: requestId }, saved));
     } catch (error) {
+      const reason = String(error && error.message || error).slice(0, 120);
       agentLog(options, 'knowledge.learn.error', {
-        requestId: requestId, kind: kind, error: String(error.message || error).slice(0, 120)
+        requestId: requestId, kind: kind, error: reason
       });
-      return Promise.resolve({ ok: false, error: error.message || 'knowledge record rejected' });
+      // 被 safeRecord 判定为非法记录时补一条可读原因，避免只看到"写库失败"。
+      return Promise.resolve({
+        ok: false,
+        requestId: requestId,
+        error: reason === '无效的本地知识记录'
+          ? '记录无效（kind/题目/选项/answerIndex 不合法）'
+          : ('写库失败：' + reason)
+      });
     }
   }
   return resolveKnowledge(input, settings, options.getModel, options).then(function (result) {
-    return result.body;
+    return Object.assign({ requestId: requestId }, result.body);
   }).catch(function () {
     agentLog(options, 'knowledge.resolve.exception', { requestId: requestId, kind: kind });
-    return { ok: false, error: '知识检索服务失败' };
+    return { ok: false, requestId: requestId, error: '知识检索服务失败' };
   });
 }
 

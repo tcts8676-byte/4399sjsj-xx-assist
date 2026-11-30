@@ -957,9 +957,14 @@ if (loc.indexOf('data:') === 0) {
       });
       callSwf('mytDailyAgentResult', [String(kind), String(requestId), JSON.stringify(result)]);
     };
-    // 答题每题只有约30秒；6秒还没拿到主控板结果就回传失败，让客户端立即随机兜底。
-    later(6000, function () {
-      deliver({ ok: false, source: 'timeout', error: '主控板响应超时' });
+    // 主控板等待预算。答题（resolve）要等模型完整返回，实测轻量模型 P50≈2~3s、
+    // P90 可到 20s+，且偶发 429 / TLS 抖动需要重试，所以预算给到 24s（游戏每题约 30s）。
+    // 写库（learn）是本地文件操作，3 秒内必然完成，给 5s 足够且不拖住下一题。
+    // 注意：超时只代表"不再等"，Flash 侧若把结果丢弃就会造成答案丢失；
+    // Flash 侧已改为"迟到的答案只丢弃、不判题"，丢答案不会再污染学习记录。
+    const waitMs = action === 'learn' ? 5000 : 24000;
+    later(waitMs, function () {
+      deliver({ ok: false, source: 'timeout', error: '主控板响应超时（' + Math.round(waitMs / 1000) + 's）' });
     });
     // IPC 直达主进程，不经过本地 HTTP 代理，也不会因 origin/端口变化挂起。
     // 原 HTTP fetch 作为兜底：实测相对路径 fetch 可能长期 pending，导致 IPC 兜底不触发，

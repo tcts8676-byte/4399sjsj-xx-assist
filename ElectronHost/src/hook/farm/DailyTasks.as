@@ -47,6 +47,9 @@
         private var _dtHookRewardInfo:Object = null;   // 5434 奖励回包钩子 {original, wrapper}
         private var _dtHookKillOneInfo:Object = null;  // 5430 击杀确认回包钩子 {original, wrapper}
         private var _dtConquerDumped:Boolean = false;  // 调试：已枚举过关斩将类方法
+        // 写库只发一次的保险（见 dtLearnBonfireAnswer）：仅"主控板明确拒绝"时才允许再发一次。
+        private var _dtQuizLearnRetry:Boolean = false;
+        private var _dtQuizLearnSentFor:int = 0;       // 已发过写库的题号（同题不再重发）
 
         // 安全取单例：模块未加载返回 null 而非抛异常。
         private function dtSafeInstance(name:String):*
@@ -300,9 +303,12 @@
                     }
                     else
                     {
+                        // 主控板明确拒绝（记录非法/目录不可写）才允许再试一次；
+                        // 超时或未确认的结果不再盲目重发，避免每题无限循环写库。
+                        _dtQuizLearnRetry = true;
                         _dtData.quizLearnSentAt = getTimer();
                         _dtDiagPhase = "正确答案写库失败";
-                        _dtDiagLast = String(value["error"] || "写库失败，将重试");
+                        _dtDiagLast = String(value["error"] || "写库失败");
                     }
                     logLine("[主控板] 煮酒答案写库 request=" + requestId + " ok=" + Boolean(value["ok"])
                         + (value["count"] ? " count=" + int(value["count"]) : "")
@@ -524,7 +530,9 @@
 
         private function dtLearnBonfireAnswer(bf:*):void
         {
-            if (!_dtData.quizSent || int(_dtData.quizQuestionId) <= 0) return;
+            // 不再要求 quizSent：迟到答案被丢弃时题目可能已兜底提交或本题已重置，
+            // 但服务端判题结果仍然必须写进向量库（这正是旧版"没写进去"的成因之一）。
+            if (int(_dtData.quizQuestionId) <= 0) return;
             if (!_dtData.quizLearnRecord)
             {
                 if (int(bf["questionId"]) != int(_dtData.quizQuestionId)) return;
@@ -551,9 +559,26 @@
                 dtTrace("server-answer questionId=" + int(_dtData.quizQuestionId)
                     + " correctIndex=" + answerIndex + " selectedIndex=" + selectedIndex);
             }
-            if (_dtData.quizLearned || getTimer() - int(_dtData.quizLearnSentAt || 0) < 2500) return;
+            if (_dtData.quizLearned) return;
+            // 写库只发一次（除非上一次被主控板明确拒绝）。
+            // 2026-11-30：原来每 2.5 秒重发一次，但主控板 learn 回包不带 requestId，
+            // 这里永远匹配不到、quizLearned 永远为 false → 每题无限重发，
+            // 表现就是"每次回写都异常/没写进去"。主控板侧已改为回传 requestId；
+            // 这里再加一道保险：发过一次就不再重复，并打日志说明。
+            // 只在"同一道题"上生效：题目变化后应正常发送新记录。
+            if (_dtQuizLearnSentFor == int(_dtData.quizQuestionId))
+            {
+                if (!_dtQuizLearnRetry)
+                {
+                    dtTrace("learn-once id=" + _dtData.quizLearnRequestId + " 已提交，不重复发送");
+                    return;
+                }
+                _dtQuizLearnRetry = false;
+                _dtQuizLearnSentFor = 0;
+            }
             _dtData.quizLearnRequestId = "quiz-learn-" + _dtData.quizRequestId;
             _dtData.quizLearnSentAt = getTimer();
+            _dtQuizLearnSentFor = int(_dtData.quizQuestionId);
             dtRequestMainAgent("quiz", String(_dtData.quizLearnRequestId), _dtData.quizLearnRecord);
             _dtDiagPhase = "答案写入本地向量库中";
             logLine("[煮酒答题] 正确答案已交给主控板写入本地题库，题目=" + _dtData.quizQuestionId
@@ -567,6 +592,7 @@
             {
                 def("newFunc.bonFire.BonFireSend")["sendBonFireAnswerSelect"](selected, 0);
                 _dtData.quizSent = true;
+                _dtData.quizSubmittedId = qid;
                 _dtData.quizSentAt = now;
                 _dtData.answers = int(_dtData.answers) + 1;
                 dtTrace("submit questionId=" + qid + " index=" + selected
@@ -619,10 +645,13 @@
                 _dtData.quizRequestId = "";
                 _dtData.quizAgentReply = null;
                 _dtData.quizSent = false;
+                _dtData.quizSubmittedId = 0;
                 _dtData.quizLearned = false;
                 _dtData.quizLearnRecord = null;
                 _dtData.quizLearnRequestId = "";
                 _dtData.quizLearnSentAt = 0;
+                _dtQuizLearnRetry = false;
+                _dtQuizLearnSentFor = 0;
                 _dtData.quizNextRequestedId = 0;
                 _dtSub = 1; _dtSince = now;
             }
@@ -724,7 +753,21 @@
                     if (qid == int(_dtData.quizQuestionId) && !_dtData.quizSent && agentReply)
                     {
                         var selected:int = int(agentReply["answerIndex"]);
-                        if (Boolean(agentReply["ok"]) && selected >= 1 && selected <= 4)
+                        // 主控板结果可能晚于本地兜底时限到达（客户端等待预算 24s >
+                        // 本地超时兜底）。这种"迟到的答案"必须丢弃：题目已经提交，
+                        // 再拿它判题会写错学习记录，也会把问答错位到下一题。
+                        var lateReply:Boolean = int(_dtData.quizSubmittedId) == qid
+                            && Boolean(agentReply["ok"]);
+                        if (lateReply)
+                        {
+                            _dtData.quizAgentReply = null;
+                            dtTrace("late-answer-discarded id=" + qid
+                                + " source=" + String(agentReply["source"] || "-"));
+                            logLine("[日常任务] 煮酒答题：第" + _dtDiagQuestion
+                                + "题已兜底提交，丢弃迟到的答案（来源="
+                                + String(agentReply["source"] || "-") + "）");
+                        }
+                        else if (Boolean(agentReply["ok"]) && selected >= 1 && selected <= 4)
                         {
                             dtSubmitQuizAnswer(selected, qid, bf, now,
                                 String(agentReply["source"] || "AI"));
@@ -741,10 +784,13 @@
                             dtSubmitQuizAnswer(fallback, qid, bf, now, "random-fallback");
                         }
                     }
-                    // 游戏每题只给约30秒，兜底必须远小于该时限，否则来不及作答。
-                    if (!_dtData.quizSent && qid > 0 && now - int(_dtData.quizRequestedAt) > 8000)
+                    // 游戏每题只给约30秒，兜底必须早于该时限，否则来不及作答。
+                    // 2026-11-30：原来 8s 就随机兜底，而模型实测 P90 可达 20s+，
+                    // 导致大量本来能拿到正确答案的题被随机化。现改为 20s：
+                    // 客户端等待预算 24s、模型单次尝试 7s×3 次重试，正常路径都会先返回；
+                    // 只有真的拿不到时才随机兜底，保证 15 题流程不中断。
+                    if (!_dtData.quizSent && qid > 0 && now - int(_dtData.quizRequestedAt) > 20000)
                     {
-                        // 兜底：8秒仍未拿到答案就随机选一个，继续本题判题与学习闭环。
                         var randomPick:int = dtRandomQuizAnswer();
                         _dtDiagPhase = "答案查询超时，随机兜底";
                         _dtDiagLast = "第" + _dtDiagQuestion + "题未收到本地/AI答案，随机选项=" + randomPick;
