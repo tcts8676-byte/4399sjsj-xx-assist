@@ -296,9 +296,21 @@ function freshState(matchKey) {
   };
 }
 
+// 可复现的伪随机源：同一场次用同一 seed，回放/评测时动作序列一致。
+function makeRandom(seed) {
+  let a = (Number(seed) >>> 0) || 1;
+  return function () {
+    a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function createBrain(options) {
   options = options || {};
-  const random = typeof options.random === 'function' ? options.random : Math.random;
+  let random = typeof options.random === 'function' ? options.random
+    : (options.seed != null ? makeRandom(options.seed) : Math.random);
   let state = freshState('');
 
   function ensure(matchKey) {
@@ -691,7 +703,10 @@ function createBrain(options) {
     return Object.assign(summary(matchKey), { windowDealt: Math.round(dealt), windowTaken: Math.round(taken) });
   }
 
-  return { setPlan: setPlan, setIntent: setIntent, step: step, describe: describe, summary: summary,
+  // 换场时由桥按 matchKey 派生种子，保证同一场回放可复现。
+  function setSeed(seed) { random = makeRandom(seed); }
+
+  return { setPlan: setPlan, setIntent: setIntent, setSeed: setSeed, step: step, describe: describe, summary: summary,
     adjustDue: adjustDue, currentPlan: function () { return state.plan; },
     currentIntent: function () { return state.intent && state.lastNow < state.intentUntil ? state.intent : null; },
     lastNow: function () { return state.lastNow; }, matchKey: function () { return state.matchKey; } };
@@ -701,6 +716,7 @@ module.exports = {
   createBrain: createBrain,
   normalizePlan: normalizePlan,
   normalizeIntent: normalizeIntent,
+  makeRandom: makeRandom,
   INTENT_MODES: INTENT_MODES,
   heuristicPlan: heuristicPlan,
   skillReaches: skillReaches,

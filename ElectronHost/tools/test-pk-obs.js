@@ -1,0 +1,79 @@
+'use strict';
+
+// node tools/test-pk-obs.js
+// 紧凑观测 v1：字段、体积、网格窗口、飞行道具估算、特征向量的稳定性和范围。
+const assert = require('assert');
+const obs = require('../src/pk-obs');
+
+const rows = [];
+for (let y = 0; y < 15; y++) {
+  let row = '';
+  for (let x = 0; x < 15; x++) row += (x === 7 && y === 7) ? '0' : ((x + y) % 7 === 0 ? '1' : '0');
+  rows.push(row);
+}
+
+function raw(extra) {
+  return Object.assign({
+    matchKey: '1796230000000-3', round: 2, now: 345678,
+    me: { x: 812.5, y: 402, hp: 18234, maxHp: 24000, mp: 180, maxMp: 300, face: 1, act: 1, height: 0, stiff: false },
+    enemy: { x: 950, y: 410, hp: 20111, maxHp: 26000, face: -1, act: 3, skill: 20110301,
+      skillRangeX: 320, skillRangeY: 80, height: 0, stiff: false },
+    relative: { dx: 137.5, dy: 8 }, jRange: 45, kjRange: 120, canTrack: true,
+    readySkills: [
+      { slot: 1, hitTestMethod: 1, x: 30, rangeX: 260, rangeY: 70, rangeR: 0 },
+      { slot: 3, hitTestMethod: 2, rangeR: 260, rangeY: 0 },
+      { slot: 5, hitTestMethod: 0 }
+    ],
+    grid: { available: true, originX: 74, originY: 26, cellWidth: 10, cellHeight: 12, rows: rows },
+    hazards: [{ x: 900, y: 405, vx: -12, rangeY: 30 }, { x: 700, y: 300, vx: -8, rangeY: 20 }]
+  }, extra || {});
+}
+
+const c = obs.compact(raw());
+assert.strictEqual(c.v, obs.SCHEMA);
+assert.strictEqual(c.mk, '1796230000000-3');
+assert.deepStrictEqual(c.me, [76, 60, 813, 402, 1, 1, 0, 0]);
+assert.deepStrictEqual(c.en, [138, 8, 77, -1, 3, 0, 0, 20110301, 320, 80]);
+assert.deepStrictEqual(c.rd, [[1, 1, 290, 30], [3, 2, 260, 0], [5, 0, 0, 0]]);
+assert.deepStrictEqual(c.k, [45, 120]);
+assert.strictEqual(c.c, 1);
+assert.strictEqual(c.g.c.length, 2);
+assert.strictEqual(c.g.r.length, 5);
+c.g.r.forEach(function (row) { assert.strictEqual(row.length, 5); });
+// 中心格对应玩家所在格：原始 (7,7) 为可行走。
+assert.strictEqual(c.g.r[2].charAt(2), '0');
+// 迎面飞行道具的预计命中时间约 88 / 12 * 33 ≈ 242ms。
+assert.strictEqual(c.hz[0][2], 242);
+assert.strictEqual(c.hz[1][2], 9999, '远离的弹道不估算命中');
+
+const text = JSON.stringify(c);
+assert.ok(Buffer.byteLength(text) < 400, '紧凑观测超过 400 字节：' + Buffer.byteLength(text));
+assert.ok(obs.isCompact(c));
+assert.ok(!obs.isCompact({ v: 2 }));
+assert.ok(obs.describe(c).indexOf('dx=138') >= 0);
+
+// 无网格 / 无弹道 / 非法输入也要稳定。
+const bare = obs.compact({ me: { x: 0, y: 0, hp: 1, maxHp: 0 }, enemy: {} });
+assert.strictEqual(bare.v, 1);
+assert.deepStrictEqual(bare.g.r, ['00000', '00000', '00000', '00000', '00000']);
+assert.deepStrictEqual(bare.hz, []);
+assert.deepStrictEqual(obs.compact(null), obs.compact({}));
+
+// 相对位置缺失时用坐标计算。
+const derived = obs.compact(raw({ relative: undefined }));
+assert.deepStrictEqual([derived.en[0], derived.en[1]], [138, 8]);
+
+// 超出 5×5 窗口的移动探测按“未知可走”处理，由掩码层决定。
+const far = obs.compact(raw({ me: { x: 3000, y: 3000, hp: 1, maxHp: 1 } }));
+assert.strictEqual(far.g.r.length, 5);
+
+// 特征向量：定长、有限、裁剪在 [-2, 2]。
+const f = obs.features(c);
+assert.strictEqual(f.length, obs.FEATURE_SIZE);
+f.forEach(function (v) { assert.ok(Number.isFinite(v) && v >= -2 && v <= 2, '非法特征值 ' + v); });
+assert.deepStrictEqual(obs.features(null).length, obs.FEATURE_SIZE);
+
+// 同一输入输出稳定（回放/训练可复现）。
+assert.deepStrictEqual(obs.compact(raw()), c);
+
+console.log('[pk-obs-test] OK  compact=' + Buffer.byteLength(text) + 'B features=' + f.length);
