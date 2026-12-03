@@ -10,6 +10,9 @@ ElectronHost/build/
 # SWF 本地资源仓库（由「更新资源文件」/ tools/import-res-cache.js 生成，不入库）
 ElectronHost/flashsource/
 
+# PK 回放（运行期数据，不入库）
+ElectronHost/data/pk-replay/
+
 # 运行期日志
 *.log
 *.txt

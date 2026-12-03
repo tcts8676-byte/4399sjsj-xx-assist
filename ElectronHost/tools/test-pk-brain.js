@@ -326,14 +326,16 @@ async function testCommander() {
   pendingCommands.shift()({ ok: true, intent: { mode: 'burst', ttl: 2000 }, elapsedMs: 1700, usage: {} });
   await flush();
   assert.notStrictEqual(bridge.brain.currentIntent() && bridge.brain.currentIntent().mode, 'burst');
-  // 连续失败 3 次：退避 3 秒。
+  // 连续失败 3 次：退避 3 秒。第二次回包延迟 1.7 秒把 EMA 推到 800ms 以上，
+  // 自适应已从 2Hz 降到 1Hz，所以这里的墙钟步长按 1100ms 走。
+  assert.strictEqual(bridge.commandStats().mode, '1Hz');
   for (let i = 0; i < 3; i++) {
-    wall += 600; tick({ matchKey: 'c1', now: 5300 + i * 100 });
+    wall += 1100; tick({ matchKey: 'c1', now: 5300 + i * 100 });
     pendingCommands.shift()({ ok: false, error: 'HTTP 429' });
     await flush();
   }
   const before = commands().length;
-  wall += 600; tick({ matchKey: 'c1', now: 5700 });
+  wall += 1100; tick({ matchKey: 'c1', now: 5700 });
   assert.strictEqual(commands().length, before, '退避期间不发');
   wall += 3000; tick({ matchKey: 'c1', now: 5800 });
   assert.strictEqual(commands().length, before + 1, '退避结束恢复');
@@ -471,6 +473,111 @@ async function testMainDispatch(root) {
   }
 }
 
+
+async function testReplayAndAdaptive() {
+  let wall = 0;
+  const replayCalls = [];
+  const modes = [];
+  let commandDelay = 480;
+  const bridge = createPKAgentBridge({
+    random: function () { return 0; }, now: function () { return wall; },
+    invoke: function (payload) {
+      if (payload.action === 'plan') {
+        return Promise.resolve({ ok: true, phase: 'plan', source: 'ai',
+          matchup: { mySoul: '刘备', enemySoul: '关羽' },
+          plan: pkBrain.normalizePlan({ style: 'aggressive', prioritySlots: [1, 2] }, PROFILE),
+          config: { commander: { enabled: true, rateMode: 'auto' }, replay: { enabled: true } } });
+      }
+      if (payload.action === 'command') {
+        return Promise.resolve({ ok: true, phase: 'command', intent: { mode: 'press', ttl: 2000, why: '压上' },
+          elapsedMs: commandDelay, usage: { prompt_tokens: 500, completion_tokens: 20 } });
+      }
+      if (payload.action === 'finish') return Promise.resolve({ ok: true, phase: 'finish' });
+      return Promise.resolve({ ok: true });
+    },
+    replay: function (payload) { replayCalls.push(payload); return Promise.resolve({ ok: true }); },
+    callResult: function () {}, status: function () {}, log: function () {}
+  });
+  const tick = function (extra) { return flashJson.parse(bridge.tick(flashJson.stringify(obs(extra), true))); };
+  const flush = async function () { for (let i = 0; i < 4; i++) await new Promise(function (r) { setImmediate(r); }); };
+
+  await bridge.request('r1-plan', flashJson.stringify({ action: 'plan', matchKey: 'r1', profileKey: 'k', profile: PROFILE }, true));
+  assert.strictEqual(bridge.config().commander.rateMode, 'auto', '配置来自主控板');
+  // 120 拍 → 两个 50 行批次 + 20 行留在内存。
+  for (let i = 0; i < 120; i++) {
+    wall = i * 10;
+    tick({ matchKey: 'r1', now: 1000 + i * 100 });
+  }
+  await flush();
+  const appends = replayCalls.filter(function (c) { return Array.isArray(c.rows); });
+  assert.strictEqual(appends.length, 2, '按 50 行批量写入');
+  assert.strictEqual(appends[0].rows.length, 50);
+  const row = appends[0].rows[0];
+  assert.strictEqual(row.o.v, 1, '回放行携带紧凑观测');
+  assert.ok(Array.isArray(row.a) && row.a.length === 4, '回放行携带动作');
+  assert.strictEqual(row.s, 'rule');
+  assert.ok(typeof row.o.mk === 'string');
+  assert.ok(row.o.mk === 'r1');
+  assert.strictEqual(bridge.stats().replay.rows, 120);
+
+  // 结算：先补写剩余 20 行，再写元数据。
+  await bridge.request('r1-finish', flashJson.stringify({ action: 'finish', matchKey: 'r1', profileKey: 'k',
+    outcome: 'win', summary: 'round=1' }, true));
+  await flush();
+  const rest = replayCalls.filter(function (c) { return Array.isArray(c.rows) && c.rows.length === 20; });
+  assert.strictEqual(rest.length, 1, '结算时补写剩余行');
+  const metaCall = replayCalls.find(function (c) { return c.meta; });
+  assert.ok(metaCall, '写了场次元数据');
+  assert.strictEqual(metaCall.meta.outcome, 'win');
+  assert.strictEqual(metaCall.meta.rows, 120);
+  assert.strictEqual(metaCall.meta.souls.me, '10026');
+  assert.strictEqual(metaCall.meta.souls.enemy, '10011');
+  assert.strictEqual(metaCall.meta.stats.commands.sent, bridge.commandStats().sent);
+  assert.strictEqual(metaCall.meta.config.commander.rateMode, 'auto');
+
+  // 自适应：一次 1.6 秒的回答把 EMA 推过 800ms → 1Hz；再连续两次 2 秒 → 事件驱动。
+  bridge.applyConfig({ commander: { enabled: true, rateMode: 'auto' } });
+  commandDelay = 1600;
+  wall += 600;
+  tick({ matchKey: 'r1', now: 13000 });
+  await flush();
+  assert.strictEqual(bridge.commandStats().mode, '1Hz');
+  // EMA 平滑，需要连续几次 2 秒的回答才会越过 1.5 秒阈值。
+  commandDelay = 2000;
+  for (let i = 0; i < 3; i++) {
+    wall += 1200;
+    tick({ matchKey: 'r1', now: 13500 + i * 500 });
+    await flush();
+  }
+  assert.strictEqual(bridge.commandStats().mode, 'event', '延迟长期高于 1.5 秒转事件驱动');
+
+  // 事件触发：掉血 ≥15% 时立即发一次，且不比最小间隔更密。
+  const before = bridge.commandStats().sent + bridge.commandStats().applied;
+  const sentBefore = bridge.stats().command.sent;
+  wall += 300;
+  tick({ matchKey: 'r1', now: 14100, me: { hp: 700 } });  // 1000 → 700，掉 30%
+  await flush();
+  assert.ok(bridge.stats().command.sent > sentBefore, '事件触发立即请求');
+  assert.ok(bridge.commandStats().eventSends >= 1);
+  wall += 100;
+  const afterOne = bridge.commandStats().sent;
+  tick({ matchKey: 'r1', now: 14200, me: { hp: 600 } });
+  await flush();
+  assert.strictEqual(bridge.commandStats().sent, afterOne, '事件受最小间隔限制');
+  void before;
+
+  // hz2 强制 2Hz；replay 关闭后不再写行。
+  bridge.applyConfig({ commander: { enabled: true, rateMode: 'hz2' }, replay: { enabled: false } });
+  assert.strictEqual(bridge.commandStats().mode, '2Hz');
+  const rowsBefore = bridge.stats().replay.rows;
+  const appendsBefore = replayCalls.filter(function (c) { return Array.isArray(c.rows); }).length;
+  for (let i = 0; i < 60; i++) { wall += 100; tick({ matchKey: 'r1', now: 15000 + i * 100 }); }
+  await flush();
+  assert.strictEqual(bridge.stats().replay.rows, rowsBefore, '关闭后不再累计回放行');
+  assert.strictEqual(replayCalls.filter(function (c) { return Array.isArray(c.rows); }).length, appendsBefore);
+  void modes;
+}
+
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'myt-pk-brain-'));
   try {
@@ -484,6 +591,7 @@ async function main() {
     await testPreloadBridge();
     testIntent();
     await testCommander();
+    await testReplayAndAdaptive();
     await testMainDispatch(root);
     console.log('[pk-brain-test] OK');
   } finally {

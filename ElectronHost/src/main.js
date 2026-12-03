@@ -13,6 +13,7 @@ const resourceManager = require('./resource-manager');
 const swfProxy = require('./swf-proxy');
 const gameSessionBridge = require('./game-session-bridge');
 const { createLocalKnowledgeStore } = require('./local-knowledge');
+const { createReplayStore } = require('./pk-replay');
 const localLearning = require('./local-learning');
 const trayModule = require('./tray');
 const settingsStoreModule = require('./settings-store');
@@ -85,6 +86,32 @@ function resolveDefaultVectorStorePath() {
     try { fs.mkdirSync(fallback, { recursive: true }); } catch (_) { /* report configured path anyway */ }
     return fallback;
   }
+}
+
+// 校场 PK 回放目录：优先程序目录 data/pk-replay，不可写时回退用户数据目录。
+let pkReplayStore = null;
+function resolveReplayRoot() {
+  const programDir = app.isPackaged ? path.dirname(process.execPath) : app.getAppPath();
+  const preferred = path.join(programDir, 'data', 'pk-replay');
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    fs.accessSync(preferred, fs.constants.W_OK);
+    return preferred;
+  } catch (_) {
+    const fallback = path.join(app.getPath('userData'), 'pk-replay');
+    try { fs.mkdirSync(fallback, { recursive: true }); } catch (_) { /* 报告配置的路径 */ }
+    return fallback;
+  }
+}
+
+function getReplayStore() {
+  if (!pkReplayStore) {
+    pkReplayStore = createReplayStore({
+      root: resolveReplayRoot(),
+      log: function (message) { logDailyAgent('pk.replay', { message: String(message).slice(0, 200) }); }
+    });
+  }
+  return pkReplayStore;
 }
 
 function getSettingsStore() {
@@ -520,8 +547,8 @@ ipcMain.handle('game-session-status', function (e) {
 
 ipcMain.handle('game-agent-request', async function (e, input) {
   const request = input && typeof input === 'object' ? input : {};
-  // PK 实时指挥每个窗口每秒 2 次，不逐条写日志（用量汇总随结算经验保存）。
-  const quiet = request.kind === 'pk' && request.action === 'command';
+  // PK 实时指挥与回放批次每局很多次，不逐条写日志（用量汇总随结算经验保存）。
+  const quiet = request.kind === 'pk' && (request.action === 'command' || request.action === 'replay');
   // 在任何门禁之前记录：用于确认请求是否真正到达主进程。
   if (!quiet) logDailyAgent('ipc-request.received', {
     senderId: e.sender.id,
@@ -531,6 +558,17 @@ ipcMain.handle('game-agent-request', async function (e, input) {
     kind: request.kind || ''
   });
   if (!findByWcId(e.sender.id)) return { ok: false, error: 'game window required' };
+  if (request.kind === 'pk' && request.action === 'replay') {
+    try {
+      const replayStore = getReplayStore();
+      const saved = request.meta
+        ? await replayStore.finish(request.meta)
+        : await replayStore.append(String(request.matchKey || ''), request.rows);
+      return Object.assign({ ok: true }, saved);
+    } catch (error) {
+      return { ok: false, error: String(error && error.message || error).slice(0, 120) };
+    }
+  }
   const store = getSettingsStore();
   if (!quiet) logDailyAgent('ipc-request', {
     requestId: request.requestId || '',
@@ -763,6 +801,14 @@ app.whenReady().then(async function () {
     function () { return settingsStore.getRuntimeModel(); },
     logDailyAgent
   );
+  // 回放清理：启动时一次，之后每天一次（按天数与总量）。
+  try {
+    getReplayStore().prune().catch(function () { /* 清理失败不影响启动 */ });
+    setInterval(function () {
+      getReplayStore().prune().catch(function () { /* ignore */ });
+    }, 24 * 3600 * 1000).unref();
+  } catch (_) { /* ignore */ }
+
   // 随程序发布的武魂/星魂知识库合并进当前向量库（同一版本只导入一次，不动题库/PK 经验）。
   setTimeout(function () {
     try {

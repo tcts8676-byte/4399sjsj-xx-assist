@@ -989,6 +989,7 @@ if (loc.indexOf('data:') === 0) {
       }).then(function (response) { return response.json(); });
     },
     status: function (value) { ipcRenderer.send('game-agent-status', value); },
+    replay: function (payload) { return ipcRenderer.invoke('game-agent-request', payload); },
     log: diag,
     callResult: function (requestId, resultJson) { callSwf('mytPKAIResult', [requestId, resultJson]); }
   }) : null;

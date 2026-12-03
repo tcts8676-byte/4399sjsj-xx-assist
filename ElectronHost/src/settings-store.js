@@ -8,9 +8,34 @@ const DEFAULTS = {
   theme: 'current',
   answerer: { aiAssist: true, vectorStorePath: '' },
   agents: { pk: true, quiz: true, dungeon: true },
+  // 校场 PK：实时指挥频率（auto 按实测延迟自适应）、回放录制、策略来源。
+  pk: {
+    commander: { enabled: true, rateMode: 'auto', eventMinIntervalMs: 250 },
+    replay: { enabled: true },
+    policyMode: 'rule'
+  },
   activeModelId: '',
   models: []
 };
+
+function normalizePk(value) {
+  const src = value && typeof value === 'object' ? value : {};
+  const commander = src.commander && typeof src.commander === 'object' ? src.commander : {};
+  const replay = src.replay && typeof src.replay === 'object' ? src.replay : {};
+  const rateMode = ['auto', 'hz2', 'hz1', 'event'].indexOf(String(commander.rateMode)) >= 0
+    ? String(commander.rateMode) : 'auto';
+  const interval = Number(commander.eventMinIntervalMs);
+  return {
+    commander: {
+      enabled: commander.enabled === undefined ? true : !!commander.enabled,
+      rateMode: rateMode,
+      eventMinIntervalMs: Math.max(100, Math.min(2000, Number.isFinite(interval) ? interval : 250))
+    },
+    replay: { enabled: replay.enabled === undefined ? true : !!replay.enabled },
+    policyMode: ['rule', 'bc', 'hybrid'].indexOf(String(src.policyMode)) >= 0
+      ? String(src.policyMode) : 'rule'
+  };
+}
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
@@ -103,6 +128,7 @@ function createSettingsStore(userDataPath, safeStorage, options) {
     const value = Object.assign(clone(DEFAULTS), raw || {});
     value.answerer = Object.assign({}, DEFAULTS.answerer, value.answerer || {});
     value.agents = Object.assign({}, DEFAULTS.agents, value.agents || {});
+    value.pk = normalizePk(value.pk);
     value.answerer.vectorStorePath = cleanText(value.answerer.vectorStorePath, 1024)
       || defaultVectorStorePath;
     value.models = Array.isArray(value.models) ? value.models.slice(0, 20) : [];
@@ -133,6 +159,7 @@ function createSettingsStore(userDataPath, safeStorage, options) {
         quiz: true,
         dungeon: true
       },
+      pk: normalizePk(value.pk),
       activeModelId: cleanText(value.activeModelId, 80),
       models: value.models.map(function (m) {
         return {
@@ -159,6 +186,8 @@ function createSettingsStore(userDataPath, safeStorage, options) {
     next.answerer.vectorStorePath = cleanText(input.answerer && input.answerer.vectorStorePath, 1024)
       || defaultVectorStorePath;
     next.agents = { pk: true, quiz: true, dungeon: true };
+    // 未提供 pk 字段时保留原值（设置页暂未暴露 PK 选项，不能用默认值覆盖手工配置）。
+    next.pk = input.pk === undefined ? normalizePk(old.pk) : normalizePk(input.pk);
 
     const oldById = Object.create(null);
     old.models.forEach(function (m) { if (m && m.id) oldById[m.id] = m; });

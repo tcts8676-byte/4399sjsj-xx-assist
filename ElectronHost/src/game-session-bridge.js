@@ -602,6 +602,7 @@ function dispatchPKDecision(input, options) {
       mySoul: mySoul ? mySoul.name : mySoulId, enemySoul: enemySoul ? enemySoul.name : enemySoulId,
       knowledge: !!(mySoul && enemySoul)
     };
+    const pkClientConfig = settings && settings.pk ? settings.pk : undefined;
     if (action === 'plan') {
       // 同一对位（我方武魂+技能配置+敌方武魂）有缓存方案就直接用；用这套方案连输两场则重新分析。
       const cached = store.findPKProfile(profileKey);
@@ -611,7 +612,7 @@ function dispatchPKDecision(input, options) {
       if (cached && cached.plan && lossesSince < 2) {
         agentLog(options, 'pk.plan.local-hit', { requestId: requestId, profileKey: profileKey });
         return Promise.resolve({ ok: true, phase: 'plan', source: 'local', profileKey: profileKey,
-          matchup: matchup, plan: pkBrain.normalizePlan(cached.plan, profile) });
+          matchup: matchup, plan: pkBrain.normalizePlan(cached.plan, profile), config: pkClientConfig });
       }
       agentLog(options, 'pk.plan.local-miss', {
         requestId: requestId, profileKey: profileKey, replanAfterLosses: lossesSince,
@@ -654,7 +655,7 @@ function dispatchPKDecision(input, options) {
         // 模型不可用时开局仍给出基于知识库的启发式方案；调整失败则保持现有方案。
         if (action === 'adjust') return result;
         return { ok: true, phase: 'plan', source: 'heuristic', profileKey: profileKey, matchup: matchup,
-          plan: fallback, warning: result.error };
+          plan: fallback, warning: result.error, config: pkClientConfig };
       }
       const plan = pkBrain.normalizePlan(Object.assign({}, action === 'adjust' ? input.plan : fallback, result.parsed), profile);
       if (action === 'plan') {
@@ -669,7 +670,8 @@ function dispatchPKDecision(input, options) {
         }
       }
       agentLog(options, 'pk.' + action + '.ready', { requestId: requestId, profileKey: profileKey, style: plan.style });
-      return { ok: true, phase: action, source: 'ai', profileKey: profileKey, matchup: matchup, plan: plan };
+      return { ok: true, phase: action, source: 'ai', profileKey: profileKey, matchup: matchup,
+        plan: plan, config: pkClientConfig };
     });
   }
 

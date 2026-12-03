@@ -31,6 +31,12 @@ async function run() {
     const store = createSettingsStore(root, safeStorage, { defaultVectorStorePath: defaultPath });
     assert.strictEqual(store.getPublic().answerer.vectorStorePath, defaultPath,
       'vector store should default under program data directory');
+    // 校场 PK 默认值：指挥自适应、回放开启、策略来源规则。
+    assert.deepStrictEqual(store.getPublic().pk, {
+      commander: { enabled: true, rateMode: 'auto', eventMinIntervalMs: 250 },
+      replay: { enabled: true },
+      policyMode: 'rule'
+    });
     const result = store.save({
       theme: 'fresh',
       answerer: { aiAssist: true, vectorStorePath: '' },
@@ -47,6 +53,42 @@ async function run() {
     assert.strictEqual(result.answerer.vectorStorePath, defaultPath);
     assert.strictEqual(result.models.length, 1, 'invalid model URL should be rejected');
     assert.strictEqual(result.models[0].hasApiKey, true);
+    // 非法 PK 设置回退默认；合法值保留。
+    const savedPk = store.save({
+      answerer: { aiAssist: true, vectorStorePath: '' },
+      models: [],
+      pk: { commander: { enabled: false, rateMode: 'turbo', eventMinIntervalMs: 99999 },
+        replay: { enabled: false }, policyMode: 'rl' }
+    }).pk;
+    assert.deepStrictEqual(savedPk, {
+      commander: { enabled: false, rateMode: 'auto', eventMinIntervalMs: 2000 },
+      replay: { enabled: false },
+      policyMode: 'rule'
+    });
+    const keptPk = store.save({
+      answerer: { aiAssist: true, vectorStorePath: '' },
+      models: [],
+      pk: { commander: { enabled: true, rateMode: 'hz1', eventMinIntervalMs: 300 },
+        replay: { enabled: true }, policyMode: 'bc' }
+    }).pk;
+    assert.deepStrictEqual(keptPk, {
+      commander: { enabled: true, rateMode: 'hz1', eventMinIntervalMs: 300 },
+      replay: { enabled: true },
+      policyMode: 'bc'
+    });
+    // 保存设置时未提供 pk 字段：保留已保存的 PK 配置，不清回默认。
+    const preserved = store.save({
+      answerer: { aiAssist: true, vectorStorePath: '' },
+      activeModelId: 'deepseek-1',
+      models: [{ id: 'deepseek-1', name: 'DeepSeek', provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'secret-test-key' }]
+    }).pk;
+    assert.deepStrictEqual(preserved, keptPk, '保存其他设置不应重置 PK 配置');
+    // 恢复默认，后续用例不受影响。
+    store.save({ theme: 'fresh', answerer: { aiAssist: true, vectorStorePath: '' },
+      activeModelId: 'deepseek-1',
+      models: [{ id: 'deepseek-1', name: 'DeepSeek', provider: 'deepseek',
+        baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'secret-test-key' }] });
     assert.strictEqual(Object.prototype.hasOwnProperty.call(result.models[0], 'apiKey'), false,
       'renderer must not receive the API key');
 

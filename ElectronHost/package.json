@@ -8,6 +8,7 @@
   "scripts": {
     "start": "electron .",
     "start-dev": "powershell -NoProfile -ExecutionPolicy Bypass -File start-dev.ps1",
+    "test:pk": "node tools/test-pk-obs.js && node tools/test-pk-mask.js && node tools/test-pk-replay.js && node tools/test-pk-tools.js && node tools/test-pk-brain.js",
     "smoke": "electron . --smoke",
     "login-smoke": "electron . --login-smoke",
     "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1",

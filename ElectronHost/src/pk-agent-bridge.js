@@ -4,48 +4,87 @@
 //   - request(id, text)：Hook 的 plan/adjust/finish/act 请求，异步转主进程（模型 + 知识库），
 //     结果经 callResult 回写 SWF。plan 请求一到就先装上本地启发式方案，模型方案回来再替换。
 //   - tick(text)：Hook 每 100ms 同步调用一次，由本地战术大脑立即返回动作，不经过 IPC/模型。
-//   - 实时指挥：tick 内每 500ms 把紧凑战况异步发给模型（同时最多 1 个在途），
+//   - 动作掩码：每次决策前用 pk-mask 校验，越权动作降级为等待并计数（Hook 仍会再校验）。
+//   - 回放：每拍记录紧凑观测 + 动作，批量写主进程（src/pk-replay.js），结算写场次元数据。
+//   - 实时指挥：按模型实测延迟自适应频率（auto/hz2/hz1/event），关键事件可立即触发；
 //     拿回几秒内有效的战术意图交给大脑。有效期从发出的那一帧算起，回包时已过期、
 //     战况超过 3 秒或已换场则丢弃。
 // 依赖全部注入，node 下可测（tools/test-pk-brain.js）。
 const flashJson = require('./flash-json');
 const pkBrain = require('./pk-brain');
+const pkObs = require('./pk-obs');
+const pkMask = require('./pk-mask');
 
 const COMMAND_INTERVAL_MS = 500;
+const COMMAND_SLOW_INTERVAL_MS = 1000;
 const COMMAND_STALE_MS = 3000;
 const COMMAND_BACKOFF_MS = 3000;
 const COMMAND_MAX_FAILURES = 3;
+const REPLAY_BATCH = 50;
+const DEFAULT_CONFIG = {
+  commander: { enabled: true, rateMode: 'auto', eventMinIntervalMs: 250 },
+  replay: { enabled: true },
+  policyMode: 'rule'
+};
+
+function num(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function clamp(value, min, max, fallback) {
+  return Math.max(min, Math.min(max, num(value, fallback)));
+}
+
+function hashKey(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+function mergeConfig(base, input) {
+  const out = {
+    commander: Object.assign({}, base.commander),
+    replay: Object.assign({}, base.replay),
+    policyMode: base.policyMode
+  };
+  if (!input || typeof input !== 'object') return out;
+  const c = input.commander && typeof input.commander === 'object' ? input.commander : {};
+  if (c.enabled !== undefined) out.commander.enabled = !!c.enabled;
+  if (['auto', 'hz2', 'hz1', 'event'].indexOf(String(c.rateMode)) >= 0) out.commander.rateMode = String(c.rateMode);
+  out.commander.eventMinIntervalMs = clamp(c.eventMinIntervalMs, 100, 2000, out.commander.eventMinIntervalMs);
+  const r = input.replay && typeof input.replay === 'object' ? input.replay : {};
+  if (r.enabled !== undefined) out.replay.enabled = !!r.enabled;
+  if (['rule', 'bc', 'hybrid'].indexOf(String(input.policyMode)) >= 0) out.policyMode = String(input.policyMode);
+  return out;
+}
 
 function createPKAgentBridge(deps) {
+  deps = deps || {};
   const brain = pkBrain.createBrain({ random: deps.random });
-  const matches = Object.create(null); // matchKey -> { profile, profileKey, enemySoulId, adjusting }
+  const matches = Object.create(null);
   let lastMatchKey = '';
   const nowMs = typeof deps.now === 'function' ? deps.now : Date.now;
-  // 实时指挥只在模型方案已就绪（说明模型可用）后开启；连续失败 3 次后退避 3 秒。
-  const command = { enabled: false, inFlight: false, nextAt: 0, seq: 0, failures: 0,
-    sent: 0, applied: 0, stale: 0, failed: 0, totalMs: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0 };
+  let config = mergeConfig(DEFAULT_CONFIG, deps.config);
+
+  // 实时指挥只在模型方案就绪后开启；失败退避与频率自适应分开记录。
+  const command = {
+    enabled: false, inFlight: false, seq: 0,
+    nextAt: 0, lastSentAt: 0, backoffUntil: 0, failures: 0,
+    sent: 0, applied: 0, stale: 0, failed: 0, totalMs: 0,
+    promptTokens: 0, completionTokens: 0, cachedTokens: 0,
+    eventSends: 0, modeChanges: 0, emaMs: 0, samples: 0, outcomes: [], mode: 'off'
+  };
+  const replay = {
+    pending: [], matchKey: '', rows: 0, metas: 0, startedAt: 0, violations: 0,
+    lastViolationLogAt: -10000, chain: Promise.resolve(), doneFor: ''
+  };
+  const events = { enemySkill: 0, hp: null, enemyHp: null, stiff: false, last: '' };
 
   function log(text) { try { if (deps.log) deps.log(text); } catch (_) { /* ignore */ } }
   function status(value) { try { if (deps.status) deps.status(value); } catch (_) { /* ignore */ } }
 
-  function remember(payload) {
-    const key = String(payload.matchKey || '');
-    if (!key) return null;
-    if (key !== lastMatchKey) {
-      // 只保留当前一场，避免长时间挂机累积。
-      Object.keys(matches).forEach(function (k) { if (k !== key) delete matches[k]; });
-      lastMatchKey = key;
-    }
-    if (!matches[key]) matches[key] = { profile: null, profileKey: '', enemySoulId: '', adjusting: false, matchup: '' };
-    const m = matches[key];
-    if (payload.profile && typeof payload.profile === 'object') m.profile = payload.profile;
-    if (payload.profileKey) m.profileKey = String(payload.profileKey);
-    if (payload.enemySoulId) m.enemySoulId = String(payload.enemySoulId);
-    return m;
-  }
-
   function invoke(payload) {
-    // 同步发出 IPC（指挥按 500ms 节奏计时），异常也统一转成失败结果。
     let sent;
     try { sent = Promise.resolve(deps.invoke(payload)); }
     catch (error) { sent = Promise.reject(error); }
@@ -63,6 +102,173 @@ function createPKAgentBridge(deps) {
     });
   }
 
+  // ---------- 回放 ----------
+
+  function flushReplay(matchKey) {
+    const key = String(matchKey || replay.matchKey || '');
+    if (!deps.replay || !replay.pending.length || !key) return Promise.resolve();
+    const rows = replay.pending;
+    replay.pending = [];
+    let task;
+    try { task = Promise.resolve(deps.replay({ kind: 'pk', action: 'replay', matchKey: key, rows: rows })); }
+    catch (error) { task = Promise.reject(error); }
+    replay.chain = replay.chain.then(function () { return task; }).catch(function (error) {
+      log('[PK回放] 写入失败：' + String(error && error.message || error).slice(0, 80));
+    });
+    return replay.chain;
+  }
+
+  function recordTick(compactObs, action, intentMode) {
+    if (!config.replay.enabled) return;
+    if (compactObs.mk && compactObs.mk === replay.doneFor) return;
+    if (!replay.startedAt) replay.startedAt = nowMs();
+    replay.rows++;
+    if (!deps.replay) return;
+    replay.pending.push({
+      o: compactObs,
+      a: [num(action.moveX, 0), num(action.moveY, 0), String(action.attack || 'wait'), num(action.skillSlot, 0)],
+      s: 'rule',
+      i: intentMode || ''
+    });
+    if (replay.pending.length >= REPLAY_BATCH) flushReplay(replay.matchKey);
+  }
+
+  function sendMeta(meta) {
+    if (!config.replay.enabled || !deps.replay || !meta) return Promise.resolve();
+    replay.metas++;
+    let task;
+    try { task = Promise.resolve(deps.replay({ kind: 'pk', action: 'replay', meta: meta })); }
+    catch (error) { task = Promise.reject(error); }
+    return task.catch(function (error) {
+      log('[PK回放] 元数据写入失败：' + String(error && error.message || error).slice(0, 80));
+    });
+  }
+
+  function buildMeta(payload, stats) {
+    const m = matches[String(payload.matchKey || '')] || null;
+    const profile = m && m.profile ? m.profile : {};
+    const plan = brain.currentPlan();
+    return {
+      matchKey: String(payload.matchKey || ''),
+      startedAt: replay.startedAt || nowMs(),
+      endedAt: nowMs(),
+      durationMs: num(stats.durationMs, 0),
+      outcome: String(payload.outcome || 'unknown'),
+      souls: {
+        me: String(profile.soulId || ''),
+        enemy: String(m && m.enemySoulId || (profile.enemy && profile.enemy.soulId) || '')
+      },
+      levels: { me: num(profile.level, 0), enemy: num(profile.enemy && profile.enemy.level, 0) },
+      profileKey: String(payload.profileKey || (m && m.profileKey) || ''),
+      planSource: String(stats.planSource || ''),
+      style: String(plan && plan.style || stats.style || ''),
+      plan: plan || null,
+      config: { commander: config.commander, replay: config.replay, policyMode: config.policyMode },
+      rows: replay.rows,
+      stats: stats
+    };
+  }
+
+  // ---------- 场次 ----------
+
+  function remember(payload) {
+    const key = String(payload.matchKey || '');
+    if (!key) return null;
+    if (key !== lastMatchKey) {
+      Object.keys(matches).forEach(function (k) { if (k !== key) delete matches[k]; });
+      if (replay.matchKey && replay.pending.length) flushReplay(replay.matchKey);
+      lastMatchKey = key;
+      replay.matchKey = key;
+      replay.doneFor = '';
+      replay.rows = 0;
+      replay.startedAt = 0;
+      brain.setSeed(hashKey(key));
+      events.enemySkill = 0; events.hp = null; events.enemyHp = null; events.stiff = false; events.last = '';
+      command.lastSentAt = 0; command.nextAt = 0; command.backoffUntil = 0;
+      command.emaMs = 0; command.samples = 0; command.outcomes = [];
+    }
+    if (!matches[key]) matches[key] = { profile: null, profileKey: '', enemySoulId: '', adjusting: false, matchup: '' };
+    const m = matches[key];
+    if (payload.profile && typeof payload.profile === 'object') m.profile = payload.profile;
+    if (payload.profileKey) m.profileKey = String(payload.profileKey);
+    if (payload.enemySoulId) m.enemySoulId = String(payload.enemySoulId);
+    return m;
+  }
+
+  // ---------- 配置与指挥频率 ----------
+
+  function applyConfig(input) {
+    config = mergeConfig(config, input);
+    updateMode('config');
+    return config;
+  }
+
+  function intervalForMode() {
+    if (!config.commander.enabled) return Infinity;
+    const mode = config.commander.rateMode;
+    if (mode === 'hz2') return COMMAND_INTERVAL_MS;
+    if (mode === 'hz1') return COMMAND_SLOW_INTERVAL_MS;
+    if (mode === 'event') return Infinity;
+    // auto：按实测延迟分档；连续过期过多再降一档。
+    const ema = command.emaMs;
+    let interval = ema > 0 && ema >= 1500 ? Infinity
+      : (ema >= 800 ? COMMAND_SLOW_INTERVAL_MS : COMMAND_INTERVAL_MS);
+    if (command.outcomes.length >= 10) {
+      const stale = command.outcomes.filter(function (o) { return o === 'stale'; }).length;
+      if (stale / command.outcomes.length > 0.3) {
+        interval = interval === COMMAND_INTERVAL_MS ? COMMAND_SLOW_INTERVAL_MS : Infinity;
+      }
+    }
+    return interval;
+  }
+
+  function modeLabel(interval) {
+    if (!config.commander.enabled) return 'off';
+    if (!Number.isFinite(interval)) return 'event';
+    return interval <= COMMAND_INTERVAL_MS ? '2Hz' : '1Hz';
+  }
+
+  function updateMode(reason) {
+    const label = modeLabel(intervalForMode());
+    if (label !== command.mode) {
+      if (command.mode !== 'off') command.modeChanges++;
+      command.mode = label;
+      log('[PK指挥] 频率 ' + label + '（' + reason + '，延迟p50≈' + Math.round(command.emaMs) + 'ms）');
+    }
+  }
+
+  function noteLatency(ms, outcome) {
+    const value = Math.max(0, num(ms, 0));
+    if (value > 0) {
+      command.emaMs = command.samples === 0 ? value : command.emaMs * 0.7 + value * 0.3;
+      command.samples++;
+    }
+    command.outcomes.push(outcome);
+    if (command.outcomes.length > 20) command.outcomes.shift();
+    updateMode('latency');
+  }
+
+  function detectEvent(obs) {
+    const enemy = obs && obs.enemy || {};
+    const me = obs && obs.me || {};
+    let label = '';
+    const skill = num(enemy.skill, 0);
+    if (skill > 0 && skill !== events.enemySkill) label = 'enemy-cast';
+    const hp = num(me.maxHp, 0) > 0 ? Math.round(num(me.hp, 0) / num(me.maxHp, 1) * 100) : 0;
+    if (events.hp != null && hp <= events.hp - 15) label = label || 'hp-drop';
+    const ehp = num(enemy.maxHp, 0) > 0 ? Math.round(num(enemy.hp, 0) / num(enemy.maxHp, 1) * 100) : 0;
+    if (events.enemyHp != null && events.enemyHp > 20 && ehp <= 20) label = label || 'enemy-low';
+    if (me.stiff && !events.stiff) label = label || 'stiff';
+    events.enemySkill = skill;
+    events.hp = hp;
+    events.enemyHp = ehp;
+    events.stiff = !!me.stiff;
+    events.last = label;
+    return label;
+  }
+
+  // ---------- 模型请求 ----------
+
   function request(requestId, payloadText) {
     let payload;
     try { payload = flashJson.parse(String(payloadText || '{}')); }
@@ -79,18 +285,25 @@ function createPKAgentBridge(deps) {
     if (action === 'finish' && payload.matchKey) {
       const stats = brain.summary(payload.matchKey);
       stats.enemySoul = match ? match.enemySoulId : '';
-      payload.stats = stats;
       stats.commands = commandStats();
+      stats.maskViolations = replay.violations;
+      payload.stats = stats;
       payload.summary = String(payload.summary || '') + ';enemySoul=' + stats.enemySoul + ';style=' + stats.style
         + ';dealt=' + stats.dealt + ';taken=' + stats.taken + ';dodges=' + stats.dodges
         + ';hp=' + stats.hpRatio + ';enemyHp=' + stats.enemyHpRatio;
+      const meta = buildMeta(payload, stats);
+      const key = String(payload.matchKey);
+      replay.doneFor = key;
+      flushReplay(key).then(function () { return sendMeta(meta); });
     }
     return invoke(payload).then(function (result) {
+      if (result.config) applyConfig(result.config);
       if (result.ok && result.plan && (action === 'plan' || action === 'adjust') && payload.matchKey) {
         brain.setPlan(payload.matchKey, result.plan, result.source || 'ai');
         if (match && result.matchup) match.matchup = String(result.matchup.mySoul) + ' vs ' + String(result.matchup.enemySoul);
         // 启发式方案说明模型不可用，不开实时指挥，免得每秒两次撞失败。
         if (action === 'plan') command.enabled = deps.commander !== false && result.source !== 'heuristic';
+        updateMode('plan');
         log('[PK大脑] ' + action + ' 方案=' + (result.source || 'ai') + ' 风格=' + result.plan.style
           + (result.matchup ? ' 对位=' + result.matchup.mySoul + '→' + result.matchup.enemySoul : ''));
       }
@@ -113,7 +326,8 @@ function createPKAgentBridge(deps) {
       sent: command.sent, applied: command.applied, stale: command.stale, failed: command.failed,
       avgMs: command.applied ? Math.round(command.totalMs / command.applied) : 0,
       promptTokens: command.promptTokens, completionTokens: command.completionTokens,
-      cachedTokens: command.cachedTokens
+      cachedTokens: command.cachedTokens, eventSends: command.eventSends,
+      modeChanges: command.modeChanges, mode: command.mode, emaMs: Math.round(command.emaMs)
     };
   }
 
@@ -130,9 +344,17 @@ function createPKAgentBridge(deps) {
 
   function maybeCommand(obs, match) {
     const wall = nowMs();
-    if (!command.enabled || command.inFlight || wall < command.nextAt || !match || !brain.currentPlan()) return;
+    if (!command.enabled || command.inFlight || !match || !brain.currentPlan()) return;
+    if (wall < command.backoffUntil) return;
+    const event = detectEvent(obs);
+    const interval = intervalForMode();
+    const dueInterval = Number.isFinite(interval) && wall >= command.nextAt;
+    const dueEvent = !!event && wall - command.lastSentAt >= config.commander.eventMinIntervalMs;
+    if (!dueInterval && !dueEvent) return;
     command.inFlight = true;
-    command.nextAt = wall + COMMAND_INTERVAL_MS;
+    command.lastSentAt = wall;
+    command.nextAt = wall + (Number.isFinite(interval) ? interval : config.commander.eventMinIntervalMs * 2);
+    if (dueEvent && !dueInterval) command.eventSends++;
     command.seq++;
     command.sent++;
     const matchKey = String(obs.matchKey || '');
@@ -146,9 +368,10 @@ function createPKAgentBridge(deps) {
       command.inFlight = false;
       if (!result.ok || !result.intent) {
         command.failed++;
+        noteLatency(0, 'failed');
         if (++command.failures >= COMMAND_MAX_FAILURES) {
           command.failures = 0;
-          command.nextAt = nowMs() + COMMAND_BACKOFF_MS;
+          command.backoffUntil = nowMs() + COMMAND_BACKOFF_MS;
           log('[PK指挥] 连续失败，暂停 3 秒：' + String(result.error || '').slice(0, 60));
         }
         return;
@@ -159,9 +382,12 @@ function createPKAgentBridge(deps) {
       command.completionTokens += Number(usage.completion_tokens) || 0;
       command.cachedTokens += Number(usage.prompt_cache_hit_tokens
         || (usage.prompt_tokens_details && usage.prompt_tokens_details.cached_tokens)) || 0;
+      noteLatency(result.elapsedMs, 'ok');
       // 换场或战况已过去太久：这条指挥按旧局面做的，丢弃。
       if (brain.matchKey() !== matchKey || brain.lastNow() - sentGameTime > COMMAND_STALE_MS) {
         command.stale++;
+        command.outcomes[command.outcomes.length - 1] = 'stale';
+        updateMode('stale');
         return;
       }
       const intent = brain.setIntent(matchKey, result.intent, sentGameTime);
@@ -174,20 +400,41 @@ function createPKAgentBridge(deps) {
     }, function () {
       command.inFlight = false;
       command.failed++;
+      noteLatency(0, 'failed');
     });
   }
 
-  // 同步返回：Hook 用 ExternalInterface.call 的返回值，不需要回调。
+  // ---------- 逐拍 ----------
+
   function tick(payloadText) {
     const encoded = flashJson.isEncoded(payloadText);
     let obs;
     try { obs = flashJson.parse(String(payloadText || '{}')); }
     catch (_) { return flashJson.stringify({ ok: false, error: 'invalid observation' }, encoded); }
     let act;
-    try { act = brain.step(obs); }
-    catch (error) { return flashJson.stringify({ ok: false, error: String(error.message || error) }, encoded); }
+    let compactObs = null;
+    try {
+      act = brain.step(obs);
+      compactObs = pkObs.compact(obs);
+      const mask = pkMask.mask(compactObs);
+      if (!pkMask.allowed(mask, act)) {
+        replay.violations++;
+        if (nowMs() - replay.lastViolationLogAt > 5000) {
+          replay.lastViolationLogAt = nowMs();
+          log('[PK掩码] 动作越权已降级：' + pkMask.rejectReason(mask, act)
+            + ' 动作=' + act.moveX + ',' + act.moveY + ':' + act.attack + ':' + act.skillSlot);
+        }
+        act = pkMask.neutral();
+      }
+    } catch (error) {
+      return flashJson.stringify({ ok: false, error: String(error.message || error) }, encoded);
+    }
     const match = matches[String(obs && obs.matchKey || '')];
     try { maybeCommand(obs, match); } catch (_) { command.inFlight = false; }
+    if (match && compactObs) {
+      const intent = brain.currentIntent();
+      recordTick(compactObs, act, intent ? intent.mode : '');
+    }
     // 实时指挥在跑时不再做 15 秒一次的中场调整，两者职责重复。
     const due = match && !match.adjusting && !command.enabled ? brain.adjustDue(obs.matchKey) : null;
     if (due) {
@@ -201,7 +448,16 @@ function createPKAgentBridge(deps) {
     return flashJson.stringify({ ok: true, action: act }, encoded);
   }
 
-  return { request: request, tick: tick, brain: brain, commandStats: commandStats };
+  function stats() {
+    return {
+      command: commandStats(),
+      replay: { rows: replay.rows, metas: replay.metas, violations: replay.violations, enabled: config.replay.enabled },
+      config: { commander: config.commander, replay: config.replay, policyMode: config.policyMode }
+    };
+  }
+
+  return { request: request, tick: tick, brain: brain, commandStats: commandStats,
+    stats: stats, applyConfig: applyConfig, flushReplay: flushReplay, config: function () { return config; } };
 }
 
-module.exports = { createPKAgentBridge: createPKAgentBridge };
+module.exports = { createPKAgentBridge: createPKAgentBridge, DEFAULT_CONFIG: DEFAULT_CONFIG, hashKey: hashKey };
