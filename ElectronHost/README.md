@@ -36,6 +36,29 @@ Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高�
 
 实时指挥每局（约 90 秒）约 180 次调用；实际延迟与费用取决于所选模型，可用 `node tools/probe-pk-command.js [次数] [间隔ms]` 以当前启用的模型实测（会真实计费）。
 
+### 配置（`settings.json` 的 `pk` 段）
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `pk.commander.enabled` | true | 是否启用实时指挥（模型不可用或开局方案是启发式时自动不启用） |
+| `pk.commander.rateMode` | `auto` | `auto` 按实测延迟选频率：<800ms 2Hz、800~1500ms 1Hz、>1500ms 只事件触发；也可固定 `hz2`/`hz1`/`event` |
+| `pk.commander.eventMinIntervalMs` | 250 | 事件触发（敌方开大、掉血 ≥15%、敌方残血、被控）的最小间隔 |
+| `pk.replay.enabled` | true | 是否录制决策回放 |
+| `pk.policyMode` | `rule` | 策略来源，M1 只有 `rule`；`bc`/`hybrid` 留给后续阶段 |
+
+设置页暂未暴露这些选项，直接改 `settings.json` 即可；保存其他设置不会覆盖 `pk` 段。
+
+### 回放与评测
+
+- 每 100ms 记录一行紧凑观测（约 280 字节）+ 动作 + 意图，**每局约 220KB**；结算写场次元数据（胜负、双方武魂、方案、统计、token）。
+- 目录：程序目录 `data/pk-replay/<日期>/<场次>.jsonl`（程序目录不可写时回退用户数据目录 `pk-replay`）；`index.jsonl` 汇总；默认保留 30 天、最多 500MB。
+- 只记录游戏状态与动作，不记录账号、密码、Cookie、聊天内容。
+- 统计：`node tools/pk-replay-stats.js [--since YYYYMMDD] [--json] [--verify] [--match <key>]`
+- 动作合规/分布：`node tools/pk-eval.js policy --file <某场回放.jsonl> [--json]`
+- 基线表模板：`docs/pk-baseline.md`；指标口径：`docs/pk-metrics.md`。
+
+动作掩码在每拍注入前校验，越权动作降级为等待并计数；规则见 `docs/pk-mask-spec.md`，观测格式见 `docs/pk-obs-schema-v1.md`。
+
 窗口失焦（鼠标点到别的窗口或底部菜单）不再停止 PK：游戏会在失焦时松开所有按键并显示暂停遮罩，Hook 只重置本地按键状态并收起遮罩，下一拍重新按键。旧版登录器没有 `mytPKBrainTick` 时，Hook 自动回退到每 1.2 秒请求一次远程模型动作。
 
 ## 验证
@@ -44,6 +67,6 @@ Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高�
 
 答题回写的离线回归：`node tools/test-daily-agent-bridge.js`；实际 SWF11/Flash 桥接回归：`electron tools/test-quiz-flash.js`（需要本机 Flex SDK、Java 和 PPAPI）。两者均使用临时题库，不调用真实模型或消耗游戏答题次数。
 
-PK AI 离线回归：`node tools/test-pk-brain.js`（大脑决策、preload 桥、对位分析/缓存/连败重算/启发式回退，使用假模型服务）；实际 Flash 同步调用回归：`electron tools/test-pk-brain-flash.js`。
+PK AI 离线回归：`node tools/test-pk-brain.js`（大脑决策、preload 桥、对位分析/缓存/连败重算/启发式回退、回放批次、指挥自适应与事件触发，使用假模型服务）、`node tools/test-pk-obs.js`（紧凑观测体积/字段）、`node tools/test-pk-mask.js`（掩码与 Python 镜像一致）、`node tools/test-pk-replay.js`（回放写入/统计/清理）、`node tools/test-pk-tools.js`（统计与评测 CLI）；实际 Flash 同步调用回归：`electron tools/test-pk-brain-flash.js`。
 
 1065 根因、协议兼容处理、Flash 性能建议与 Ruffle/AIR 替代路线见 [Flash 运行时评估](FLASH_RUNTIME.md)。修改 Hook 后必须重编译 `src/hook/dist/hook.swf`，JS 与 SWF 一起交付。

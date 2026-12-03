@@ -1,6 +1,8 @@
 # 校场 PK AI 开发计划
 
-> 依据：`pk-agent-optimization-plan.md`（优化方案）、`sj-agent-implementation-plan.md`（分层思想）。
+> 依据：`pk-agent-optimization-plan.md`（优化方案）。
+> **实施状态**：M1（W1~W4）已完成于分支 `pk/261203-M1`，见 `ElectronHost/docs/pk-m1-report.md`；
+> 待真服 20 局基线后进入 G1 决策门。
 > 范围：单账号 PK 的"可观测、可评测、可迭代"，以及可选的上限提升（BC/RL/多账号）。
 > 约定：单人开发；每项任务都给出文件位置、验收标准和估时（人日，1 人日 ≈ 6 小时有效工作）。
 
