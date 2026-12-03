@@ -19,3 +19,4 @@ ElectronHost/resources/accounts.json
 
 # 本地验证脚本与测试（不入库）
 /test/
+.openidea/
