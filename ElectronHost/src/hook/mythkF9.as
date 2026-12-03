@@ -25,6 +25,10 @@ package
         private static const DEFAULT_DISTANCE:Number = 45;
         private static const AI_DECISION_INTERVAL:int = 1200;
         private static const AI_ACTION_TTL:int = 900;
+        private static const AI_PLAN_TIMEOUT:int = 35000;
+        // 本地战术大脑（game-preload → pk-agent-bridge）每 100ms 同步出一个动作。
+        private static const BRAIN_INTERVAL:int = 100;
+        private static const BRAIN_ACTION_TTL:int = 300;
         private static const X_TOLERANCE:Number = 12;
         private static const Y_TOLERANCE:Number = 12;
         private static const PK_ROOT:int = 1;   // 1V1频道
@@ -108,6 +112,11 @@ package
         private var _debugAttackWas:int = 0;
         private var _debugHurtWas:int = 0;
         private var _debugOverlaysOwned:Boolean = false;
+        private var _brainNextAt:int = 0;
+        private var _brainFailures:int = 0;
+        private var _brainMissing:Boolean = false;
+        private var _brainIntent:String = "";
+        private var _deactivated:Boolean = false;
 
         public function mythkF9(stage:Stage, statusChanged:Function = null, log:Function = null)
         {
@@ -115,6 +124,7 @@ package
             _statusChanged = statusChanged;
             _log = log;
             _stage.addEventListener(Event.DEACTIVATE, onDeactivate);
+            _stage.addEventListener(Event.ACTIVATE, onActivate);
         }
 
         public function get running():Boolean { return _on; }
@@ -172,6 +182,10 @@ package
             _aiActionHistory = [];
             _aiLastObservation = null;
             _aiExperienceSent = false;
+            _brainNextAt = _brainFailures = 0;
+            _brainMissing = false;
+            _brainIntent = "";
+            _deactivated = false;
             _normalHitsBeforeSkill = 2;
             _pkSkillPriority = [];
             _lastDecision = _aiMode ? "准备AI计划" : "离线规则";
@@ -229,6 +243,7 @@ package
             if (!_on || !resolve()) return;
             var now:int = getTimer();
             if (!_eventHooked) hookEvaluateEvent();
+            if (_deactivated) closeDeactivePanel();
             killGuideOverlay(now);
             if (_attackKey && now >= _attackReleaseAt) releaseAttack();
             if (_closeEvaluateAt && now >= _closeEvaluateAt)
@@ -525,8 +540,9 @@ package
             var actualY:Number = Math.abs(ey - my);
             if (_aiMode)
             {
-                if (!_aiProfile) preparePKProfile(me);
+                if (!_aiProfile) preparePKProfile(me, _enemy);
                 requestPKDecision(now, me, _enemy);
+                brainTick(now, me, _enemy);
                 if (applyPKAIDecision(now, me, _enemy)) return;
             }
             if (actualY <= Y_TOLERANCE && actualX > _distance + X_TOLERANCE
@@ -597,7 +613,7 @@ package
             show("J 普攻 " + _jCombo + "/4");
         }
 
-        private function preparePKProfile(me:*):void
+        private function preparePKProfile(me:*, enemy:*):void
         {
             var keyNames:Array = ["gAttack_1Code", "gAttack_2Code", "gAttack_3Code",
                 "gAttack_4Code", "gAttack_5Code", "gAttack_6Code"];
@@ -649,11 +665,14 @@ package
                 },
                 movement:{left:int(_kc["gMoveLeftCode"]),right:int(_kc["gMoveRightCode"]),
                     up:int(_kc["gMoveUpCode"]),down:int(_kc["gMoveDownCode"]),jump:int(_kc["gJump_Code"])},
-                slots:slots
+                slots:slots,
+                enemy:{soulId:enemy ? int(read(enemy, "soulID", 0)) : 0,
+                    level:enemy ? int(read(enemy, "level", 0)) : 0}
             };
-            _aiProfileText = JSON.stringify(_aiProfile);
-            _aiProfileKey = "pk-s" + int(me["soulID"]) + "-l" + int(read(me, "level", 0))
-                + "-" + pkHash(_aiProfileText);
+            _aiProfileText = JsonCompat.stringify(_aiProfile);
+            // 方案按对位缓存：我方武魂+技能配置+敌方武魂。
+            _aiProfileKey = "pk-s" + int(me["soulID"]) + "-e" + int(_aiProfile.enemy.soulId)
+                + "-l" + int(read(me, "level", 0)) + "-" + pkHash(_aiProfileText);
             _aiMatchKey = String(new Date().time) + "-" + _matchCount;
             _aiPlan = null;
             _lastDecision = "正在查询/生成技能方案";
@@ -680,12 +699,14 @@ package
             payload.action = action;
             payload.requestId = _aiRequestId;
             payload.profileKey = _aiProfileKey;
+            payload.matchKey = _aiMatchKey;
+            if (_aiProfile) payload.enemySoulId = int(_aiProfile.enemy.soulId);
             _aiRequestPending = true;
             _aiRequestAt = now;
             _aiNextRequestAt = now + AI_DECISION_INTERVAL;
             try
             {
-                ExternalInterface.call("mytPKAIRequest", _aiRequestId, JSON.stringify(payload));
+                ExternalInterface.call("mytPKAIRequest", _aiRequestId, JsonCompat.pack(payload));
                 status(action == "plan" ? "AI分析技能/连招" : "AI PK决策中");
             }
             catch (error:Error)
@@ -700,7 +721,7 @@ package
         private function requestPKDecision(now:int, me:*, enemy:*):void
         {
             if (!_aiMode) return;
-            if (_aiRequestPending && now - _aiRequestAt > 6000)
+            if (_aiRequestPending && now - _aiRequestAt > (_aiRequestKind == "plan" ? AI_PLAN_TIMEOUT : 6000))
             {
                 _aiRequestPending = false;
                 _lastDecision = "AI请求超时，离线规则接管";
@@ -708,12 +729,15 @@ package
                 _aiNextRequestAt = now + 500;
             }
             if (_aiRequestPending || now < _aiNextRequestAt) return;
-            if (!_aiProfile) preparePKProfile(me);
+            if (!_aiProfile) preparePKProfile(me, enemy);
             if (!_aiPlan)
             {
-                requestPK("plan", {profile:_aiProfile,profileText:_aiProfileText}, now);
+                requestPK("plan", {profile:_aiProfile,profileText:_aiProfileText,
+                    mySoulId:int(me["soulID"])}, now);
                 return;
             }
+            // 有本地战术大脑时逐帧动作由它负责，不再每 1.2 秒请求一次远程模型。
+            if (!_brainMissing) return;
             _aiLastObservation = pkObservation(now, me, enemy);
             requestPK("act", {plan:_aiPlan,state:_aiLastObservation}, now);
         }
@@ -724,7 +748,7 @@ package
             _aiRequestPending = false;
             try
             {
-                var result:Object = JSON.parse(String(resultJson || "{}"));
+                var result:Object = JsonCompat.unpack(String(resultJson || "{}"));
                 if (!Boolean(result["ok"]))
                 {
                     _lastDecision = String(result["error"] || "AI暂不可用");
@@ -753,7 +777,9 @@ package
                                 _pkSkillPriority.push(planSlotNum);
                         }
                     }
-                    _lastDecision = String(result["source"] || "AI") + "技能方案已就绪";
+                    var matchup:* = result["matchup"];
+                    _lastDecision = String(result["source"] || "AI") + "对位方案已就绪"
+                        + (matchup ? "(" + String(matchup["mySoul"]) + "→" + String(matchup["enemySoul"]) + ")" : "");
                     _aiNextRequestAt = getTimer() + 200;
                     if (_log != null) _log("[PK AI] plan ready source=" + String(result["source"] || "AI")
                         + " profile=" + _aiProfileKey);
@@ -805,24 +831,39 @@ package
                     if (usable(data))
                     {
                         ready.push({slot:slot,id:sid,name:String(read(data,"name","")),
+                            x:Number(read(data,"x",0)),y:Number(read(data,"y",0)),
                             rangeX:Number(read(data,"rangeX",0)),rangeY:Number(read(data,"rangeY",0)),
                             rangeR:Number(read(data,"rangeR",0)),hitTestMethod:int(read(data,"hitTestMethod",0))});
                         break;
                     }
                 }
             }
+            // 敌方当前技能的名称/范围：战术大脑据此判断要不要躲、往哪躲。
+            var enemySkillId:int = int(enemy["curSkillID"]);
+            var enemySkill:* = null;
+            try
+            {
+                if (enemySkillId > 0 && gd["g_skillAll"]) enemySkill = gd["g_skillAll"]["getSkill"](enemySkillId);
+            }
+            catch (skillError:Error) { enemySkill = null; }
             return {
                 matchKey:_aiMatchKey, round:_matchCount, now:now,
                 me:{id:int(me["id"]),soul:int(me["soulID"]),x:Number(me["x"]),y:Number(me["y"]),
                     hp:Number(me["HP"]),maxHp:Number(me["maxHP"]),mp:Number(me["MP"]),maxMp:Number(me["maxMP"]),
                     act:int(me["actID"]),skill:int(me["curSkillID"]),face:int(me["panelDir"]),
+                    height:Number(read(me,"h",0)),stiff:Boolean(read(me,"stiff",false)),
                     hurtX:Number(read(me,"xRange",0)),hurtY:Number(read(me,"yRange",0))},
                 enemy:{id:int(enemy["id"]),soul:int(read(enemy,"soulID",0)),x:Number(enemy["x"]),y:Number(enemy["y"]),
                     hp:Number(enemy["HP"]),maxHp:Number(enemy["maxHP"]),act:int(enemy["actID"]),
-                    skill:int(enemy["curSkillID"]),face:int(enemy["panelDir"]),
+                    skill:enemySkillId,face:int(enemy["panelDir"]),
+                    skillName:enemySkill ? String(read(enemySkill,"name","")) : "",
+                    skillRangeX:enemySkill ? Math.abs(Number(read(enemySkill,"x",0)) + Number(read(enemySkill,"rangeX",0))) : 0,
+                    skillRangeY:enemySkill ? Number(read(enemySkill,"rangeY",0)) : 0,
+                    height:Number(read(enemy,"h",0)),stiff:Boolean(read(enemy,"stiff",false)),
                     hurtX:Number(read(enemy,"xRange",0)),hurtY:Number(read(enemy,"yRange",0))},
                 relative:{dx:dx,dy:dy,distance:Math.sqrt(dx*dx+dy*dy)},
-                canTrack:_trackEnemy, kjRange:_kjRange,readySkills:ready,grid:pkGridWindow(me,7),hazards:pkHazards(me,gd)
+                canTrack:_trackEnemy, kjRange:_kjRange, jRange:_distance,
+                readySkills:ready,grid:pkGridWindow(me,7),hazards:pkHazards(me,gd)
             };
         }
 
@@ -874,6 +915,57 @@ package
             }
             catch (error:Error) { }
             return result;
+        }
+
+        // 同步调用 preload 的本地战术大脑；返回值与远程 act 同一套动作白名单，
+        // 仍由 applyPKAIDecision 做范围/碰撞/冷却校验。连续拿不到返回值说明是旧版
+        // 登录器（没有 mytPKBrainTick），退回每 1.2 秒请求一次远程模型。
+        private function brainTick(now:int, me:*, enemy:*):void
+        {
+            if (!_aiMode || _brainMissing || now < _brainNextAt || !ExternalInterface.available) return;
+            _brainNextAt = now + BRAIN_INTERVAL;
+            var reply:* = null;
+            try { reply = ExternalInterface.call("mytPKBrainTick", JsonCompat.pack(pkObservation(now, me, enemy))); }
+            catch (error:Error) { reply = null; }
+            if (reply == null || String(reply) == "" || String(reply) == "null")
+            {
+                if (++_brainFailures >= 10)
+                {
+                    _brainMissing = true;
+                    _lastDecision = "本地战术大脑不可用，改用远程决策";
+                    if (_log != null) _log("[PK大脑] mytPKBrainTick 无返回，改用远程 act");
+                }
+                return;
+            }
+            try
+            {
+                var result:Object = JsonCompat.unpack(String(reply));
+                var a:Object = result ? result["action"] : null;
+                if (!result || !Boolean(result["ok"]) || !a) return;
+                _brainFailures = 0;
+                var attack:String = String(a["attack"] || "wait");
+                if (attack != "j" && attack != "kj" && attack != "skill") attack = "wait";
+                _aiLastAction = {
+                    moveX:Math.max(-1, Math.min(1, int(a["moveX"]))),
+                    moveY:Math.max(-1, Math.min(1, int(a["moveY"]))),
+                    attack:attack, skillSlot:attack == "skill" ? int(a["skillSlot"]) : 0
+                };
+                _aiLastActionUntil = now + BRAIN_ACTION_TTL;
+                _aiActionExecuted = false;
+                var label:String = String(a["reason"] || a["intent"] || attack);
+                if (label != _brainIntent)
+                {
+                    _brainIntent = label;
+                    _lastDecision = label;
+                    _aiActionHistory.push({attack:attack, slot:int(_aiLastAction["skillSlot"]),
+                        dx:int(_aiLastAction["moveX"]), dy:int(_aiLastAction["moveY"])});
+                    if (_aiActionHistory.length > 80) _aiActionHistory.shift();
+                }
+            }
+            catch (parseError:Error)
+            {
+                if (_log != null) _log("[PK大脑] 返回无法解析 " + parseError.message);
+            }
         }
 
         private function applyPKAIDecision(now:int, me:*, enemy:*):Boolean
@@ -1032,7 +1124,7 @@ package
             catch (error:Error) { }
             var payload:Object = {
                 kind:"pk",action:"finish",requestId:_aiMatchKey + "-finish",
-                profileKey:_aiProfileKey,outcome:outcome,
+                profileKey:_aiProfileKey,matchKey:_aiMatchKey,outcome:outcome,
                 summary:"round=" + _matchCount + ";ai=" + _aiMode + ";track=" + _trackEnemy
                     + ";actions=" + _aiActionHistory.length,
                 actions:_aiActionHistory
@@ -1040,7 +1132,7 @@ package
             try
             {
                 if (ExternalInterface.available)
-                    ExternalInterface.call("mytPKAIRequest", String(payload.requestId), JSON.stringify(payload));
+                    ExternalInterface.call("mytPKAIRequest", String(payload.requestId), JsonCompat.pack(payload));
             }
             catch (error2:Error) { }
             if (_log != null) _log("[PK AI] match experience submitted outcome=" + outcome
@@ -1322,7 +1414,34 @@ package
             status(message);
         }
 
-        private function onDeactivate(event:Event):void { if (_on) stop("窗口失焦，已停止"); }
+        // 鼠标点到别的窗口/底部菜单时 Flash 失焦：游戏自己会 KeyControl.clearKeys() 松开所有键、
+        // 停下角色并盖上“暂停”遮罩，但 KeyControl.doKeyDown 与技能释放并不检查焦点，所以
+        // PK 照常可打。这里不再停止脚本，只把本地记录的按住状态清掉，下一拍重新按下。
+        private function onDeactivate(event:Event):void
+        {
+            if (!_on) return;
+            _moveKey = 0;
+            _attackKey = 0;
+            _attackKeys = [];
+            _turnUntil = 0;
+            _nextAttackAt = 0;
+            _deactivated = true;
+            if (_log != null) _log("[F6校场] 窗口失焦，PK继续运行（已重置按键状态）");
+        }
+
+        private function onActivate(event:Event):void { _deactivated = false; }
+
+        // 失焦期间游戏的“暂停”遮罩会挡住画面，PK 运行时把它收起来。
+        private function closeDeactivePanel():void
+        {
+            try
+            {
+                var cls:* = def("control.DeactiveControl");
+                var panel:* = cls ? cls["getDeactivePanel"]() : null;
+                if (panel && Boolean(panel["isOpen"]())) panel["closeDeactivePan"]();
+            }
+            catch (error:Error) { }
+        }
 
         private function show(message:String):void
         {

@@ -13,6 +13,8 @@
 
 const { ipcRenderer } = require('electron');
 const probes = require('./probes');
+const flashJson = require('./flash-json');
+const { createPKAgentBridge } = require('./pk-agent-bridge');
 
 function send(tag, json) {
   try {
@@ -817,11 +819,21 @@ if (loc.indexOf('data:') === 0) {
   });
   ipcRenderer.on('game-menu-agent-status', function (e, value) {
     if (value && value.kind === 'pk') {
-      lastPKAIStatus = value.ok
-        ? (value.phase === 'plan'
-          ? '技能方案' + (value.source === 'local' ? '本地缓存' : 'AI生成') + '就绪'
-          : (value.phase === 'act' ? 'AI动作=' + String(value.attack || 'wait') : '经验已保存'))
-        : 'AI未就绪：' + String(value.error || '未知错误').slice(0, 45);
+      const PK_SOURCES = { local: '本地缓存', ai: 'AI分析', heuristic: '知识库规则' };
+      const PK_STYLES = { aggressive: '压制', balanced: '均衡', kite: '风筝', counter: '反打' };
+      const PK_MODES = { press: '压上', kite: '风筝', bait: '引诱', burst: '爆发', retreat: '撤退' };
+      const matchup = value.matchup ? ' ' + String(value.matchup) : '';
+      if (value.phase === 'command') {
+        // 实时指挥：意图 + 理由 + 模型耗时（error 字段承载摘要文本）。
+        lastPKAIStatus = '指挥:' + (PK_MODES[value.style] || value.style) + ' ' + String(value.error || '').slice(0, 30);
+      } else if (value.phase === 'plan' || value.phase === 'adjust') {
+        lastPKAIStatus = (value.phase === 'adjust' ? '中场调整' : '对位方案') + matchup
+          + ' ' + (PK_SOURCES[value.source] || value.source) + '/' + (PK_STYLES[value.style] || value.style || '-');
+      } else if (value.ok) {
+        lastPKAIStatus = value.phase === 'act' ? 'AI动作=' + String(value.attack || 'wait') : '经验已保存';
+      } else if (value.action === 'adjust') {
+        return; // 调整失败时保持原方案，不覆盖状态
+      } else lastPKAIStatus = 'AI未就绪：' + String(value.error || '未知错误').slice(0, 45);
       const pk = document.getElementById('pklog');
       if (pk) pk.textContent = formatPKStatus(lastMenuState);
       return;
@@ -832,7 +844,7 @@ if (loc.indexOf('data:') === 0) {
     } else if (value && value.action === 'learn') {
       lastMainAgentStatus = value.ok
         ? kind + '答案已入库(' + (Number(value.recordCount) || 0) + '条)'
-        : kind + '入库失败';
+        : kind + '入库确认失败：' + String(value.error || '未知错误').slice(0, 50);
     } else if (value && value.ok) {
       const source = value.source === 'local' ? '本地命中' : 'AI已返回';
       const answer = Number(value.answerIndex) > 0 ? '，选项' + value.answerIndex : '';
@@ -919,87 +931,38 @@ if (loc.indexOf('data:') === 0) {
     };
   }
 
-  // Hook 侧的题目/提示请求由本机动态代理处理，API Key 不会进入游戏 frame。
-  if (isMytGameFrame) window.mytDailyAgentRequest = function (kind, requestId, payloadText) {
-    // 新版：单参数 JSON（kind/requestId 已在 payload 内）；旧版：kind, requestId, payloadText 三参数。
-    let payload;
-    if (arguments.length <= 1) {
-      try { payload = JSON.parse(String(kind || '{}')); }
-      catch (_) { payload = {}; }
-      kind = payload.kind || '';
-      requestId = payload.requestId || '';
-    } else {
-      try { payload = JSON.parse(String(payloadText || '{}')); }
-      catch (_) { payload = {}; }
+  // Hook 侧请求只向本机主进程发送；模型密钥不会进入游戏 frame。
+  if (isMytGameFrame) window.mytDailyAgentRequest = require('./daily-agent-bridge').createDailyAgentBridge({
+    invoke: function (payload) { return ipcRenderer.invoke('game-agent-request', payload); },
+    fetch: function (route, init) { return fetch(route, init); },
+    log: function (message) {
+      diag(message);
+      ipcRenderer.send('game-daily-log', '[agent-diag] ' + message);
+    },
+    status: function (value) { ipcRenderer.send('game-agent-status', value); },
+    schedule: function (ms, callback) {
+      const timer = setTimeout(callback, ms);
+      timers.push(timer);
+      return function () {
+        clearTimeout(timer);
+        const index = timers.indexOf(timer);
+        if (index >= 0) timers.splice(index, 1);
+      };
+    },
+    callResult: function (kind, requestId, resultJson) {
+      // mytState 忙时允许静默失败；学习确认则必须明确记录缺失/异常。
+      const el = swfEl();
+      if (!el || typeof el.mytDailyAgentResult !== 'function') {
+        diag('mytDailyAgentResult missing id=' + requestId);
+        return false;
+      }
+      try { return el.mytDailyAgentResult(kind, requestId, resultJson); }
+      catch (_) {
+        diag('mytDailyAgentResult threw id=' + requestId);
+        return false;
+      }
     }
-    // The native hook passes agent kind separately from the payload; the HTTP
-    // and IPC contracts both require it on the request object.
-    payload.kind = String(kind || '');
-    payload.requestId = String(requestId || '');
-    const action = String(payload.action || 'resolve');
-    const route = action === 'learn'
-      ? '/www_sjsj/myt/launcher/knowledge/learn'
-      : '/www_sjsj/myt/launcher/knowledge/resolve';
-    const agentDiag = function (msg) {
-      diag(msg);
-      try { ipcRenderer.send('game-daily-log', '[agent-diag] ' + msg); } catch (_) { /* ignore */ }
-    };
-    agentDiag('request enter kind=' + kind + ' action=' + action + ' id=' + requestId);
-    let settled = false;
-    const deliver = function (result) {
-      if (settled) return;
-      settled = true;
-      agentDiag('deliver ok=' + !!(result && result.ok) + ' source=' + String(result && result.source || '-'));
-      diag('agent result kind=' + kind + ' id=' + requestId + ' ok=' + !!(result && result.ok)
-        + ' source=' + String(result && result.source || '-')
-        + ' error=' + String(result && result.error || '').slice(0, 100));
-      ipcRenderer.send('game-agent-status', {
-        kind: String(kind),
-        requestId: String(requestId),
-        action: action,
-        ok: !!(result && result.ok),
-        source: String(result && result.source || ''),
-        answerIndex: Number(result && result.answerIndex) || 0,
-        recordCount: Number(result && result.count) || 0,
-        error: String(result && result.error || '').slice(0, 100)
-      });
-      callSwf('mytDailyAgentResult', [String(kind), String(requestId), JSON.stringify(result)]);
-    };
-    // 主控板等待预算。答题（resolve）要等模型完整返回，实测轻量模型 P50≈2~3s、
-    // P90 可到 20s+，且偶发 429 / TLS 抖动需要重试，所以预算给到 24s（游戏每题约 30s）。
-    // 写库（learn）是本地文件操作，3 秒内必然完成，给 5s 足够且不拖住下一题。
-    // 注意：超时只代表"不再等"，Flash 侧若把结果丢弃就会造成答案丢失；
-    // Flash 侧已改为"迟到的答案只丢弃、不判题"，丢答案不会再污染学习记录。
-    const waitMs = action === 'learn' ? 5000 : 24000;
-    later(waitMs, function () {
-      deliver({ ok: false, source: 'timeout', error: '主控板响应超时（' + Math.round(waitMs / 1000) + 's）' });
-    });
-    // IPC 直达主进程，不经过本地 HTTP 代理，也不会因 origin/端口变化挂起。
-    // 原 HTTP fetch 作为兜底：实测相对路径 fetch 可能长期 pending，导致 IPC 兜底不触发，
-    // 所以这里反转优先级，IPC 为主、HTTP 为辅。
-    ipcRenderer.invoke('game-agent-request', payload).then(function (result) {
-      agentDiag('ipc resolved ok=' + !!(result && result.ok) + ' err=' + String(result && result.error || ''));
-      if (!result || typeof result.ok !== 'boolean') throw new Error('非主控板响应');
-      return result;
-    }).catch(function (error) {
-      agentDiag('ipc rejected -> http fallback: ' + String(error && error.message || error));
-      return fetch(route, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify(payload)
-      }).then(function (response) {
-        return response.json().then(function (value) {
-          if (!value || typeof value.ok !== 'boolean') throw new Error('非主控板响应');
-          return value;
-        });
-      });
-    }).catch(function (error) {
-      return { ok: false, source: 'none', error: String(error && error.message || error) };
-    }).then(function (result) {
-      deliver(result);
-    });
-  };
+  });
   if (isMytGameFrame) window.mytDailyBridgeReady = function () {
     const ready = typeof window.mytDailyAgentRequest === 'function';
     diag('daily-agent-bridge=' + (ready ? 'ready' : 'missing'));
@@ -1012,44 +975,28 @@ if (loc.indexOf('data:') === 0) {
       error: ready ? '' : 'mytDailyAgentRequest missing'
     });
   };
-  if (isMytGameFrame) window.mytPKAIRequest = function (requestId, payloadText) {
-    let payload;
-    try { payload = JSON.parse(String(payloadText || '{}')); }
-    catch (_) { payload = {}; }
-    payload.kind = 'pk';
-    payload.requestId = String(requestId || '');
-    const route = '/www_sjsj/myt/launcher/pk/decision';
-    // 与答题一致：IPC 直达主进程为主，HTTP 代理兜底，避免相对路径 fetch 挂起。
-    ipcRenderer.invoke('game-agent-request', payload).then(function (result) {
-      if (!result || typeof result.ok !== 'boolean') throw new Error('非主控板 PK 响应');
-      return result;
-    }).catch(function () {
-      return fetch(route, {
+  // 校场 PK：开局方案/中场调整/经验走主控板（模型 + 武魂知识库）；逐帧动作由
+  // pk-agent-bridge 里的本地战术大脑同步返回，不经过 IPC，也不调用模型。
+  const pkBridge = isMytGameFrame ? createPKAgentBridge({
+    invoke: function (payload) { return ipcRenderer.invoke('game-agent-request', payload); },
+    fetch: function (payload) {
+      // 与答题一致：IPC 直达主进程为主，HTTP 代理兜底，避免相对路径 fetch 挂起。
+      return fetch('/www_sjsj/myt/launcher/pk/decision', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         cache: 'no-store',
         body: JSON.stringify(payload)
-      }).then(function (response) {
-        return response.json().then(function (value) {
-          if (!value || typeof value.ok !== 'boolean') throw new Error('非主控板 PK 响应');
-          return value;
-        });
-      });
-    }).catch(function (error) {
-      return { ok: false, error: String(error && error.message || error) };
-    }).then(function (result) {
-      ipcRenderer.send('game-agent-status', {
-        kind: 'pk',
-        requestId: String(requestId || ''),
-        action: String(payload.action || ''),
-        phase: String(result && result.phase || ''),
-        attack: String(result && result.action && result.action.attack || ''),
-        source: String(result && result.source || ''),
-        ok: !!(result && result.ok),
-        error: String(result && result.error || '').slice(0, 100)
-      });
-      callSwf('mytPKAIResult', [String(requestId), JSON.stringify(result)]);
-    });
+      }).then(function (response) { return response.json(); });
+    },
+    status: function (value) { ipcRenderer.send('game-agent-status', value); },
+    log: diag,
+    callResult: function (requestId, resultJson) { callSwf('mytPKAIResult', [requestId, resultJson]); }
+  }) : null;
+  if (isMytGameFrame) window.mytPKAIRequest = function (requestId, payloadText) {
+    pkBridge.request(requestId, payloadText);
+  };
+  if (isMytGameFrame) window.mytPKBrainTick = function (payloadText) {
+    return pkBridge.tick(payloadText);
   };
 
   // SWF 侧 ExternalInterface.call("mytHookReady") 会落到这个全局函数。

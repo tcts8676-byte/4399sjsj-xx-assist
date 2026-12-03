@@ -47,9 +47,7 @@
         private var _dtHookRewardInfo:Object = null;   // 5434 奖励回包钩子 {original, wrapper}
         private var _dtHookKillOneInfo:Object = null;  // 5430 击杀确认回包钩子 {original, wrapper}
         private var _dtConquerDumped:Boolean = false;  // 调试：已枚举过关斩将类方法
-        // 写库只发一次的保险（见 dtLearnBonfireAnswer）：仅"主控板明确拒绝"时才允许再发一次。
-        private var _dtQuizLearnRetry:Boolean = false;
-        private var _dtQuizLearnSentFor:int = 0;       // 已发过写库的题号（同题不再重发）
+        private var _dtQuizLearning:QuizLearnState = new QuizLearnState();
 
         // 安全取单例：模块未加载返回 null 而非抛异常。
         private function dtSafeInstance(name:String):*
@@ -269,12 +267,14 @@
         }
 
         // game-preload.js 通过登录器本机端口回传本地检索/AI 结果。
-        public function dtAgentResult(kind:String, requestId:String, resultJson:String):void
+        public function dtAgentResult(kind:String, requestId:String, resultJson:String):Boolean
         {
             try
             {
-                if (!_dtOn || !requestId) return;
-                var value:Object = JSON.parse(String(resultJson || "{}"));
+                if (!_dtOn || !requestId) return false;
+                var value:Object = JsonCompat.unpack(String(resultJson || "{}"));
+                if (!value || value is Array || !(value["ok"] is Boolean))
+                    throw new Error("主控板返回格式无效");
                 if (kind == "quiz" && String(_dtData.quizRequestId || "") == requestId)
                 {
                     _dtData.quizAgentReply = value;
@@ -295,7 +295,8 @@
                 }
                 else if (kind == "quiz" && String(_dtData.quizLearnRequestId || "") == requestId)
                 {
-                    if (Boolean(value["ok"]))
+                    if (!_dtQuizLearning.accept(requestId, value, getTimer())) return false;
+                    if (_dtQuizLearning.saved)
                     {
                         _dtData.quizLearned = true;
                         _dtDiagPhase = "答案已写入本地向量库";
@@ -303,9 +304,6 @@
                     }
                     else
                     {
-                        // 主控板明确拒绝（记录非法/目录不可写）才允许再试一次；
-                        // 超时或未确认的结果不再盲目重发，避免每题无限循环写库。
-                        _dtQuizLearnRetry = true;
                         _dtData.quizLearnSentAt = getTimer();
                         _dtDiagPhase = "正确答案写库失败";
                         _dtDiagLast = String(value["error"] || "写库失败");
@@ -352,8 +350,20 @@
                     dtTrace("learn-result kind=hide id=" + requestId + " ok=" + Boolean(value["ok"])
                         + " count=" + int(value["count"]) + " error=" + String(value["error"] || ""));
                 }
+                else return false;
+                return true;
             }
-            catch (e:Error) { logLine("[主控板] Agent结果解析失败: " + e.message); }
+            catch (e:Error)
+            {
+                var detail:String = "结果解析失败 errorID=" + e.errorID + " " + e.message;
+                if (kind == "quiz") _dtQuizLearning.reject(requestId, detail, getTimer());
+                _dtDiagPhase = "主控板结果解析失败";
+                _dtDiagLast = detail;
+                logLine("[主控板] " + detail + " request=" + requestId);
+                dtTrace("result-parse-error kind=" + kind + " id=" + requestId + " errorID=" + e.errorID);
+                return false;
+            }
+            return false;
         }
 
         // ===== 进入下一活动 =====
@@ -499,58 +509,27 @@
                     dtTrace("request kind=" + kind + " action=" + String(payload.action || "resolve")
                         + " id=" + requestId + " questionId=" + int(payload.questionId)
                         + " hideId=" + int(payload.hideId));
-                    // 单参数传 JSON：规避 ExternalInterface 多参数 + 独立序列化失败。
-                    var payloadText:String = "";
-                    try { payloadText = JSON.stringify(payload); }
-                    catch (jsonError:Error)
-                    {
-                        logLine("[主控板] JSON序列化失败: " + jsonError.toString());
-                        payloadText = as3Json(payload);
-                    }
-                    ExternalInterface.call("mytDailyAgentRequest", payloadText);
+                    // SWF11 双向均使用纯 AS3 编解码，不能只兜底发送而遗漏确认解析。
+                    var payloadText:String = JsonCompat.pack(payload);
+                    if (ExternalInterface.call("mytDailyAgentRequest", payloadText) === false)
+                        throw new Error("JS主控板拒绝请求，请检查桥接日志");
                     logLine("[主控板] 已发送" + kind + "请求 request=" + requestId
                         + " action=" + String(payload.action || "resolve"));
                 }
                 else
                 {
-                    _dtDiagPhase = "主控板不可达";
-                    _dtDiagLast = "ExternalInterface 不可用";
-                    logLine("[主控板] ExternalInterface 不可用，无法请求" + kind + "Agent");
+                    throw new Error("ExternalInterface 不可用");
                 }
             }
             catch (e:Error)
             {
                 _dtDiagPhase = "主控板请求失败";
                 _dtDiagLast = e.message;
+                if (kind == "quiz") _dtQuizLearning.reject(requestId, e.message, getTimer());
                 logLine("[主控板] 请求" + kind + "Agent失败: " + e.toString()
-                    + " stack=" + e.getStackTrace());
+                    + " request=" + requestId + " errorID=" + e.errorID + " stack=" + e.getStackTrace());
+                dtTrace("request-error kind=" + kind + " id=" + requestId + " errorID=" + e.errorID);
             }
-        }
-
-        // 不依赖 flash JSON 类的极简序列化兜底：支持 Object/Array/String/Number/Boolean/null。
-        private function as3Json(value:*):String
-        {
-            if (value === null || value === undefined) return "null";
-            if (value is String) return "\"" + escapeJson(String(value)) + "\"";
-            if (value is Number || value is int || value is uint || value is Boolean) return String(value);
-            if (value is Array)
-            {
-                var arr:Array = value as Array;
-                var parts:Array = [];
-                for (var i:int = 0; i < arr.length; i++) parts.push(as3Json(arr[i]));
-                return "[" + parts.join(",") + "]";
-            }
-            var obj:Object = value as Object;
-            if (!obj) return "null";
-            var fields:Array = [];
-            for (var key:String in obj) fields.push("\"" + escapeJson(key) + "\":" + as3Json(obj[key]));
-            return "{" + fields.join(",") + "}";
-        }
-
-        private function escapeJson(text:String):String
-        {
-            return text.replace(/\\/g, "\\\\").replace(/\"/g, "\\\"")
-                .replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t");
         }
 
         // 仅记录排错所需的阶段与 ID，不输出题目正文、模型答案或 API Key。
@@ -598,29 +577,14 @@
                     + " correctIndex=" + answerIndex + " selectedIndex=" + selectedIndex);
             }
             if (_dtData.quizLearned) return;
-            // 写库只发一次（除非上一次被主控板明确拒绝）。
-            // 2026-11-30：原来每 2.5 秒重发一次，但主控板 learn 回包不带 requestId，
-            // 这里永远匹配不到、quizLearned 永远为 false → 每题无限重发，
-            // 表现就是"每次回写都异常/没写进去"。主控板侧已改为回传 requestId；
-            // 这里再加一道保险：发过一次就不再重复，并打日志说明。
-            // 只在"同一道题"上生效：题目变化后应正常发送新记录。
-            if (_dtQuizLearnSentFor == int(_dtData.quizQuestionId))
-            {
-                if (!_dtQuizLearnRetry)
-                {
-                    dtTrace("learn-once id=" + _dtData.quizLearnRequestId + " 已提交，不重复发送");
-                    return;
-                }
-                _dtQuizLearnRetry = false;
-                _dtQuizLearnSentFor = 0;
-            }
-            _dtData.quizLearnRequestId = "quiz-learn-" + _dtData.quizRequestId;
+            var requestId:String = _dtQuizLearning.next(getTimer());
+            if (!requestId) return;
+            _dtData.quizLearnRequestId = requestId;
             _dtData.quizLearnSentAt = getTimer();
-            _dtQuizLearnSentFor = int(_dtData.quizQuestionId);
-            dtRequestMainAgent("quiz", String(_dtData.quizLearnRequestId), _dtData.quizLearnRecord);
             _dtDiagPhase = "答案写入本地向量库中";
-            logLine("[煮酒答题] 正确答案已交给主控板写入本地题库，题目=" + _dtData.quizQuestionId
-                + " 答案=" + int(_dtData.quizLearnRecord.answerIndex));
+            dtRequestMainAgent("quiz", requestId, _dtData.quizLearnRecord);
+            logLine("[煮酒答题] 正确答案写库请求，题目=" + _dtData.quizQuestionId
+                + " attempt=" + _dtQuizLearning.attempts + " request=" + requestId);
         }
 
         // 提交答题选项（AI/本地命中与随机兜底共用）；source 仅用于日志诊断。
@@ -660,7 +624,20 @@
         {
             var bf:* = dtSafeInstance("newFunc.bonFire.BonFireControl");
             if (!bf) { logLine("[日常任务] 煮酒答题：模块不可用，跳过"); dtNext(); return; }
-            dtLearnBonfireAnswer(bf);
+            if (_dtSub == 1)
+            {
+                dtLearnBonfireAnswer(bf);
+                if (_dtQuizLearning.exhausted)
+                {
+                    _dtDiagPhase = "答题未完成：答案未确认保存";
+                    _dtDiagLast = "题目=" + int(_dtData.quizQuestionId) + "，已尝试"
+                        + _dtQuizLearning.attempts + "次；" + _dtQuizLearning.error;
+                    logLine("[煮酒答题] " + _dtDiagPhase + " " + _dtDiagLast);
+                    dtTrace("learn-exhausted questionId=" + int(_dtData.quizQuestionId));
+                    dtNext();
+                    return;
+                }
+            }
             var status:int = 0;
             try { status = int(bf["answerStatus"]); } catch (e:Error) { }
             if (_dtSub == 0)
@@ -688,14 +665,12 @@
                 _dtData.quizLearnRecord = null;
                 _dtData.quizLearnRequestId = "";
                 _dtData.quizLearnSentAt = 0;
-                _dtQuizLearnRetry = false;
-                _dtQuizLearnSentFor = 0;
+                _dtQuizLearning.reset("");
                 _dtData.quizNextRequestedId = 0;
                 _dtSub = 1; _dtSince = now;
             }
             else if (_dtSub == 1)
             {
-                dtLearnBonfireAnswer(bf);
                 if (status == 3)
                 {
                     if (_dtData.quizLearnRecord && !_dtData.quizLearned)
@@ -765,6 +740,7 @@
                             _dtData.quizQuestion = String(q["Question"] || "");
                             _dtData.quizChoices = choices;
                             _dtData.quizRequestId = "quiz-" + qid + "-" + int(bf["questionIndex"]) + "-" + now;
+                            _dtQuizLearning.reset("quiz-learn-" + _dtData.quizRequestId);
                             _dtData.quizRequestedAt = now;
                             _dtSince = now;
                             _dtData.quizCorrectAt = 0;

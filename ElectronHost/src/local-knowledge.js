@@ -5,6 +5,7 @@
 // answers are stored with the vector and never leave this directory.
 const fs = require('fs');
 const path = require('path');
+const pkBrain = require('./pk-brain');
 
 const FILE_NAME = 'maiyatang-knowledge.json';
 const DIMENSIONS = 384;
@@ -79,6 +80,29 @@ function cosine(a, b) {
   return score;
 }
 
+// 只保留战术大脑 summary() 的已知字段，避免把任意对象写进知识库。
+function pkStats(value) {
+  if (!value || typeof value !== 'object') return null;
+  const n = function (v) { const x = Number(v); return Number.isFinite(x) ? Math.round(x * 100) / 100 : 0; };
+  const pairs = function (list) {
+    return (Array.isArray(list) ? list : []).slice(0, 5).map(function (item) {
+      return { name: String(item && item.name || '').slice(0, 24), amount: n(item && item.amount) };
+    });
+  };
+  const skillUse = {};
+  if (value.skillUse && typeof value.skillUse === 'object') {
+    for (let slot = 1; slot <= 6; slot++) if (value.skillUse[slot]) skillUse[slot] = n(value.skillUse[slot]);
+  }
+  return {
+    enemySoul: String(value.enemySoul || '').slice(0, 20),
+    planSource: String(value.planSource || '').slice(0, 20),
+    style: String(value.style || '').slice(0, 20),
+    durationMs: n(value.durationMs), dealt: n(value.dealt), taken: n(value.taken), dodges: n(value.dodges),
+    hpRatio: n(value.hpRatio), enemyHpRatio: n(value.enemyHpRatio), adjustments: n(value.adjustments),
+    skillUse: skillUse, dealtBy: pairs(value.dealtBy), takenBy: pairs(value.takenBy)
+  };
+}
+
 function safeRecord(record) {
   if (!record || !KINDS.includes(record.kind)) return null;
   const text = textOf(record).trim();
@@ -103,28 +127,7 @@ function safeRecord(record) {
   if (record.kind === 'pk_profile') {
     const profileText = String(record.profileText || '').slice(0, 12000);
     const profile = record.profile && typeof record.profile === 'object' ? record.profile : {};
-    const rawPlan = record.plan && typeof record.plan === 'object' ? record.plan : {};
-    const available = Object.create(null);
-    const profileSlots = Array.isArray(profile.slots) ? profile.slots : [];
-    profileSlots.forEach(function (entry) {
-      const slot = Number(entry && entry.slot);
-      if (Number.isInteger(slot) && slot >= 1 && slot <= 6
-        && entry && Array.isArray(entry.skills) && entry.skills.length) available[slot] = true;
-    });
-    const prioritySlots = [];
-    (Array.isArray(rawPlan.prioritySlots) ? rawPlan.prioritySlots : []).forEach(function (value) {
-      const slot = Number(value);
-      if (Number.isInteger(slot) && slot >= 1 && slot <= 6
-        && (!profileSlots.length || available[slot]) && prioritySlots.indexOf(slot) < 0) {
-        prioritySlots.push(slot);
-      }
-    });
-    const plan = {
-      prioritySlots: prioritySlots,
-      normalHitsBeforeSkill: Math.max(1, Math.min(5, Number(rawPlan.normalHitsBeforeSkill) || 2)),
-      kjRange: Math.max(60, Math.min(220, Number(rawPlan.kjRange) || 120)),
-      notes: String(rawPlan.notes || '').slice(0, 240)
-    };
+    const plan = pkBrain.normalizePlan(record.plan, profile);
     return {
       kind: 'pk_profile',
       profileKey: String(record.profileKey || '').slice(0, 180),
@@ -142,6 +145,7 @@ function safeRecord(record) {
       profileKey: String(record.profileKey || '').slice(0, 180),
       outcome: String(record.outcome || 'unknown').slice(0, 20),
       summary: summary,
+      stats: pkStats(record.stats),
       actions: Array.isArray(record.actions) ? record.actions.slice(0, 80).map(function (action) {
         action = action && typeof action === 'object' ? action : {};
         return {
@@ -335,6 +339,15 @@ function writeRecords(records) {
     const records = readRecords();
     const fingerprint = normalize(textOf(item));
     const keyed = KEYED_KINDS.includes(item.kind);
+    // 每场 PK 经验都单独保留（摘要可能相同），同一对位只留最近 20 场，避免挤掉题库。
+    if (item.kind === 'pk_memory') {
+      const same = [];
+      records.forEach(function (r, i) { if (r.kind === 'pk_memory' && r.profileKey === item.profileKey) same.push(i); });
+      const drop = same.slice(0, Math.max(0, same.length - 19));
+      const kept = records.filter(function (_, i) { return drop.indexOf(i) < 0; });
+      kept.push(item);
+      return { count: writeRecords(kept), kind: item.kind };
+    }
     let found = -1;
     for (let i = records.length - 1; i >= 0; i--) {
       if (records[i].kind === item.kind && (keyed ? records[i].key === item.key
@@ -370,12 +383,54 @@ function writeRecords(records) {
     }).sort(function (a, b) {
       return Number(b.learnedAt) - Number(a.learnedAt);
     }).slice(0, max).map(function (r) {
-      return { outcome: r.outcome, summary: r.summary, actions: r.actions, learnedAt: r.learnedAt };
+      return { outcome: r.outcome, summary: r.summary, stats: r.stats || null, actions: r.actions, learnedAt: r.learnedAt };
     });
   }
 
+  // 对位方案按完整 profileKey（我方武魂+技能配置+敌方武魂）精确命中，不用相似度：
+  // 相似度 0.995 也可能把“打关羽”的方案拿去“打孙策”。
+  function findPKProfile(profileKey) {
+    const wanted = String(profileKey || '');
+    if (!wanted) return null;
+    const records = readRecords();
+    for (let i = records.length - 1; i >= 0; i--) {
+      const r = records[i];
+      if (r.kind === 'pk_profile' && r.profileKey === wanted) {
+        return { kind: r.kind, profileKey: r.profileKey, profile: r.profile, plan: r.plan,
+          learnedAt: r.learnedAt, source: 'local' };
+      }
+    }
+    return null;
+  }
+
+  // 把随程序发布的武魂/星魂知识库（maiyatang-knowledge.json 的 soul/star_skill 记录）
+  // 合并进当前向量库。按 key upsert，不动答题/PK 经验；同一版本只导入一次。
+  function importGameData(sourceFile) {
+    let data;
+    try { data = JSON.parse(fs.readFileSync(sourceFile, 'utf8')); }
+    catch (error) { return { imported: false, error: 'read ' + sourceFile + ': ' + error.message }; }
+    if (!data || data.version !== 1 || !Array.isArray(data.records)) {
+      return { imported: false, error: 'unsupported knowledge file' };
+    }
+    const rows = data.records.filter(function (r) { return r && KEYED_KINDS.includes(r.kind); });
+    const version = String(Number(data.updatedAt) || 0) + ':' + rows.length;
+    const marker = path.join(path.dirname(file), '.game-data-version');
+    let current = '';
+    try { current = fs.readFileSync(marker, 'utf8').trim(); } catch (_) { /* first import */ }
+    const have = readRecords().filter(function (r) { return r.kind === 'soul'; }).length;
+    if (current === version && have > 0) return { imported: false, upToDate: true, version: version };
+    const result = learnMany(rows.map(function (r) {
+      const copy = Object.assign({}, r);
+      delete copy.vector;
+      return copy;
+    }));
+    fs.writeFileSync(marker, version, 'utf8');
+    return Object.assign({ imported: true, version: version }, result);
+  }
+
   return { search: search, learn: learn, learnMany: learnMany, status: status,
-    recentPKMemories: recentPKMemories, getSoul: getSoul };
+    recentPKMemories: recentPKMemories, getSoul: getSoul, findPKProfile: findPKProfile,
+    importGameData: importGameData };
 }
 
 module.exports = {

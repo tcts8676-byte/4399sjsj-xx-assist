@@ -12,6 +12,7 @@ const logger = require('./logger');
 const resourceManager = require('./resource-manager');
 const swfProxy = require('./swf-proxy');
 const gameSessionBridge = require('./game-session-bridge');
+const { createLocalKnowledgeStore } = require('./local-knowledge');
 const localLearning = require('./local-learning');
 const trayModule = require('./tray');
 const settingsStoreModule = require('./settings-store');
@@ -519,8 +520,10 @@ ipcMain.handle('game-session-status', function (e) {
 
 ipcMain.handle('game-agent-request', async function (e, input) {
   const request = input && typeof input === 'object' ? input : {};
+  // PK 实时指挥每个窗口每秒 2 次，不逐条写日志（用量汇总随结算经验保存）。
+  const quiet = request.kind === 'pk' && request.action === 'command';
   // 在任何门禁之前记录：用于确认请求是否真正到达主进程。
-  logDailyAgent('ipc-request.received', {
+  if (!quiet) logDailyAgent('ipc-request.received', {
     senderId: e.sender.id,
     knownWindow: !!findByWcId(e.sender.id),
     requestId: request.requestId || '',
@@ -529,7 +532,7 @@ ipcMain.handle('game-agent-request', async function (e, input) {
   });
   if (!findByWcId(e.sender.id)) return { ok: false, error: 'game window required' };
   const store = getSettingsStore();
-  logDailyAgent('ipc-request', {
+  if (!quiet) logDailyAgent('ipc-request', {
     requestId: request.requestId || '',
     action: request.action || 'resolve',
     kind: request.kind || '',
@@ -542,6 +545,7 @@ ipcMain.handle('game-agent-request', async function (e, input) {
     getModel: function () { return store.getRuntimeModel(); },
     log: logDailyAgent
   }).then(function (result) {
+    if (quiet) return result;
     logDailyAgent('ipc-result', {
       requestId: request.requestId || '',
       action: request.action || 'resolve',
@@ -759,6 +763,17 @@ app.whenReady().then(async function () {
     function () { return settingsStore.getRuntimeModel(); },
     logDailyAgent
   );
+  // 随程序发布的武魂/星魂知识库合并进当前向量库（同一版本只导入一次，不动题库/PK 经验）。
+  setTimeout(function () {
+    try {
+      const dir = String(settingsStore.getPublic().answerer.vectorStorePath || '').trim();
+      if (!dir) return;
+      const result = createLocalKnowledgeStore(dir).importGameData(gameSessionBridge.GAME_DATA_FILE);
+      if (result.imported || result.error) logDailyAgent('knowledge.game-data', result);
+    } catch (e) {
+      logDailyAgent('knowledge.game-data', { imported: false, error: String(e && e.message || e) });
+    }
+  }, 1500);
 
   // 本地 SWF 仓库 + 严格本地代理：必须在任何游戏窗口 setProxy 之前就绪。
   try {

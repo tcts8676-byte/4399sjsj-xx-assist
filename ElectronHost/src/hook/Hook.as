@@ -288,9 +288,9 @@ package
             runCommand("daily");
         }
 
-        public function mytDailyAgentResult(kind:String, requestId:String, resultJson:String):void
+        public function mytDailyAgentResult(kind:String, requestId:String, resultJson:String):Boolean
         {
-            dtAgentResult(kind, requestId, resultJson);
+            return dtAgentResult(kind, requestId, resultJson);
         }
 
         public function mytPKStart(opts:String):void

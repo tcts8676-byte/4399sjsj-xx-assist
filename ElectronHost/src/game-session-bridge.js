@@ -2,7 +2,9 @@
 
 const http = require('http');
 const https = require('https');
+const path = require('path');
 const { createLocalKnowledgeStore } = require('./local-knowledge');
+const pkBrain = require('./pk-brain');
 
 const PREFIX = '/www_sjsj/myt/launcher';
 const ROUTE = PREFIX + '/session';
@@ -34,6 +36,14 @@ function waitForRateLimit() {
   return new Promise(function (resolve) { setTimeout(resolve, Math.min(wait, 8000)); });
 }
 let activeModelCalls = 0;
+// 实时指挥每个窗口每秒 2 次：复用 TCP/TLS 连接，省掉每次约 100~300ms 的握手。
+const keepAliveAgents = {
+  'http:': new http.Agent({ keepAlive: true, maxSockets: 16 }),
+  'https:': new https.Agent({ keepAlive: true, maxSockets: 16 })
+};
+// 实时指挥最多占用的模型并发，给开局分析/答题留出余量。
+const MAX_COMMAND_CALLS = 6;
+let activeCommandCalls = 0;
 const AGENTS = {
   pk: '你是《神将世界》PK对战专家。根据玩家提供的角色、技能、对手和战况，给出简洁、可执行的策略建议；不确定时明确说明，不虚构游戏数据。',
   quiz: '你是《神将世界》煮酒答题专家，熟悉游戏内设定与常见的历史、文学、百科常识，能从四个选项中选出唯一正确答案。',
@@ -111,7 +121,8 @@ function callModel(model, messages, options, trace) {
     rateLimitQueue = rateLimitQueue.then(waitForRateLimit, waitForRateLimit);
     return rateLimitQueue.then(function () { return new Promise(function (resolve) {
       const startedAt = Date.now();
-      agentLog(options, 'model.start', {
+      const quiet = !!(trace && trace.quiet);
+      if (!quiet) agentLog(options, 'model.start', {
         requestId: trace && trace.requestId || '',
         kind: trace && trace.kind || '',
         provider: model && model.provider || '',
@@ -129,7 +140,7 @@ function callModel(model, messages, options, trace) {
       }
 
       function retryOrFail(status, body, reason) {
-        if (tryIndex < RETRY_DELAYS_MS.length) {
+        if (tryIndex < RETRY_DELAYS_MS.length && !(trace && trace.noRetry)) {
           agentLog(options, 'model.retry', {
             requestId: trace && trace.requestId || '', tryIndex: tryIndex, reason: reason,
             waitMs: RETRY_DELAYS_MS[tryIndex], elapsedMs: Date.now() - startedAt
@@ -144,7 +155,7 @@ function callModel(model, messages, options, trace) {
         model: model.model,
         messages: messages,
         temperature: 0.2,
-        max_tokens: JSON_MAX_TOKENS
+        max_tokens: trace && trace.maxTokens || JSON_MAX_TOKENS
       }));
       const transport = endpoint.protocol === 'https:' ? https : http;
       const headers = {
@@ -162,7 +173,8 @@ function callModel(model, messages, options, trace) {
         else resolve({ status: status, body: payload });
       }
 
-      const request = transport.request(endpoint, { method: 'POST', headers: headers }, function (response) {
+      const request = transport.request(endpoint, { method: 'POST', headers: headers,
+        agent: keepAliveAgents[endpoint.protocol] }, function (response) {
         let size = 0;
         const chunks = [];
         response.on('data', function (chunk) {
@@ -211,14 +223,15 @@ function callModel(model, messages, options, trace) {
           }
           if (settled) return;
           settled = true;
-          agentLog(options, 'model.complete', {
+          if (!quiet) agentLog(options, 'model.complete', {
             requestId: trace && trace.requestId || '',
             httpStatus: httpStatus,
             elapsedMs: Date.now() - startedAt,
             answerChars: answer.length,
             usage: data.usage || null
           });
-          resolve({ status: 200, body: { answer: answer.slice(0, 12000), usage: data.usage || null } });
+          resolve({ status: 200, body: { answer: answer.slice(0, 12000), usage: data.usage || null,
+            elapsedMs: Date.now() - startedAt } });
         });
         response.on('error', function () {
           agentLog(options, 'model.response-error', {
@@ -230,7 +243,7 @@ function callModel(model, messages, options, trace) {
       });
       // 单次尝试上限。整条链路（含重试）必须留在客户端的等待预算之内，
       // 所以单次不要给太大：超时就重试比死等一次更容易拿到结果。
-      request.setTimeout(MODEL_ATTEMPT_TIMEOUT_MS, function () { request.destroy(new Error('timeout')); });
+      request.setTimeout(trace && trace.timeoutMs || MODEL_ATTEMPT_TIMEOUT_MS, function () { request.destroy(new Error('timeout')); });
       request.on('error', function (error) {
         const code = String(error && (error.code || error.message) || 'network error');
         agentLog(options, 'model.connection-error', {
@@ -271,10 +284,26 @@ function gameOriginAllowed(req) {
   return /^https?:\/\/(sjsj-client\.wanwan4399\.com|sjsj\.4399\.com)$/i.test(origin);
 }
 
-function getKnowledgeStore(settings) {
+// 随程序发布的武魂/星魂知识库；PK 首次用到某个向量库目录时检查一次是否需要导入
+// （主进程启动时也会导入一次，这里兜住运行中切换向量库目录的情况）。
+const GAME_DATA_FILE = path.join(__dirname, '..', 'maiyatang-knowledge.json');
+const seededStores = new Set();
+
+function getKnowledgeStore(settings, options, withGameData) {
   const dir = settings && settings.answerer && String(settings.answerer.vectorStorePath || '').trim();
   if (!dir) throw new Error('向量库目录未配置');
-  return createLocalKnowledgeStore(dir);
+  const store = createLocalKnowledgeStore(dir);
+  const sourceFile = options && options.gameDataFile || GAME_DATA_FILE;
+  if (withGameData && !seededStores.has(dir + '|' + sourceFile)) {
+    seededStores.add(dir + '|' + sourceFile);
+    try {
+      const result = store.importGameData(sourceFile);
+      if (result.imported || result.error) agentLog(options, 'knowledge.game-data', result);
+    } catch (error) {
+      agentLog(options, 'knowledge.game-data', { imported: false, error: String(error.message || error) });
+    }
+  }
+  return store;
 }
 
 function sessionPayload(port, settings) {
@@ -340,7 +369,7 @@ function resolveKnowledge(input, settings, modelProvider, options) {
   });
 
   let store;
-  try { store = getKnowledgeStore(settings); }
+  try { store = getKnowledgeStore(settings, options); }
   catch (error) {
     agentLog(options, 'knowledge.store-error', {
       requestId: requestId, kind: kind, error: String(error.message || error).slice(0, 120)
@@ -467,39 +496,7 @@ function pkProfileKey(input) {
   return String(input && input.profileKey || '').trim().slice(0, 180);
 }
 
-function normalizePKPlan(input, profile) {
-  const source = Array.isArray(input && input.prioritySlots) ? input.prioritySlots : [];
-  const seen = Object.create(null);
-  const slots = [];
-  const available = Object.create(null);
-  const profileSlots = profile && Array.isArray(profile.slots) ? profile.slots : [];
-  profileSlots.forEach(function (entry) {
-    const slot = Number(entry && entry.slot);
-    if (Number.isInteger(slot) && slot >= 1 && slot <= 6
-      && entry && Array.isArray(entry.skills) && entry.skills.length) available[slot] = true;
-  });
-  source.forEach(function (value) {
-    const n = Number(value);
-    if (Number.isInteger(n) && n >= 1 && n <= 6 && !seen[n]
-      && (!profileSlots.length || available[n])) {
-      seen[n] = true;
-      slots.push(n);
-    }
-  });
-  if (!slots.length) {
-    for (let slot = 1; slot <= 6; slot++) {
-      if ((!profileSlots.length || available[slot]) && !seen[slot]) slots.push(slot);
-    }
-  }
-  return {
-    prioritySlots: slots,
-    normalHitsBeforeSkill: Math.max(1, Math.min(5, Number(input && input.normalHitsBeforeSkill) || 2)),
-    kjRange: Math.max(60, Math.min(220, Number(input && input.kjRange) || 120)),
-    notes: String(input && input.notes || '').slice(0, 240)
-  };
-}
-
-function callPKModel(model, system, prompt, options, requestId, phase) {
+function callPKModel(model, system, prompt, options, requestId, phase, limits) {
   if (!model || !model.model || !model.baseUrl) {
     return Promise.resolve({ ok: false, error: '没有启用可用的 AI 模型' });
   }
@@ -510,15 +507,51 @@ function callPKModel(model, system, prompt, options, requestId, phase) {
   return callModel(model, [
     { role: 'system', content: system },
     { role: 'user', content: prompt }
-  ], options, { requestId: requestId, kind: 'pk-' + phase }).then(function (result) {
+  ], options, Object.assign({ requestId: requestId, kind: 'pk-' + phase }, limits || {})).then(function (result) {
     activeModelCalls = Math.max(0, activeModelCalls - 1);
     if (result.status !== 200) return { ok: false, error: result.body.error || 'AI 调用失败' };
     const parsed = parseModelJson(result.body.answer);
     if (!parsed) return { ok: false, error: 'AI 返回格式无法识别' };
-    return { ok: true, parsed: parsed };
+    return { ok: true, parsed: parsed, usage: result.body.usage || null, elapsedMs: result.body.elapsedMs || 0 };
   }, function () {
     activeModelCalls = Math.max(0, activeModelCalls - 1);
     return { ok: false, error: 'AI 服务暂不可用' };
+  });
+}
+
+// 实时指挥的系统提示。对位和方案放在 system 里、同一场内不变，
+// 便于服务商的前缀缓存命中；每次只有 user 里的战况在变。
+const PK_COMMAND_PROMPT = [
+  '你是《神将世界》校场 1V1 的实时指挥。本地执行器每 100ms 自动走位、普攻、躲技能，',
+  '你每 0.5 秒看一次战况，只决定接下来几秒的战术意图。只输出一个 JSON，不要解释：',
+  '{"mode":"press|kite|bait|burst|retreat","range":60,"next":[2,1],"avoid":["敌方技能名"],"ttl":2000,"why":"10字内"}',
+  'press=贴身压制；kite=保持 range 距离远程消耗；bait=站在敌方技能范围外引它出手再反打；',
+  'burst=敌方残血或硬直时交技能爆发；retreat=我方劣势时拉开保命。',
+  'next 是接下来优先用的技能槽（只能用战况里“可用技能”的槽位号）；avoid 是需要额外躲的敌方技能；',
+  'ttl 为意图有效毫秒(800-4000)。战况不变时沿用上一个意图。'
+].join('\n');
+
+function dispatchPKCommand(input, options) {
+  const requestId = String(input.requestId || '').slice(0, 100);
+  const stateText = String(input.stateText || '').slice(0, 1500);
+  if (!stateText.trim()) return Promise.resolve({ ok: false, error: 'stateText required' });
+  if (activeCommandCalls >= MAX_COMMAND_CALLS) return Promise.resolve({ ok: false, error: 'AI 请求繁忙，请稍后重试' });
+  const plan = pkBrain.normalizePlan(input.plan, null);
+  const system = PK_COMMAND_PROMPT
+    + '\n对位：' + String(input.matchup || '未知').slice(0, 60)
+    + '\n我方技能槽：' + String(input.slotsText || '').slice(0, 300)
+    + '\n赛前方案：' + JSON.stringify({ style: plan.style, preferredRange: plan.preferredRange,
+      combos: plan.combos, escapeSlots: plan.escapeSlots, threats: plan.threats, notes: plan.notes });
+  activeCommandCalls++;
+  // 过期的指挥没有价值：单次 3 秒超时、不重试，失败就等下一次。
+  return callPKModel(options.getModel(), system, stateText, options, requestId, 'command',
+    { maxTokens: 80, timeoutMs: 3000, noRetry: true, quiet: true }).then(function (result) {
+    activeCommandCalls = Math.max(0, activeCommandCalls - 1);
+    if (!result.ok) return result;
+    const intent = pkBrain.normalizeIntent(result.parsed);
+    if (!intent) return { ok: false, error: 'AI 意图超出白名单' };
+    return { ok: true, phase: 'command', source: 'ai', intent: intent,
+      elapsedMs: result.elapsedMs, usage: result.usage };
   });
 }
 
@@ -526,10 +559,11 @@ function dispatchPKDecision(input, options) {
   input = input && typeof input === 'object' ? input : {};
   const action = String(input.action || '');
   const requestId = String(input.requestId || '').slice(0, 100);
+  if (action === 'command') return dispatchPKCommand(input, options);
   const profileKey = pkProfileKey(input);
   const settings = options.getSettings();
   let store;
-  try { store = getKnowledgeStore(settings); }
+  try { store = getKnowledgeStore(settings, options, true); }
   catch (error) {
     agentLog(options, 'pk.store-error', { requestId: requestId, action: action, error: String(error.message || error) });
     return Promise.resolve({ ok: false, error: 'PK 向量库不可用' });
@@ -542,6 +576,7 @@ function dispatchPKDecision(input, options) {
         profileKey: profileKey,
         outcome: String(input.outcome || 'unknown'),
         summary: String(input.summary || '').slice(0, 3000),
+        stats: input.stats,
         actions: Array.isArray(input.actions) ? input.actions.slice(0, 80) : []
       });
       agentLog(options, 'pk.experience.saved', {
@@ -555,33 +590,86 @@ function dispatchPKDecision(input, options) {
     }
   }
 
-  if (action === 'plan') {
-    const profileText = String(input.profileText || '').slice(0, 12000);
-    const cached = store.search('pk_profile', profileKey + '\n' + profileText, 0.995);
-    if (cached && cached.plan) {
-      agentLog(options, 'pk.plan.local-hit', { requestId: requestId, profileKey: profileKey });
-      return Promise.resolve({ ok: true, phase: 'plan', source: 'local', profileKey: profileKey, plan: cached.plan });
-    }
-    agentLog(options, 'pk.plan.local-miss', {
-      requestId: requestId, profileKey: profileKey, profileChars: profileText.length
-    });
-    const system = AGENTS.pk + ' 你是技能连招规划器。根据给出的武魂技能配置，返回 JSON：'
-      + '{"prioritySlots":[1,2],"normalHitsBeforeSkill":2,"kjRange":120,"notes":""}。'
-      + 'prioritySlots 只能是1-6号技能槽，正常普攻为J，远距离普攻为K+J；不要提供不存在的技能槽。';
-    const prompt = JSON.stringify({ profileKey: profileKey, profile: input.profile || {}, skillSummary: profileText });
-    return callPKModel(options.getModel(), system, prompt, options, requestId, 'plan').then(function (result) {
-      if (!result.ok) return result;
-      const plan = normalizePKPlan(result.parsed, input.profile);
-      try {
-        const saved = store.learn({
-          kind: 'pk_profile', profileKey: profileKey, profileText: profileText,
-          profile: input.profile || {}, plan: plan
-        });
-        agentLog(options, 'pk.plan.saved', { requestId: requestId, profileKey: profileKey, recordCount: saved.count });
-      } catch (error) {
-        agentLog(options, 'pk.plan.save-error', { requestId: requestId, error: String(error.message || error) });
+  if (action === 'plan' || action === 'adjust') {
+    const profile = input.profile && typeof input.profile === 'object' ? input.profile : {};
+    const mySoulId = String(input.mySoulId || profile.soulId || '');
+    const enemySoulId = String(input.enemySoulId || (profile.enemy && profile.enemy.soulId) || '');
+    const mySoul = store.getSoul(mySoulId);
+    const enemySoul = store.getSoul(enemySoulId);
+    const memories = store.recentPKMemories(profileKey, 3);
+    const fallback = pkBrain.heuristicPlan(profile, mySoul, enemySoul);
+    const matchup = {
+      mySoul: mySoul ? mySoul.name : mySoulId, enemySoul: enemySoul ? enemySoul.name : enemySoulId,
+      knowledge: !!(mySoul && enemySoul)
+    };
+    if (action === 'plan') {
+      // 同一对位（我方武魂+技能配置+敌方武魂）有缓存方案就直接用；用这套方案连输两场则重新分析。
+      const cached = store.findPKProfile(profileKey);
+      const lossesSince = cached ? memories.filter(function (m) {
+        return m.outcome === 'loss' && Number(m.learnedAt) > Number(cached.learnedAt);
+      }).length : 0;
+      if (cached && cached.plan && lossesSince < 2) {
+        agentLog(options, 'pk.plan.local-hit', { requestId: requestId, profileKey: profileKey });
+        return Promise.resolve({ ok: true, phase: 'plan', source: 'local', profileKey: profileKey,
+          matchup: matchup, plan: pkBrain.normalizePlan(cached.plan, profile) });
       }
-      return { ok: true, phase: 'plan', source: 'ai', profileKey: profileKey, plan: plan };
+      agentLog(options, 'pk.plan.local-miss', {
+        requestId: requestId, profileKey: profileKey, replanAfterLosses: lossesSince,
+        mySoulKnown: !!mySoul, enemySoulKnown: !!enemySoul
+      });
+    }
+    const system = AGENTS.pk + ' 你是校场 1V1 对位分析师和打法规划器。'
+      + '先根据知识库分析我方武魂与敌方武魂的技能（范围、CD、控制、位移、爆发），再给出一套可执行的打法。'
+      + '严格只输出一个 JSON，不要解释：'
+      + '{"style":"aggressive|balanced|kite|counter","preferredRange":60,"opener":[1,3],'
+      + '"combos":[{"name":"","slots":[2,4],"when":"opener|punish|burst|any"}],"pokeSlots":[],"escapeSlots":[],'
+      + '"finisherSlots":[],"prioritySlots":[],"normalHitsBeforeSkill":2,"kjRange":120,"retreatHpBelow":0.3,'
+      + '"burstEnemyHpBelow":0.35,"reactionMs":200,"threats":[{"name":"敌方技能名","reaction":"dodge|retreat|interrupt|ignore"}],'
+      + '"notes":"一句话打法要点"}。'
+      + '槽位只能用 mySlots 里真实存在的 1-6 号；J 是普攻、K+J 是远距普攻，不占槽位。'
+      + 'threats 只写知识库里敌方确实存在的技能名。style: aggressive=贴身压制, balanced=近身打完技能循环, '
+      + 'kite=保持 preferredRange 远程消耗, counter=站在对方技能范围外等它出手后反打。'
+      + (action === 'adjust' ? '这是战斗中的调整：参考 battle 里的输出/承伤和主要伤害来源，修改当前方案中吃亏的部分。' : '')
+      + '参考 recentExperience 里同一对位的胜负，输过的打法要换思路。';
+    const mySlots = (Array.isArray(profile.slots) ? profile.slots : []).filter(function (entry) {
+      return entry && Array.isArray(entry.skills) && entry.skills.length;
+    }).map(function (entry) {
+      const sk = entry.skills[0];
+      return { slot: entry.slot, name: sk.name, cdMs: sk.coolTime, mp: sk.consumeMP,
+        rangeX: sk.rangeX, rangeY: sk.rangeY, rangeR: sk.rangeR, charge: sk.type === 4 };
+    });
+    const prompt = JSON.stringify({
+      me: { soul: matchup.mySoul, level: profile.level, stats: profile.stats || {}, mySlots: mySlots,
+        knowledge: mySoul ? String(mySoul.text).slice(0, 2500) : '知识库无此武魂' },
+      enemy: { soul: matchup.enemySoul, level: profile.enemy && profile.enemy.level,
+        knowledge: enemySoul ? String(enemySoul.text).slice(0, 2500) : '知识库无此武魂' },
+      currentPlan: action === 'adjust' ? (input.plan || {}) : undefined,
+      battle: action === 'adjust' ? (input.summary || {}) : undefined,
+      recentExperience: memories.map(function (m) { return { outcome: m.outcome, summary: m.summary, stats: m.stats }; })
+    });
+    return callPKModel(options.getModel(), system, prompt, options, requestId, action,
+      { maxTokens: 900, timeoutMs: 10000 }).then(function (result) {
+      if (!result.ok) {
+        agentLog(options, 'pk.plan.heuristic', { requestId: requestId, profileKey: profileKey, error: result.error });
+        // 模型不可用时开局仍给出基于知识库的启发式方案；调整失败则保持现有方案。
+        if (action === 'adjust') return result;
+        return { ok: true, phase: 'plan', source: 'heuristic', profileKey: profileKey, matchup: matchup,
+          plan: fallback, warning: result.error };
+      }
+      const plan = pkBrain.normalizePlan(Object.assign({}, action === 'adjust' ? input.plan : fallback, result.parsed), profile);
+      if (action === 'plan') {
+        try {
+          const saved = store.learn({
+            kind: 'pk_profile', profileKey: profileKey, profileText: String(input.profileText || '').slice(0, 12000),
+            profile: profile, plan: plan
+          });
+          agentLog(options, 'pk.plan.saved', { requestId: requestId, profileKey: profileKey, recordCount: saved.count });
+        } catch (error) {
+          agentLog(options, 'pk.plan.save-error', { requestId: requestId, error: String(error.message || error) });
+        }
+      }
+      agentLog(options, 'pk.' + action + '.ready', { requestId: requestId, profileKey: profileKey, style: plan.style });
+      return { ok: true, phase: action, source: 'ai', profileKey: profileKey, matchup: matchup, plan: plan };
     });
   }
 
@@ -643,7 +731,7 @@ function dispatchKnowledge(input, options) {
       hideId: Number(input.hideId || input.record && input.record.hideId) || 0
     });
     try {
-      const store = getKnowledgeStore(settings);
+      const store = getKnowledgeStore(settings, options);
       const record = input.record && typeof input.record === 'object' ? input.record : input;
       const saved = store.learn(record);
       agentLog(options, 'knowledge.learn.saved', {
@@ -772,6 +860,7 @@ function handle(req, res, pathname, options) {
 }
 
 module.exports = {
+  GAME_DATA_FILE: GAME_DATA_FILE,
   PREFIX: PREFIX,
   ROUTE: ROUTE,
   CHAT_ROUTE: CHAT_ROUTE,

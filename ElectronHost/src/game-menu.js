@@ -124,16 +124,19 @@ function register(ipcMain, findByWcId, logDailyAgent) {
     const status = {
       kind: value && (value.kind === 'quiz' || value.kind === 'pk') ? value.kind : 'hide',
       requestId: String(value && value.requestId || '').slice(0, 100),
-      action: value && (value.action === 'learn' || value.action === 'bridge') ? value.action : 'resolve',
+      action: value && ['learn', 'bridge', 'plan', 'adjust', 'act', 'finish', 'command'].indexOf(value.action) >= 0
+        ? value.action : 'resolve',
       ok: !!(value && value.ok),
       source: String(value && value.source || '').slice(0, 20),
       phase: String(value && value.phase || '').slice(0, 20),
       attack: String(value && value.attack || '').slice(0, 10),
+      style: String(value && value.style || '').slice(0, 12),
+      matchup: String(value && value.matchup || '').slice(0, 40),
       answerIndex: Number(value && value.answerIndex) || 0,
       recordCount: Number(value && value.recordCount) || 0,
       error: String(value && value.error || '').slice(0, 100)
     };
-    if (typeof logDailyAgent === 'function') logDailyAgent('client.agent-status', status);
+    if (typeof logDailyAgent === 'function' && status.action !== 'command') logDailyAgent('client.agent-status', status);
     try { gw.win.webContents.send('game-menu-agent-status', status); } catch (err) { /* ignore */ }
   });
 
