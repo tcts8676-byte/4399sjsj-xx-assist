@@ -94,8 +94,8 @@ package
                 while (DailyDungeonPlan.shouldEnter(id, used, DailyDungeonPlan.limit(id) - used))
                 { schedule.push(id); used++; }
             }
-            check(schedule.join(",") == "700003,710003,710003,710003,710003,730002,730002,730002",
-                "fresh daily schedule is exactly one plus four plus three");
+            check(schedule.join(",") == "700003,710003,710003,710003,710003,730002,730002,730002,280041,280041",
+                "fresh daily schedule is exactly one plus four plus three plus two (280041)");
             // 2026-10-24 用户要求"F3 动态副本全打"：黑名单清空，182522（龙穴安魂）也进。
             check(DailyDungeonPlan.BLOCKED_PASSES.length == 0 && !DailyDungeonPlan.isBlocked(182522),
                 "the F3 blacklist is empty so every visible activity pass is challenged");

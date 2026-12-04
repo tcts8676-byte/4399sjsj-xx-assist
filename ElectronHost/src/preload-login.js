@@ -12,6 +12,11 @@ contextBridge.exposeInMainWorld('api', {
     return ipcRenderer.invoke('accounts:move', { index: index, delta: delta });
   },
   deleteAccount: function (index) { return ipcRenderer.invoke('accounts:delete', index); },
+  getTeamGroups: function () { return ipcRenderer.invoke('accounts:team-groups'); },
+  getValidTeamGroups: function () { return ipcRenderer.invoke('accounts:valid-team-groups'); },
+  getAccountsByTeamGroup: function (group) { return ipcRenderer.invoke('accounts:by-team-group', group); },
+  getAccountTeamInfo: function (username) { return ipcRenderer.invoke('accounts:team-info', username); },
+  createTeamPlan: function () { return ipcRenderer.invoke('accounts:team-plan'); },
   login: function (username, password, captcha) {
     return ipcRenderer.invoke('login:do', { username: username, password: password, captcha: captcha || null });
   },

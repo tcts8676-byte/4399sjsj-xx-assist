@@ -12,7 +12,7 @@ package
 
         public function run():Array
         {
-            check(DailyDungeonPlan.PASSES.join(",") == "122902,217942,217922,700003,710003,730002,181082,280032,290092",
+            check(DailyDungeonPlan.PASSES.join(",") == "122902,217942,217922,700003,710003,730002,181082,280032,280041,290092",
                 "fixed queue includes all requested dungeons in order (last-pass dungeons moved to LAST_PASSES)");
             check(DailyDungeonPlan.LAST_PASSES.join(",") == "290042,290094,290142",
                 "the three last-farmed passes are ordered at the very end");
@@ -38,7 +38,7 @@ package
             var jobs:Array = DailyDungeonPlan.jobs(model, activities);
             var ids:Array = [];
             for each (var job:Object in jobs) ids.push(job.id);
-            check(ids.join(",") == "122902,217942,217922,700003,710003,730002,181082,280032,290092,500001,500002,290042,290094,290142",
+            check(ids.join(",") == "122902,217942,217922,700003,710003,730002,181082,280032,280041,290092,500001,500002,290042,290094,290142",
                 "last-farmed passes append after dynamic jobs at the very end of the pool");
             // 2026-11-07：如果 LAST_PASSES 副本出现在动态活动列表里，也要延后到队尾。
             var activitiesWithLast:Array = activities.concat([ad(290042, 290042)]);

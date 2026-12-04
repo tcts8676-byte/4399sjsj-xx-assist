@@ -5,11 +5,13 @@
         public static const SOUL:int = 10501;                       // 鏃у父閲忥紝鍚戝悗鍏煎
         public static const SOUL_GUANYU:int = 10501;                // 鏃犲弻鍏崇窘
         public static const SOUL_SUNCE:int = 10217;                 // 绁炲瓩绛?
-        public static const PASSES:Array = [122902, 217942, 217922, 700003, 710003, 730002, 181082, 280032, 290092];
+        public static const PASSES:Array = [122902, 217942, 217922, 700003, 710003, 730002, 181082, 280032, 280041, 290092];
         // 2026-11-07 用户要求：290042/290094/290142 在副本池最后结尾刷（排在所有固定本和
         // 动态活动之后）。这三个副本中有一个无法通关时，整个 F3 停止，不再继续刷其他副本。
         // 290094 不在旧 PASSES 里（可能是动态活动），此处显式声明保证始终排在最后。
         public static const LAST_PASSES:Array = [290042, 290094, 290142];
+        // 280041 持戒修身（2026-12-04 用户要求）：定期开放副本，每天只能打 2 次，未开放时自动跳过
+        // （enterDailyDungeon 的 visibleActivity/checkTime 校验），次数上限见 limit()。
         // 122902 定身陷阱副本（2026-10-28 用户要求）：定期开放副本，未开放时自动跳过。
         // 放在最前面优先打。机制：进入后一直对着怪物J攻击；副本有陷阱每隔一段时间
         // 需要停止攻击，继续攻击会被定身。战斗策略（GuanYuCombat/SunCeCombat）对
@@ -71,6 +73,7 @@
         public static function limit(passId:int):int
         {
             if (passId == 700003 || passId == 710003) return 4;
+            if (passId == 280041) return 2;
             return passId == 730002 ? 3 : 0;
         }
 
