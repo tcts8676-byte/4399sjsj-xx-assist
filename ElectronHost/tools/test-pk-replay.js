@@ -78,7 +78,7 @@ async function main() {
 
     const read = await store.readMatch(file);
     assert.strictEqual(read.rows.length, 900);
-    assert.strictEqual(read.rows[0].o.v, 1);
+    assert.strictEqual(read.rows[0].o.v, pkObs.SCHEMA);
     assert.deepStrictEqual(read.rows[0].a, [1, 0, 'wait', 0]);
     assert.strictEqual(read.meta.matchKey, 'match-1');
 

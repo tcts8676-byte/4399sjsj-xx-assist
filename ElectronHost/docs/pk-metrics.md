@@ -14,3 +14,7 @@
 | 动作越权 | 掩码拒绝并降级的次数 | 桥 `replay.violations`、回放 `--verify` |
 | 观测体积 | 紧凑观测 JSON 字节数 | `tools/pk-eval.js policy` |
 | 本地决策耗时 | `mytPKBrainTick` 单次耗时 | `tools/test-pk-brain-flash.js` |
+| 策略命中率 | 策略模式（bc）下实际使用策略动作 / 决策次数 | 回放行 `s=policy`、桥 `stats.policy` |
+| 策略置信度 | 策略动作在掩码内 softmax 概率的平均值 | 桥 `stats.policy.avgConfidence` |
+| 策略回退率 | hybrid 模式置信度不足回退规则的比例 | 桥 `stats.policy.fallbacks` |
+| 模拟器胜率 | 策略在源码规则模拟器里对规则/脚本对手的胜率 | `python -m pk_ai.pk_sim --eval <policy>` |

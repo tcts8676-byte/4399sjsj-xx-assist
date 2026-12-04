@@ -49,12 +49,15 @@ assert.strictEqual(c.hz[1][2], 9999, '远离的弹道不估算命中');
 const text = JSON.stringify(c);
 assert.ok(Buffer.byteLength(text) < 400, '紧凑观测超过 400 字节：' + Buffer.byteLength(text));
 assert.ok(obs.isCompact(c));
-assert.ok(!obs.isCompact({ v: 2 }));
+assert.ok(!obs.isCompact({ v: 3 }), '未知版本不认');
+assert.ok(obs.isCompact({ v: 1, me: [], en: [], rd: [] }), 'v1 回放仍可读');
 assert.ok(obs.describe(c).indexOf('dx=138') >= 0);
 
 // 无网格 / 无弹道 / 非法输入也要稳定。
 const bare = obs.compact({ me: { x: 0, y: 0, hp: 1, maxHp: 0 }, enemy: {} });
-assert.strictEqual(bare.v, 1);
+assert.strictEqual(bare.ar, 1);
+assert.strictEqual(obs.compact({ attackReady: false }).ar, 0, '攻击冷却中');
+assert.strictEqual(bare.v, obs.SCHEMA);
 assert.deepStrictEqual(bare.g.r, ['00000', '00000', '00000', '00000', '00000']);
 assert.deepStrictEqual(bare.hz, []);
 assert.deepStrictEqual(obs.compact(null), obs.compact({}));
@@ -72,6 +75,11 @@ const f = obs.features(c);
 assert.strictEqual(f.length, obs.FEATURE_SIZE);
 f.forEach(function (v) { assert.ok(Number.isFinite(v) && v >= -2 && v <= 2, '非法特征值 ' + v); });
 assert.deepStrictEqual(obs.features(null).length, obs.FEATURE_SIZE);
+// v2 第 16 个分量（索引 15）是攻击就绪。
+assert.strictEqual(obs.features(c)[15], 1);
+assert.strictEqual(obs.features(obs.compact({ attackReady: false }))[15], -1);
+// 网格 5 个方向全部保留（v1 曾截掉两个）。
+assert.strictEqual(obs.FEATURE_SIZE, 43);
 
 // 同一输入输出稳定（回放/训练可复现）。
 assert.deepStrictEqual(obs.compact(raw()), c);

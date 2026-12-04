@@ -1,4 +1,6 @@
-# 校场 PK 紧凑观测 v1
+# 校场 PK 紧凑观测 v1（已被 v2 取代）
+
+> 现行格式见 [v2](pk-obs-schema-v2.md)。本文件保留用于读取 M1 回放。
 
 > 代码：`ElectronHost/src/pk-obs.js`（`compact` / `features` / `describe`）。
 > 输入：Hook 的 `pkObservation`（原始观测，约 1.4KB）；输出：约 280~320 字节。

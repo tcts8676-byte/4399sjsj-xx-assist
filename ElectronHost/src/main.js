@@ -114,6 +114,37 @@ function getReplayStore() {
   return pkReplayStore;
 }
 
+// PK 策略文件（BC/PPO 导出）：程序目录 data/pk-policy.json，回退用户数据目录。
+let pkPolicyCache = { path: '', mtime: -1, value: null, logged: false };
+function resolvePolicyPath() {
+  if (process.env.MYT_PK_POLICY) return path.resolve(process.env.MYT_PK_POLICY);
+  const programDir = app.isPackaged ? path.dirname(process.execPath) : app.getAppPath();
+  const preferred = path.join(programDir, 'data', 'pk-policy.json');
+  try { fs.accessSync(preferred, fs.constants.R_OK); return preferred; } catch (_) { /* 回退 */ }
+  return path.join(app.getPath('userData'), 'pk-policy.json');
+}
+
+function loadPKPolicy() {
+  const file = resolvePolicyPath();
+  try {
+    const stat = fs.statSync(file);
+    if (stat.size > 4 * 1024 * 1024) throw new Error('策略文件过大');
+    if (pkPolicyCache.path === file && pkPolicyCache.mtime === stat.mtimeMs) return pkPolicyCache.value;
+    const value = JSON.parse(fs.readFileSync(file, 'utf8'));
+    pkPolicyCache = { path: file, mtime: stat.mtimeMs, value: value, logged: false };
+    logDailyAgent('pk.policy.loaded', { file: file, kind: String(value && value.kind || ''),
+      featureVersion: Number(value && value.featureVersion) || 0 });
+    return value;
+  } catch (error) {
+    if (!pkPolicyCache.logged) {
+      pkPolicyCache.logged = true;
+      logDailyAgent('pk.policy.missing', { file: file, error: String(error && error.message || error).slice(0, 120) });
+    }
+    pkPolicyCache = { path: file, mtime: -1, value: null, logged: true };
+    return null;
+  }
+}
+
 function getSettingsStore() {
   if (!settingsStore) {
     settingsStore = settingsStoreModule.createSettingsStore(app.getPath('userData'), safeStorage, {
@@ -630,6 +661,11 @@ ipcMain.handle('game-agent-request', async function (e, input) {
     getModel: function () { return store.getRuntimeModel(); },
     log: logDailyAgent
   }).then(function (result) {
+    // 对位方案请求顺带下发策略权重（约几十 KB），桥在 plan 时加载。
+    if (request.kind === 'pk' && request.action === 'plan' && result && result.ok) {
+      const policy = loadPKPolicy();
+      if (policy) result.policy = policy;
+    }
     if (quiet) return result;
     logDailyAgent('ipc-result', {
       requestId: request.requestId || '',

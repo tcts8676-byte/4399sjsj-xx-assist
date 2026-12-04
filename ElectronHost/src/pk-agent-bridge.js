@@ -14,6 +14,7 @@ const flashJson = require('./flash-json');
 const pkBrain = require('./pk-brain');
 const pkObs = require('./pk-obs');
 const pkMask = require('./pk-mask');
+const pkPolicy = require('./pk-policy');
 
 const COMMAND_INTERVAL_MS = 500;
 const COMMAND_SLOW_INTERVAL_MS = 1000;
@@ -80,6 +81,8 @@ function createPKAgentBridge(deps) {
     lastViolationLogAt: -10000, chain: Promise.resolve(), doneFor: ''
   };
   const events = { enemySkill: 0, hp: null, enemyHp: null, stiff: false, last: '' };
+  let policyState = null;
+  const policyStats = { picks: 0, fallbacks: 0, confidence: 0 };
 
   function log(text) { try { if (deps.log) deps.log(text); } catch (_) { /* ignore */ } }
   function status(value) { try { if (deps.status) deps.status(value); } catch (_) { /* ignore */ } }
@@ -118,7 +121,7 @@ function createPKAgentBridge(deps) {
     return replay.chain;
   }
 
-  function recordTick(compactObs, action, intentMode) {
+  function recordTick(compactObs, action, intentMode, source) {
     if (!config.replay.enabled) return;
     if (compactObs.mk && compactObs.mk === replay.doneFor) return;
     if (!replay.startedAt) replay.startedAt = nowMs();
@@ -127,7 +130,7 @@ function createPKAgentBridge(deps) {
     replay.pending.push({
       o: compactObs,
       a: [num(action.moveX, 0), num(action.moveY, 0), String(action.attack || 'wait'), num(action.skillSlot, 0)],
-      s: 'rule',
+      s: source || 'rule',
       i: intentMode || ''
     });
     if (replay.pending.length >= REPLAY_BATCH) flushReplay(replay.matchKey);
@@ -287,6 +290,7 @@ function createPKAgentBridge(deps) {
       stats.enemySoul = match ? match.enemySoulId : '';
       stats.commands = commandStats();
       stats.maskViolations = replay.violations;
+      stats.policy = policySummary();
       payload.stats = stats;
       payload.summary = String(payload.summary || '') + ';enemySoul=' + stats.enemySoul + ';style=' + stats.style
         + ';dealt=' + stats.dealt + ';taken=' + stats.taken + ';dodges=' + stats.dodges
@@ -298,6 +302,16 @@ function createPKAgentBridge(deps) {
     }
     return invoke(payload).then(function (result) {
       if (result.config) applyConfig(result.config);
+      if (result.policy) {
+        const wrapped = pkPolicy.createPolicy(result.policy);
+        if (wrapped) {
+          policyState = wrapped;
+          log('[PK策略] 已加载 ' + wrapped.kind + ' 策略（特征v' + wrapped.raw.featureVersion
+            + '，阈值' + wrapped.threshold + '）');
+        } else {
+          log('[PK策略] 策略文件版本或结构不匹配，已忽略');
+        }
+      }
       if (result.ok && result.plan && (action === 'plan' || action === 'adjust') && payload.matchKey) {
         brain.setPlan(payload.matchKey, result.plan, result.source || 'ai');
         if (match && result.matchup) match.matchup = String(result.matchup.mySoul) + ' vs ' + String(result.matchup.enemySoul);
@@ -319,6 +333,13 @@ function createPKAgentBridge(deps) {
       }
       return result;
     });
+  }
+
+  function policySummary() {
+    const total = policyStats.picks + policyStats.fallbacks;
+    return { loaded: !!policyState, mode: config.policyMode, picks: policyStats.picks,
+      fallbacks: policyStats.fallbacks,
+      avgConfidence: total ? Math.round(policyStats.confidence / total * 1000) / 1000 : 0 };
   }
 
   function commandStats() {
@@ -413,10 +434,25 @@ function createPKAgentBridge(deps) {
     catch (_) { return flashJson.stringify({ ok: false, error: 'invalid observation' }, encoded); }
     let act;
     let compactObs = null;
+    let source = 'rule';
     try {
       act = brain.step(obs);
       compactObs = pkObs.compact(obs);
       const mask = pkMask.mask(compactObs);
+      const mode = config.policyMode;
+      if (policyState && (mode === 'bc' || mode === 'hybrid')) {
+        const picked = pkPolicy.pick(policyState, compactObs, mask, mode === 'hybrid' ? policyState.threshold : 0);
+        if (picked) {
+          policyStats.confidence += picked.confidence;
+          if (mode === 'bc' || picked.accepted) {
+            act = picked.action;
+            source = 'policy';
+            policyStats.picks++;
+          } else {
+            policyStats.fallbacks++;
+          }
+        }
+      }
       if (!pkMask.allowed(mask, act)) {
         replay.violations++;
         if (nowMs() - replay.lastViolationLogAt > 5000) {
@@ -425,6 +461,7 @@ function createPKAgentBridge(deps) {
             + ' 动作=' + act.moveX + ',' + act.moveY + ':' + act.attack + ':' + act.skillSlot);
         }
         act = pkMask.neutral();
+        source = 'rule';
       }
     } catch (error) {
       return flashJson.stringify({ ok: false, error: String(error.message || error) }, encoded);
@@ -433,7 +470,7 @@ function createPKAgentBridge(deps) {
     try { maybeCommand(obs, match); } catch (_) { command.inFlight = false; }
     if (match && compactObs) {
       const intent = brain.currentIntent();
-      recordTick(compactObs, act, intent ? intent.mode : '');
+      recordTick(compactObs, act, intent ? intent.mode : '', source);
     }
     // 实时指挥在跑时不再做 15 秒一次的中场调整，两者职责重复。
     const due = match && !match.adjusting && !command.enabled ? brain.adjustDue(obs.matchKey) : null;
@@ -452,6 +489,7 @@ function createPKAgentBridge(deps) {
     return {
       command: commandStats(),
       replay: { rows: replay.rows, metas: replay.metas, violations: replay.violations, enabled: config.replay.enabled },
+      policy: policySummary(),
       config: { commander: config.commander, replay: config.replay, policyMode: config.policyMode }
     };
   }

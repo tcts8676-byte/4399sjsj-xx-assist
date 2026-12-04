@@ -513,7 +513,7 @@ async function testReplayAndAdaptive() {
   assert.strictEqual(appends.length, 2, '按 50 行批量写入');
   assert.strictEqual(appends[0].rows.length, 50);
   const row = appends[0].rows[0];
-  assert.strictEqual(row.o.v, 1, '回放行携带紧凑观测');
+  assert.strictEqual(row.o.v, 2, '回放行携带紧凑观测 v2');
   assert.ok(Array.isArray(row.a) && row.a.length === 4, '回放行携带动作');
   assert.strictEqual(row.s, 'rule');
   assert.ok(typeof row.o.mk === 'string');

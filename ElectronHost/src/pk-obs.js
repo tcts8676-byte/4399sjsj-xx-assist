@@ -7,7 +7,7 @@
 // 约 300 字节，并且保留动作掩码需要的信息（技能命中方式/可达距离、局部可走性）。
 //
 // 字段（顺序固定，改动必须升 SCHEMA）：
-//   v   版本
+//   v   版本（2：增加 ar 攻击就绪；修正 40 维截断）
 //   mk  场次 key
 //   t   游戏内毫秒
 //   r   第几局
@@ -18,7 +18,8 @@
 //   g   局部可走性 {c:[格宽,格高], r:5 行 × 5 列，'1'=阻挡}
 //   k   [J 距离, KJ 距离]
 //   c   是否允许追踪（1/0）
-const SCHEMA = 1;
+//   ar  攻击是否就绪（1/0，来源为 Hook 的下一次可攻击时间）
+const SCHEMA = 2;
 const GRID_RADIUS = 2;
 const HAZARD_LIMIT = 4;
 
@@ -114,12 +115,14 @@ function compact(raw) {
     hz: hazardsOf(raw, mx, my),
     g: gridWindow(raw, mx, my),
     k: [Math.round(num(raw.jRange, 45)), Math.round(num(raw.kjRange, 120))],
-    c: raw.canTrack === false ? 0 : 1
+    c: raw.canTrack === false ? 0 : 1,
+    ar: raw.attackReady === false ? 0 : 1
   };
 }
 
 function isCompact(value) {
-  return !!value && typeof value === 'object' && value.v === SCHEMA
+  // v1 回放仍然可读：缺少 ar 时按“攻击就绪”处理。
+  return !!value && typeof value === 'object' && (value.v === SCHEMA || value.v === 1)
     && Array.isArray(value.me) && Array.isArray(value.en) && Array.isArray(value.rd);
 }
 
@@ -130,8 +133,10 @@ function describe(c) {
     + ' 敌方技能=' + (c.en[7] || '-') + ' 可用=' + c.rd.map(function (s) { return s[0]; }).join(',');
 }
 
-// 供后续 BC/RL 用的定长特征（v1，40 维）。归一化并裁剪到 [-2, 2]。
-const FEATURE_SIZE = 40;
+// 供 BC/RL 用的定长特征（v2，43 维）。归一化并裁剪到 [-2, 2]。
+// v2：补上攻击就绪，并保留全部 5 个网格方向（v1 因截断丢了两个）。
+const FEATURE_SIZE = 43;
+const FEATURE_VERSION = 2;
 function features(c) {
   const out = [];
   if (!isCompact(c)) return new Array(FEATURE_SIZE).fill(0);
@@ -142,7 +147,7 @@ function features(c) {
   out.push(c.me[7] ? 1 : -1, c.en[7] ? 1 : -1, c.en[6] ? 1 : -1);
   out.push(c.me[6] < 0 ? 1 : -1, c.en[5] < 0 ? 1 : -1);
   out.push(c.c ? 1 : -1, Math.min(ax, 400) <= c.k[0] ? 1 : -1,
-    Math.min(ax, 400) <= c.k[1] ? 1 : -1);
+    Math.min(ax, 400) <= c.k[1] ? 1 : -1, c.ar === 0 ? -1 : 1);
   const bySlot = function (slot) { return c.rd.find(function (s) { return s[0] === slot; }) || null; };
   for (let slot = 1; slot <= 6; slot++) {
     const s = bySlot(slot);
@@ -168,6 +173,7 @@ function features(c) {
 module.exports = {
   SCHEMA: SCHEMA,
   FEATURE_SIZE: FEATURE_SIZE,
+  FEATURE_VERSION: FEATURE_VERSION,
   compact: compact,
   isCompact: isCompact,
   describe: describe,

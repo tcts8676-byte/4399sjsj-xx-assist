@@ -121,7 +121,8 @@ scenarios.forEach(function (obs, index) {
 // Python 镜像一致性（没有 Python 或脚本时跳过，但报告出来）。
 // 规范副本随仓库走（tools/pk_mask.py）；也兼容放在 maiyatang-ai 目录的旧位置。
 const aiHome = process.env.MAIYATANG_AI_HOME || path.join(__dirname, '..', '..', '..', 'maiyatang-ai');
-const pythonScript = [path.join(__dirname, 'pk_mask.py'), path.join(aiHome, 'pk_mask.py')]
+const pythonScript = [path.join(__dirname, '..', 'pk_ai', 'pk_mask.py'),
+  path.join(__dirname, 'pk_mask.py'), path.join(aiHome, 'pk_mask.py')]
   .find(function (candidate) { return fs.existsSync(candidate); });
 function pythonAvailable() {
   try {

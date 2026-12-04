@@ -863,6 +863,7 @@ package
                     hurtX:Number(read(enemy,"xRange",0)),hurtY:Number(read(enemy,"yRange",0))},
                 relative:{dx:dx,dy:dy,distance:Math.sqrt(dx*dx+dy*dy)},
                 canTrack:_trackEnemy, kjRange:_kjRange, jRange:_distance,
+                attackReady:now >= _nextAttackAt,
                 readySkills:ready,grid:pkGridWindow(me,7),hazards:pkHazards(me,gd)
             };
         }

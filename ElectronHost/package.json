@@ -8,13 +8,14 @@
   "scripts": {
     "start": "electron .",
     "start-dev": "powershell -NoProfile -ExecutionPolicy Bypass -File start-dev.ps1",
-    "test:pk": "node tools/test-pk-obs.js && node tools/test-pk-mask.js && node tools/test-pk-replay.js && node tools/test-pk-tools.js && node tools/test-pk-brain.js",
+    "test:pk": "node tools/test-pk-obs.js && node tools/test-pk-mask.js && node tools/test-pk-policy.js && node tools/test-pk-replay.js && node tools/test-pk-tools.js && node tools/test-pk-brain.js",
     "smoke": "electron . --smoke",
     "login-smoke": "electron . --login-smoke",
     "dist": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1",
     "dist-plain": "powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1 -NoEncrypt",
     "obfuscate": "node obfuscate.js",
-    "restore": "node obfuscate.js --restore"
+    "restore": "node obfuscate.js --restore",
+    "test:pk:ai": "python -m pk_ai.pk_sim --selftest && python -m pk_ai.pk_bc --selftest && python -m pk_ai.pk_ppo --selftest"
   },
   "devDependencies": {
     "@electron/packager": "^18.4.4",

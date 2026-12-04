@@ -48,6 +48,30 @@ Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高�
 
 设置页暂未暴露这些选项，直接改 `settings.json` 即可；保存其他设置不会覆盖 `pk` 段。
 
+### 策略训练与离线评测（M2/M3）
+
+Python 训练代码在 `pk_ai/`，只依赖 numpy；模拟器为源码规则蒸馏（技能范围/倍率/CD/耗蓝取自知识库），用于冷启动与离线评估，不替代真服验收。
+
+```powershell
+# 1) 生成示范（规则大脑自博弈；也支持用 --from-replay 导入真服回放）
+python -m pk_ai.pk_sim --generate 300 --out data/pk-training/sim.jsonl --seed 5
+
+# 2) 行为克隆，导出 data/pk-policy.json（43 维特征 v2，13 个宏动作）
+python -m pk_ai.pk_bc --data data/pk-training/sim.jsonl --out data/pk-policy.json --epochs 150 --eval
+python -m pk_ai.pk_bc --from-replay data/pk-replay --out data/pk-policy.json --epochs 150
+
+# 3) PPO 微调（可用 BC 权重预热），再导出
+python -m pk_ai.pk_ppo --steps 200000 --envs 8 --init data/pk-policy.json --out data/pk-policy-rl.json
+
+# 4) 离线评估（对规则/脚本对手的胜率）
+python -m pk_ai.pk_sim --eval data/pk-policy-rl.json --matches 50
+```
+
+- 把 `data/pk-policy.json`（或 `pk-policy-rl.json` 改名）放到程序目录 `data/` 下，登录器在下一次对位方案请求时下发给游戏页。
+- `settings.json` 的 `pk.policyMode`：`rule`（默认）/`bc`（纯策略）/`hybrid`（置信度不足回退规则，阈值在策略文件里）。
+- 回放行 `s` 字段区分 `rule`/`policy`，统计里会显示策略命中率与平均置信度。
+- 特征格式见 `docs/pk-obs-schema-v2.md`；动作掩码见 `docs/pk-mask-spec.md`。
+
 ### 回放与评测
 
 - 每 100ms 记录一行紧凑观测（约 280 字节）+ 动作 + 意图，**每局约 220KB**；结算写场次元数据（胜负、双方武魂、方案、统计、token）。
@@ -67,6 +91,6 @@ Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高�
 
 答题回写的离线回归：`node tools/test-daily-agent-bridge.js`；实际 SWF11/Flash 桥接回归：`electron tools/test-quiz-flash.js`（需要本机 Flex SDK、Java 和 PPAPI）。两者均使用临时题库，不调用真实模型或消耗游戏答题次数。
 
-PK AI 离线回归：`node tools/test-pk-brain.js`（大脑决策、preload 桥、对位分析/缓存/连败重算/启发式回退、回放批次、指挥自适应与事件触发，使用假模型服务）、`node tools/test-pk-obs.js`（紧凑观测体积/字段）、`node tools/test-pk-mask.js`（掩码与 Python 镜像一致）、`node tools/test-pk-replay.js`（回放写入/统计/清理）、`node tools/test-pk-tools.js`（统计与评测 CLI）；实际 Flash 同步调用回归：`electron tools/test-pk-brain-flash.js`。
+PK AI 离线回归：`npm run test:pk`（观测/掩码/策略/回放/统计/大脑，含与 Python 特征、掩码的逐位比对）；`npm run test:pk:ai`（模拟器、BC、PPO 自检）。单独运行：`node tools/test-pk-brain.js`（大脑决策、preload 桥、对位分析/缓存/连败重算/启发式回退、回放批次、指挥自适应与事件触发，使用假模型服务）、`node tools/test-pk-obs.js`（紧凑观测体积/字段）、`node tools/test-pk-mask.js`（掩码与 Python 镜像一致）、`node tools/test-pk-replay.js`（回放写入/统计/清理）、`node tools/test-pk-tools.js`（统计与评测 CLI）；实际 Flash 同步调用回归：`electron tools/test-pk-brain-flash.js`。
 
 1065 根因、协议兼容处理、Flash 性能建议与 Ruffle/AIR 替代路线见 [Flash 运行时评估](FLASH_RUNTIME.md)。修改 Hook 后必须重编译 `src/hook/dist/hook.swf`，JS 与 SWF 一起交付。
