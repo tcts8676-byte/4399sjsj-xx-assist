@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const flash = require('./flash');
-const accounts = require('./accounts');
+const accounts = require('./accounts-extended');
 const loginService = require('./login-service');
 const { GameWindowManager, GAME_URL, findByWcId } = require('./game-window');
 const logger = require('./logger');
@@ -459,6 +459,9 @@ ipcMain.handle('accounts:add', function (e, acc) {
   const username = String(acc && acc.username || '').trim();
   const password = String(acc && acc.password || '');
   const note = String(acc && acc.note || '').trim();
+  const teamGroup = String(acc && acc.teamGroup || '').trim();
+  const teamSoulPosition = Math.max(1, Math.min(4, parseInt(acc && acc.teamSoulPosition) || 1));
+
   let found = -1;
   for (let i = 0; i < list.length; i++) {
     if (list[i].Username === username) { found = i; break; }
@@ -466,8 +469,16 @@ ipcMain.handle('accounts:add', function (e, acc) {
   if (found >= 0) {
     list[found].Password = password;
     list[found].Note = note;
+    list[found].TeamGroup = teamGroup;
+    list[found].TeamSoulPosition = teamSoulPosition;
   } else {
-    list.push({ Username: username, Password: password, Note: note });
+    list.push({
+      Username: username,
+      Password: password,
+      Note: note,
+      TeamGroup: teamGroup,
+      TeamSoulPosition: teamSoulPosition
+    });
   }
   accounts.save(list);
   if (tray) tray.rebuild();
@@ -489,10 +500,16 @@ ipcMain.handle('accounts:update', function (e, args) {
   const list = accounts.load();
   const index = args && args.index;
   if (typeof index === 'number' && index >= 0 && index < list.length) {
+    const teamGroup = String(args.teamGroup || list[index].TeamGroup || '').trim();
+    const teamSoulPosition = Math.max(1, Math.min(4,
+      parseInt(args.teamSoulPosition) || list[index].TeamSoulPosition || 1));
+
     list[index] = {
       Username: String(args.username || '').trim(),
       Password: String(args.password || ''),
-      Note: String(args.note || '').trim()
+      Note: String(args.note || '').trim(),
+      TeamGroup: teamGroup,
+      TeamSoulPosition: teamSoulPosition
     };
     accounts.save(list);
   }
@@ -513,6 +530,36 @@ ipcMain.handle('accounts:move', function (e, args) {
   }
   if (tray) tray.rebuild();
   return list;
+});
+
+// 获取所有组队分组
+ipcMain.handle('accounts:team-groups', function () {
+  const list = accounts.load();
+  return accounts.getTeamGroups(list);
+});
+
+// 获取有效的组队分组（至少有1个账号的分组）
+ipcMain.handle('accounts:valid-team-groups', function () {
+  const list = accounts.load();
+  return accounts.getValidTeamGroups(list);
+});
+
+// 获取指定分组的账号列表
+ipcMain.handle('accounts:by-team-group', function (e, group) {
+  const list = accounts.load();
+  return accounts.getAccountsByTeamGroup(list, group);
+});
+
+// 获取账号的组队信息
+ipcMain.handle('accounts:team-info', function (e, username) {
+  const list = accounts.load();
+  return accounts.getAccountTeamInfo(list, username);
+});
+
+// 创建组队计划
+ipcMain.handle('accounts:team-plan', function () {
+  const list = accounts.load();
+  return accounts.createTeamPlan(list);
 });
 
 ipcMain.handle('windows:count', function () {

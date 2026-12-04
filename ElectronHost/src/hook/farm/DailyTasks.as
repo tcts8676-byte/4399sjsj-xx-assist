@@ -1663,10 +1663,12 @@
                     if (l1 && l1.length)
                     {
                         var sent:int = 0;
+                        var dailyPoint:int = int(mm["daily"]);
                         for each (var e:* in l1)
                         {
-                            // e = [point, progress, res, level]
-                            if (e && int(e[1]) >= int(e[0]))
+                            // e = [point, claimed, res, level]. 领取条件是当前日活跃度达到 point，
+                            // e[1] 只是服务端的已领取标记（0/1），不能拿它和活跃度阈值比较。
+                            if (e && dailyPoint >= int(e[0]) && int(e[1]) != 1)
                             {
                                 try
                                 {

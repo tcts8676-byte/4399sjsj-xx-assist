@@ -64,12 +64,24 @@
       name.textContent = acc.Note ? acc.Note : acc.Username;
       row.appendChild(name);
 
-      if (acc.Note) {
-        const sub = document.createElement('div');
-        sub.className = 'sub';
-        sub.textContent = acc.Username;
-        row.appendChild(sub);
+      // 显示账号信息和组队分组
+      const infoDiv = document.createElement('div');
+      infoDiv.className = 'account-info';
+
+      const sub = document.createElement('div');
+      sub.className = 'sub';
+      sub.textContent = acc.Username;
+      infoDiv.appendChild(sub);
+
+      // 显示组队分组信息
+      if (acc.TeamGroup && acc.TeamGroup.trim()) {
+        const teamInfo = document.createElement('div');
+        teamInfo.className = 'team-info';
+        teamInfo.textContent = `组队: ${acc.TeamGroup} (位置${acc.TeamSoulPosition || 1})`;
+        infoDiv.appendChild(teamInfo);
       }
+
+      row.appendChild(infoDiv);
 
       const actions = document.createElement('div');
       actions.className = 'row-actions';
@@ -269,6 +281,8 @@
     $('modalUser').value = '';
     $('modalPass').value = '';
     $('modalNote').value = '';
+    $('modalTeamGroup').value = '';
+    $('modalTeamSoulPosition').value = '1';
     $('addModal').classList.remove('hidden');
     setTimeout(function () { $('modalUser').focus(); }, 30);
   }
@@ -282,6 +296,8 @@
     $('modalUser').value = acc.Username;
     $('modalPass').value = acc.Password;
     $('modalNote').value = acc.Note || '';
+    $('modalTeamGroup').value = acc.TeamGroup || '';
+    $('modalTeamSoulPosition').value = String(acc.TeamSoulPosition || 1);
     $('addModal').classList.remove('hidden');
     setTimeout(function () { $('modalUser').focus(); }, 30);
   }
@@ -295,11 +311,23 @@
     const u = $('modalUser').value.trim();
     const p = $('modalPass').value;
     const n = $('modalNote').value.trim();
+    const tg = $('modalTeamGroup').value.trim();
+    const tsp = parseInt($('modalTeamSoulPosition').value) || 1;
+
     if (!u) { setMessage('账号不能为空', 'err'); return; }
     if (!p) { setMessage('密码不能为空', 'err'); return; }
+
+    const accData = {
+      username: u,
+      password: p,
+      note: n,
+      teamGroup: tg,
+      teamSoulPosition: tsp
+    };
+
     if (editIndex !== null) {
       const idx = editIndex;
-      accounts = await api.updateAccount(idx, { username: u, password: p, note: n });
+      accounts = await api.updateAccount(idx, accData);
       selectedIndex = idx;
       editIndex = null;
       $('addModal').classList.add('hidden');
@@ -307,7 +335,7 @@
       setMessage('已更新账号 ' + u, 'ok');
       return;
     }
-    accounts = await api.addAccount({ username: u, password: p, note: n });
+    accounts = await api.addAccount(accData);
     $('addModal').classList.add('hidden');
     renderList();
     setMessage('已保存账号，共 ' + accounts.length + ' 个', 'ok');
