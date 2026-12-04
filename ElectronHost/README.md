@@ -1,0 +1,49 @@
+# 小熊酱登录器（ElectronHost）
+
+## 主控版设置
+
+登录页右上角的「设置」包含：
+
+- **基础设置**：当前深色金色配色、小清新薄荷绿配色。PK、答题、高难副本 Agent 不提供单独开关，默认常开。
+- **答题器设置**：AI 辅助答题开关、向量库目录选择。
+- **AI 模型**：日日新 SenseNova、OpenAI、DeepSeek 预设和 OpenAI Chat Completions 兼容的自定义 API 地址；支持保存多个配置并指定当前启用模型。调用 AI 时，题目/战况文本会发送给所选模型服务商；登录密码和 Cookie 不会发送。
+- API Key 不回传到渲染进程；优先由 Electron safeStorage 加密，Electron 11 Windows 环境使用当前 Windows 用户 DPAPI 加密。
+
+设置保存在当前 Windows 用户的 `settings.json`。向量库默认路径为程序目录下的 `data/vector-db`；若程序安装目录不可写，则自动回退到用户数据目录下的 `vector-db`。本地知识向量文件为 `maiyatang-knowledge.json`，使用中文字符 n-gram 特征向量做本地相似检索。
+
+程序目录下的 `maiyatang-knowledge.json`（148 个武魂、36 个星魂技能）随程序发布，启动时自动合并进当前向量库：按 key 更新，不动题库和 PK 经验，同一版本只导入一次（向量库目录里的 `.game-data-version` 记录版本）。手动导入：`node tools/import-knowledge.js [源文件] [向量库目录]`。
+
+## 游戏会话与 Agent 接口
+
+登录器复用游戏窗口已有的本地资源代理端口：启动时由系统分配空闲端口，监听地址固定为 `127.0.0.1`，不对局域网开放。所有游戏窗口通过各自 Electron session 的代理设置访问它；若旧游戏窗口仍缓存失效端口，Agent 请求和连接状态会回退到受控的 Electron IPC。
+
+- `GET /www_sjsj/myt/launcher/session`：读取当前会话的 Agent 能力、启用模型基本信息和动态端口；不返回 API Key。
+- `POST /www_sjsj/myt/launcher/agent/chat`：OpenAI 兼容模型调用入口。JSON 支持 `{"agent":"pk|quiz|dungeon","prompt":"..."}` 或 `messages` 数组。仅接受游戏站点 Origin；答题 Agent 还要求「AI 辅助答题」开启。服务端限制请求体、消息量、模型响应大小及并发数。
+- `POST /www_sjsj/myt/launcher/knowledge/resolve` / `knowledge/learn`：游戏端按题目/提示先检索本地向量库；未命中时用当前模型分析；服务端正确答案回传后写入本地库。
+
+Agent 类型：`pk`（PK 专家）、`quiz`（答题专家）、`dungeon`（高难副本专家），默认常开。「其他」Sheet 可单独测试煮酒和躲猫猫；诊断行显示本地命中/AI 回答/提交/判题/写库状态与题数进度。煮酒答题在提交后用服务端下发的正确选项学习；躲猫猫在服务端状态确认完成后保存提示词与服务器任务答案。
+
+排查答题链路可查看 `%TEMP%\maiyatang_ai_daily.log`（主控收到请求、向量库命中/未命中、模型调用耗时/结果、学习写库确认）以及 `src/hook/dist/hook-log.txt`（游戏侧请求/回调和答题阶段）。日志只记题目 ID、请求 ID、来源、选项序号和错误摘要，不记录题目正文或 API Key。
+
+## 校场 PK AI
+
+勾选「启用AI决策」后分四层：
+
+1. **开局对位分析（主控板 + 模型）**：进入战斗找到对手后，Hook 发送我方武魂、6 个技能槽的真实技能数据和敌方武魂 ID。主控板从知识库取双方武魂的技能描述，连同同一对位最近 3 场的胜负和统计交给模型，生成打法方案：风格（压制/均衡/风筝/反打）、站位距离、起手、连招（起手/抓硬直/收割）、远程消耗、保命技能、需要躲的敌方技能和反应方式。方案按「我方武魂+技能配置+敌方武魂」缓存；用同一方案连输两场会重新分析。模型不可用时用知识库关键词（控制、位移、攻击倍率等）生成启发式方案，不中断 PK。
+2. **逐帧战术大脑（本地，`src/pk-brain.js`）**：Hook 每 100ms 同步调用 `mytPKBrainTick`，大脑按方案和实时战况（双方血量、距离、敌方当前技能及范围、硬直/浮空、飞行道具、碰撞网格）选动作：对齐 Y 轴、接近/拉开、J 普攻若干下后插技能、敌方起手后经过约 200ms 反应时间侧移或后撤、收招硬直时接连招、残血劣势转风筝、敌方残血收割。不调用模型，单次耗时小于 1ms。Hook 的 `applyPKAIDecision` 仍校验范围、冷却、碰撞。
+3. **实时指挥（模型，每秒 2 次）**：对位方案由模型生成后开启。每 500ms 把游戏变量整理成约 150 token 的文字战况（相对位置、双方血蓝、敌方正在放的技能和范围、硬直/空中、可用技能、近 2 秒事件、当前意图），同时最多 1 个请求在途。模型返回接下来几秒的战术意图：`press` 压上、`kite` 按距离风筝、`bait` 引诱反打、`burst` 爆发、`retreat` 撤退，以及优先技能槽和额外要躲的技能；本地大脑把意图叠加到方案上执行。意图有效期从发出的那一帧算起，回得慢就少用一会，超过 3 秒的回答或已换场的回答直接丢弃。调用参数：max_tokens 80、单次 3 秒超时、不重试，连续失败 3 次暂停 3 秒；对位和方案放在 system 消息里、整场不变，便于服务商前缀缓存。开局方案是启发式（模型不可用）时不开实时指挥。
+4. **赛后经验**：结算时把本场统计（输出、承伤、闪避次数、各技能伤害、主要承伤来源、指挥次数/丢弃/失败/token 用量）存为 PK 经验，供下次同一对位参考。没有实时指挥时（旧配置或模型不可用），每 15 秒统计一次输出和承伤，明显吃亏（承伤 > 输出×1.3）时请模型修改方案。
+
+实时指挥每局（约 90 秒）约 180 次调用；实际延迟与费用取决于所选模型，可用 `node tools/probe-pk-command.js [次数] [间隔ms]` 以当前启用的模型实测（会真实计费）。
+
+窗口失焦（鼠标点到别的窗口或底部菜单）不再停止 PK：游戏会在失焦时松开所有按键并显示暂停遮罩，Hook 只重置本地按键状态并收起遮罩，下一拍重新按键。旧版登录器没有 `mytPKBrainTick` 时，Hook 自动回退到每 1.2 秒请求一次远程模型动作。
+
+## 验证
+
+运行 `node tools/test-settings.js`、`node tools/test-knowledge.js` 检查设置/模型代理、本地向量检索与学习；`electron tools/test-daily-automation.js` 可验证副本全选控件、底部按钮和游戏到主控板的会话连接。
+
+答题回写的离线回归：`node tools/test-daily-agent-bridge.js`；实际 SWF11/Flash 桥接回归：`electron tools/test-quiz-flash.js`（需要本机 Flex SDK、Java 和 PPAPI）。两者均使用临时题库，不调用真实模型或消耗游戏答题次数。
+
+PK AI 离线回归：`node tools/test-pk-brain.js`（大脑决策、preload 桥、对位分析/缓存/连败重算/启发式回退，使用假模型服务）；实际 Flash 同步调用回归：`electron tools/test-pk-brain-flash.js`。
+
+1065 根因、协议兼容处理、Flash 性能建议与 Ruffle/AIR 替代路线见 [Flash 运行时评估](FLASH_RUNTIME.md)。修改 Hook 后必须重编译 `src/hook/dist/hook.swf`，JS 与 SWF 一起交付。
