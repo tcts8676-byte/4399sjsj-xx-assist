@@ -1,10 +1,5 @@
 ﻿package
 {
-    // 鐢ㄦ埛鎸囧畾鐨勬瘡鏃ラ搴︼紱宸蹭娇鐢ㄦ鏁板繀椤绘潵鑷湇鍔″櫒鍒锋柊鍚庣殑闄愬埗缁勭疮璁″€笺€?
-    // F3 鏀寔澶氬姝﹂瓊鍒嗘敮锛?
-    //   10501 鏃犲弻鍏崇窘 - 鍘熸湁鍒嗘敮锛孖 鍐峰嵈鍗崇画鏀?+ L/U 浜屾鏂╂潃
-    //   10217 绁炲瓩绛?  - 鏂板鍒嗘敮锛孖 鍓嶄笁娆¤搫鍔?3 绉掞紝钃濋噺涓嶈冻鐢?J 绉敀锛?
-    //           BLOCKED_PASSES=[182522] never entered (2026-10-23: all other pass skips lifted).
     public final class DailyDungeonPlan
     {
         public static const SOUL:int = 10501;                       // 鏃у父閲忥紝鍚戝悗鍏煎
